@@ -80,7 +80,7 @@ pub struct AntiCrawlerConfig {
     pub captcha_script: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiRequestConfig {
     #[serde(default = "default_get_method")]
@@ -97,7 +97,7 @@ pub struct ApiRequestConfig {
     pub body: Option<serde_json::Value>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchApiConfig {
     #[serde(default)]
@@ -112,7 +112,7 @@ pub struct SearchApiConfig {
     pub source_template: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct EpisodePageConfig {
     #[serde(default)]
@@ -121,7 +121,7 @@ pub struct EpisodePageConfig {
     pub query: BTreeMap<String, serde_json::Value>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ChapterApiConfig {
     #[serde(default)]
@@ -475,52 +475,55 @@ pub async fn search_anime(rule: &AnimeRule, keyword: &str) -> Result<Vec<SearchI
         return Err("CAPTCHA_REQUIRED: 源站需要验证".into());
     }
 
-    let list_css = xpath_to_css(&rule.search_list);
-    let name_css = xpath_to_css(&rule.search_name);
-    let result_css = xpath_to_css(&rule.search_result);
-
     // HTML 解析是同步 CPU 密集操作。并发搜「全部源」时若在 async worker 线程上解析，
     // 十几个源会瞬间占满 tokio 工作线程池，导致 IPC / 计时器都跑不动、整库「卡死」。
     // 放到阻塞线程池：async 运行时保持响应，各源独立并发返回。
-    let items = tokio::task::spawn_blocking(move || -> Result<Vec<SearchItem>, String> {
-        let doc = scraper::Html::parse_document(&html);
-        let list_sel = scraper::Selector::parse(&list_css)
-            .map_err(|e| format!("选择器错误 (searchList: {}): {:?}", list_css, e))?;
+    let parse_rule = rule.clone();
+    let items = tokio::task::spawn_blocking(move || parse_search_html(&parse_rule, &html))
+        .await
+        .map_err(|e| format!("解析任务失败: {}", e))??;
 
-        let mut items = Vec::new();
-        for elem in doc.select(&list_sel) {
-            let name = if name_css.is_empty() {
-                elem.text().collect::<Vec<_>>().join("").trim().to_string()
-            } else if let Ok(sel) = scraper::Selector::parse(&name_css) {
-                elem.select(&sel)
-                    .next()
-                    .map(|e| e.text().collect::<Vec<_>>().join("").trim().to_string())
-                    .unwrap_or_default()
-            } else {
-                continue;
-            };
+    Ok(items)
+}
 
-            let url = if result_css.is_empty() {
-                elem.value().attr("href").unwrap_or("").to_string()
-            } else if let Ok(sel) = scraper::Selector::parse(&result_css) {
-                elem.select(&sel)
-                    .next()
-                    .and_then(|e| e.value().attr("href"))
-                    .unwrap_or("")
-                    .to_string()
-            } else {
-                continue;
-            };
+/// 按规则解析搜索页。使用完整 XPath 子集（`contains`、`starts-with`、
+/// 链式谓词、`ancestor::` 等），而不是把表达式粗略翻译成 CSS。
+fn parse_search_html(rule: &AnimeRule, html: &str) -> Result<Vec<SearchItem>, String> {
+    let doc = scraper::Html::parse_document(html);
+    let entries = crate::rules::xpath::select(doc.tree.root(), &rule.search_list)
+        .map_err(|e| format!("XPath 错误 (searchList: {}): {}", rule.search_list, e))?;
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
 
-            if !name.is_empty() && !url.is_empty() {
-                items.push(SearchItem { name, url });
-            }
+    let mut items = Vec::new();
+    for elem in entries {
+        let name = if rule.search_name.trim().is_empty() {
+            crate::rules::xpath::node_text(elem).trim().to_string()
+        } else {
+            let nodes = crate::rules::xpath::select(elem, &rule.search_name)
+                .map_err(|e| format!("XPath 错误 (searchName: {}): {}", rule.search_name, e))?;
+            nodes
+                .first()
+                .map(|node| crate::rules::xpath::node_text(*node).trim().to_string())
+                .unwrap_or_default()
+        };
+
+        let url = if rule.search_result.trim().is_empty() {
+            crate::rules::xpath::node_attr(elem, "href").unwrap_or_default()
+        } else {
+            let nodes = crate::rules::xpath::select(elem, &rule.search_result)
+                .map_err(|e| format!("XPath 错误 (searchResult: {}): {}", rule.search_result, e))?;
+            nodes
+                .first()
+                .and_then(|node| crate::rules::xpath::node_attr(*node, "href"))
+                .unwrap_or_default()
+        };
+        let url = url.trim().to_string();
+        if !name.is_empty() && !url.is_empty() {
+            items.push(SearchItem { name, url });
         }
-        Ok(items)
-    })
-    .await
-    .map_err(|e| format!("解析任务失败: {}", e))??;
-
+    }
     Ok(items)
 }
 
@@ -555,47 +558,49 @@ pub async fn fetch_roads(rule: &AnimeRule, page_url: &str) -> Result<Vec<Road>, 
         return Err("CAPTCHA_REQUIRED: 源站需要验证".into());
     }
 
-    let roads_css = xpath_to_css(&rule.chapter_roads);
-    let chapters_css = xpath_to_css(&rule.chapter_result);
-
     // 解析放到阻塞线程池，避免占用 async worker（与搜索同理，防止「获取线路中」卡死）
-    let roads = tokio::task::spawn_blocking(move || -> Result<Vec<Road>, String> {
-        let doc = scraper::Html::parse_document(&html);
-        let roads_sel = scraper::Selector::parse(&roads_css)
-            .map_err(|e| format!("选择器错误 (chapterRoads: {}): {:?}", roads_css, e))?;
+    let parse_rule = rule.clone();
+    let roads = tokio::task::spawn_blocking(move || parse_roads_html(&parse_rule, &html))
+        .await
+        .map_err(|e| format!("解析任务失败: {}", e))??;
 
-        let mut roads = Vec::new();
-        let mut count = 1;
-        for road_elem in doc.select(&roads_sel) {
-            let mut episodes = Vec::new();
-            if let Ok(ch_sel) = scraper::Selector::parse(&chapters_css) {
-                for ch in road_elem.select(&ch_sel) {
-                    let href = ch.value().attr("href").unwrap_or("").to_string();
-                    let name = ch
-                        .text()
-                        .collect::<Vec<_>>()
-                        .join("")
-                        .trim()
-                        .to_string()
-                        .replace(char::is_whitespace, "");
-                    if !href.is_empty() && !name.is_empty() {
-                        episodes.push(Episode { name, url: href });
-                    }
-                }
+    Ok(roads)
+}
+
+/// 按规则解析章节页。每个线路节点的子查询使用相对 XPath 语义，
+/// 兼容 Kazumi 的 `.//a` 与 `//a` 两种常见写法。
+fn parse_roads_html(rule: &AnimeRule, html: &str) -> Result<Vec<Road>, String> {
+    let doc = scraper::Html::parse_document(html);
+    let road_nodes = crate::rules::xpath::select(doc.tree.root(), &rule.chapter_roads)
+        .map_err(|e| format!("XPath 错误 (chapterRoads: {}): {}", rule.chapter_roads, e))?;
+
+    let mut roads = Vec::new();
+    let mut count = 1;
+    for road_elem in road_nodes {
+        let mut episodes = Vec::new();
+        let chapter_nodes = crate::rules::xpath::select(road_elem, &rule.chapter_result)
+            .map_err(|e| format!("XPath 错误 (chapterResult: {}): {}", rule.chapter_result, e))?;
+        for ch in chapter_nodes {
+            let href = crate::rules::xpath::node_attr(ch, "href")
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            let mut name = crate::rules::xpath::node_text(ch).replace(char::is_whitespace, "");
+            if name.is_empty() {
+                name = format!("第{}集", episodes.len() + 1);
             }
-            if !episodes.is_empty() {
-                roads.push(Road {
-                    name: format!("播放线路{}", count),
-                    episodes,
-                });
-                count += 1;
+            if !href.is_empty() {
+                episodes.push(Episode { name, url: href });
             }
         }
-        Ok(roads)
-    })
-    .await
-    .map_err(|e| format!("解析任务失败: {}", e))??;
-
+        if !episodes.is_empty() {
+            roads.push(Road {
+                name: format!("播放线路{}", count),
+                episodes,
+            });
+            count += 1;
+        }
+    }
     Ok(roads)
 }
 
@@ -1253,15 +1258,13 @@ pub fn is_captcha_page(rule: &AnimeRule, html: &str) -> bool {
 }
 
 fn captcha_selector_matches(html: &str, xpath: &str) -> bool {
-    let css = xpath_to_css(xpath);
-    if css.is_empty() {
+    if xpath.trim().is_empty() {
         return false;
     }
-    let Ok(selector) = scraper::Selector::parse(&css) else {
-        return false;
-    };
     let doc = scraper::Html::parse_document(html);
-    doc.select(&selector).next().is_some()
+    crate::rules::xpath::select(doc.tree.root(), xpath)
+        .map(|nodes| !nodes.is_empty())
+        .unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -1431,6 +1434,79 @@ mod tests {
         assert!(rule.use_native_player);
         assert!(rule.anti_crawler_config.enabled);
         assert_eq!(rule.anti_crawler_config.captcha_type, "2");
+    }
+
+    #[test]
+    fn legacy_search_parser_supports_kazumi_xpath_predicates() {
+        let rule: AnimeRule = serde_json::from_value(serde_json::json!({
+            "name": "xpath-search-fixture",
+            "baseUrl": "https://example.com",
+            "searchUrl": "/search?wd=@keyword",
+            "searchList": "//*[contains(@class,'hl-item-content')][not(contains(@class,'is-ad'))]/*[contains(@class,'hl-item-title')]",
+            "searchName": "./a",
+            "searchResult": "./a",
+            "chapterRoads": "//div[@class='road']",
+            "chapterResult": ".//a"
+        }))
+        .unwrap();
+        let html = r#"
+          <section class="hl-list-wrap">
+            <div class="hl-item-content is-ad"><div class="hl-item-title"><a href="/ad">推广</a></div></div>
+            <div class="hl-item-content"><div class="hl-item-title"><a href="/v/1">转生就是剑 第二季</a></div></div>
+            <div class="hl-item-content"><div class="hl-item-title"><a href="/v/2">另一部番</a></div></div>
+          </section>"#;
+        let items = parse_search_html(&rule, html).unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].name, "转生就是剑 第二季");
+        assert_eq!(items[0].url, "/v/1");
+        assert_eq!(items[1].url, "/v/2");
+    }
+
+    #[test]
+    fn legacy_road_parser_supports_kazumi_xpath_axes_and_union() {
+        let rule: AnimeRule = serde_json::from_value(serde_json::json!({
+            "name": "xpath-road-fixture",
+            "baseUrl": "https://example.com",
+            "searchUrl": "/search?wd=@keyword",
+            "searchList": "//div",
+            "searchName": ".//a",
+            "searchResult": ".//a",
+            "chapterRoads": "//div[starts-with(@id,'playlist')][contains(@class,'lists-box')]",
+            "chapterResult": "//a[starts-with(@href,'/play/')] | //span[@class='ep']"
+        }))
+        .unwrap();
+        let html = r#"
+          <div id="playlist1" class="lists-box">
+            <a href="/play/1"> 第一话 </a>
+            <a href="/play/2"><span class="ep"> 第二 话 </span></a>
+            <button class="copy">复制</button>
+          </div>
+          <div id="unrelated" class="lists-box"><a href="/play/other">其他</a></div>"#;
+        let roads = parse_roads_html(&rule, html).unwrap();
+        assert_eq!(roads.len(), 1);
+        assert_eq!(roads[0].name, "播放线路1");
+        assert_eq!(roads[0].episodes.len(), 2);
+        assert_eq!(roads[0].episodes[0].name, "第一话");
+        assert_eq!(roads[0].episodes[0].url, "/play/1");
+        assert_eq!(roads[0].episodes[1].name, "第二话");
+    }
+
+    #[test]
+    fn legacy_road_parser_uses_fallback_name_and_reports_bad_xpath() {
+        let mut rule = base_rule();
+        rule.chapter_roads = "//div[@class='road']".into();
+        rule.chapter_result = ".//a".into();
+        let roads = parse_roads_html(
+            &rule,
+            r#"<div class="road"><a href="/1"> </a><a href="">空链接</a></div>"#,
+        )
+        .unwrap();
+        assert_eq!(roads[0].episodes.len(), 1);
+        assert_eq!(roads[0].episodes[0].name, "第1集");
+
+        rule.search_list = "//div[contains(@class,'item')".into();
+        let error = parse_search_html(&rule, "<div class='item'></div>").unwrap_err();
+        assert!(error.contains("searchList"), "unexpected error: {error}");
     }
 
     #[test]

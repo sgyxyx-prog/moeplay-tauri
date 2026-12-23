@@ -152,7 +152,7 @@ fn sort_by_search_health<T>(
 }
 
 /// 把当前规则集落盘（每次变更后调用；写失败仅告警，不影响内存态）
-fn persist_rules(rules: &[AnimeRule]) {
+pub(crate) fn persist_rules(rules: &[AnimeRule]) {
     let path = anime::anime_rules_path();
     if let Some(parent) = path.parent() {
         if let Err(e) = fs::create_dir_all(parent) {
@@ -1313,14 +1313,13 @@ mod search_health_tests {
     }
 }
 
-/// 从 KazumiRules 同步规则并导入旧规则系统（前端规则列表直接可用）。
-/// 返回同步+导入统计。
-#[tauri::command]
-pub async fn anime_import_kazumi_rules(
-    state: State<'_, AnimeState>,
-    force: Option<bool>,
-) -> Result<serde_json::Value, String> {
-    let sync = crate::rules::kazumi_sync::sync_from_kazumi(force.unwrap_or(false)).await;
+/// 把已经同步到磁盘的 Kazumi 规则导入旧番剧规则状态（前端 `anime_search` 直接使用）。
+///
+/// 后台周期同步也复用该函数，因此不需要等用户重启或打开规则设置页。返回
+/// `(已导入/更新的规则数, 解析错误列表)`。
+pub(crate) fn import_kazumi_rules_from_disk(
+    state: &AnimeState,
+) -> Result<(usize, Vec<String>), String> {
     let dir = crate::rules::kazumi_sync::kazumi_rules_dir();
     let mut imported: Vec<AnimeRule> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
@@ -1361,6 +1360,28 @@ pub async fn anime_import_kazumi_rules(
     }
     persist_rules(&store);
     drop(store);
+    Ok((upserted, errors))
+}
+
+/// 从 KazumiRules 同步规则并导入旧规则系统（前端规则列表直接可用）。
+/// 返回同步+导入统计。
+#[tauri::command]
+pub async fn anime_import_kazumi_rules(
+    app: tauri::AppHandle,
+    state: State<'_, AnimeState>,
+    force: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    let sync = crate::rules::kazumi_sync::sync_from_kazumi(force.unwrap_or(false)).await;
+    let (upserted, errors) = import_kazumi_rules_from_disk(&state)?;
+    if upserted > 0 {
+        let _ = app.emit(
+            "kazumi-rules-synced",
+            serde_json::json!({
+                "added": sync.added,
+                "updated": sync.updated,
+            }),
+        );
+    }
     Ok(serde_json::json!({
         "imported": upserted,
         "catalogTotal": sync.catalog_total,

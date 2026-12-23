@@ -988,16 +988,47 @@ pub fn run() {
             }
 
             // KazumiRules 规则库同步（kazumi 更新源后应用自动跟进）：
-            // 启动后延迟 60s 后台同步一次，失败静默（下次启动或手动按钮重试）。
+            // 启动后延迟 60s 后台同步，之后每 6 小时检查一次。有变化时同时刷新新规则引擎
+            // 和旧番剧规则状态，避免新规则落盘后本次会话仍不可用。失败静默并在下一轮重试。
             {
+                let app_handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-                    let result = rules::kazumi_sync::sync_from_kazumi(false).await;
-                    tracing::info!(
-                        "KazumiRules 启动同步: catalog={} added={} updated={} unchanged={} failed={} invalid={}",
-                        result.catalog_total, result.added, result.updated,
-                        result.unchanged, result.failed, result.invalid,
-                    );
+                    let mut interval =
+                        tokio::time::interval(std::time::Duration::from_secs(6 * 3600));
+                    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                    // 首 tick 立即返回：先消费掉，启动 60s 后的首轮同步结束后再等 6 小时。
+                    interval.tick().await;
+                    loop {
+                        let result = rules::kazumi_sync::sync_from_kazumi(false).await;
+                        tracing::info!(
+                            "KazumiRules 自动同步: catalog={} added={} updated={} unchanged={} failed={} invalid={}",
+                            result.catalog_total, result.added, result.updated,
+                            result.unchanged, result.failed, result.invalid,
+                        );
+                        if result.added + result.updated > 0 {
+                            let _ = commands::reload_rules_from_disk(&app_handle).await;
+                            let anime_state = app_handle.state::<anime::AnimeState>();
+                            match commands::import_kazumi_rules_from_disk(&anime_state) {
+                                Ok((count, errors)) => tracing::info!(
+                                    "KazumiRules 自动同步后刷新旧番剧规则: {count} 条，解析错误 {} 条",
+                                    errors.len()
+                                ),
+                                Err(error) => tracing::warn!(
+                                    "KazumiRules 自动同步后刷新旧番剧规则失败: {error}"
+                                ),
+                            }
+                            let _ = app_handle.emit(
+                                "kazumi-rules-synced",
+                                &serde_json::json!({
+                                    "added": result.added,
+                                    "updated": result.updated,
+                                }),
+                            );
+                        }
+                        // 等待下一轮 6 小时检查。
+                        interval.tick().await;
+                    }
                 });
             }
 

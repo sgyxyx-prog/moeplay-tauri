@@ -346,6 +346,27 @@ impl Sandbox {
             let rule_id = self.rule_id.clone();
             let fetch_fn = build_fetch_function(ctx.clone(), http, rule_id)?;
             globals.set("fetch", fetch_fn)?;
+
+            // ── XPath 辅助函数（纯内存 HTML 解析，不接触外部能力）────────────
+            // KazumiRules 的 XPath 远超「XPath → CSS」能覆盖的子集。
+            // 原生闭包直接对 scraper 文档树求值，避免把 expressiveness
+            // 寄托在脆弱的字符串翻译或手写 DOM 遍历上。
+            let xpath_document = Function::new(
+                ctx.clone(),
+                |ctx: Ctx<'_>, html: String, expression: String| -> rquickjs::Result<String> {
+                    crate::rules::xpath::query_document_json(&html, &expression)
+                        .map_err(|error| Exception::throw_message(&ctx, &error))
+                },
+            )?;
+            globals.set("__moe_xpath", xpath_document)?;
+            let xpath_fragment = Function::new(
+                ctx.clone(),
+                |ctx: Ctx<'_>, html: String, expression: String| -> rquickjs::Result<String> {
+                    crate::rules::xpath::query_fragment_json(&html, &expression)
+                        .map_err(|error| Exception::throw_message(&ctx, &error))
+                },
+            )?;
+            globals.set("__moe_xpath_fragment", xpath_fragment)?;
             Ok(())
         })
     }
