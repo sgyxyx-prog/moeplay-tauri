@@ -72,9 +72,35 @@ pub struct RuleManifest {
     pub user_agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub referer: Option<String>,
-    /// kazumi 规则 api 版本（1..=7），仅信息用途
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// kazumi 规则 API 版本（新版 JSON API 规则通常为 "10"），仅信息用途
+    #[serde(default, alias = "api", skip_serializing_if = "Option::is_none")]
     pub kazumi_api: Option<String>,
+    /// kazumi 的搜索与章节模式（`xpath` / `api`）。API 规则没有 XPath 字段，
+    /// 必须保留这些配置供加载期生成 JS 适配脚本。
+    #[serde(
+        default,
+        alias = "searchMode",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub search_mode: String,
+    #[serde(
+        default,
+        alias = "chapterMode",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub chapter_mode: String,
+    #[serde(
+        default,
+        alias = "searchApiConfig",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub search_api_config: Option<crate::anime::SearchApiConfig>,
+    #[serde(
+        default,
+        alias = "chapterApiConfig",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub chapter_api_config: Option<crate::anime::ChapterApiConfig>,
     #[serde(
         default,
         alias = "muliSources",
@@ -258,28 +284,141 @@ pub fn normalize_kazumi(m: &mut RuleManifest) -> Result<(), RuleLoadError> {
     let is_kazumi = m.search_url.is_some()
         || m.search_list.is_some()
         || m.chapter_roads.is_some()
-        || m.kazumi_api.is_some();
+        || m.kazumi_api.is_some()
+        || !m.search_mode.trim().is_empty()
+        || !m.chapter_mode.trim().is_empty()
+        || m.search_api_config.is_some()
+        || m.chapter_api_config.is_some();
     if !is_kazumi {
         return Ok(());
     }
-    let missing: Vec<&str> = [
-        ("searchURL", m.search_url.as_deref()),
-        ("searchList", m.search_list.as_deref()),
-        ("searchName", m.search_name.as_deref()),
-        ("searchResult", m.search_result.as_deref()),
-        ("chapterRoads", m.chapter_roads.as_deref()),
-        ("chapterResult", m.chapter_result.as_deref()),
-    ]
-    .iter()
-    .filter(|(_, v)| v.is_none() || v.unwrap().trim().is_empty())
-    .map(|(k, _)| *k)
-    .collect();
+
+    let nonempty = |value: &Option<String>| value.as_deref().is_some_and(|v| !v.trim().is_empty());
+    let search_xpath_complete = nonempty(&m.search_url)
+        && nonempty(&m.search_list)
+        && nonempty(&m.search_name)
+        && nonempty(&m.search_result);
+    let chapter_xpath_complete = nonempty(&m.chapter_roads) && nonempty(&m.chapter_result);
+
+    // Kazumi 9/10 的规则可以搜索走 API、章节走 XPath（或反过来），也可以
+    // 两者都走 API。模式字段缺省时仅在对应 XPath 字段不完整且存在 API 配置
+    // 的情况下推断为 API，以兼容旧版没有 searchMode 的规则。
+    let search_mode = m.search_mode.trim();
+    let search_api = !search_mode.eq_ignore_ascii_case("xpath")
+        && (search_mode.eq_ignore_ascii_case("api")
+            || (m.search_api_config.is_some()
+                && (search_mode.is_empty() || !search_xpath_complete)));
+    let chapter_mode = m.chapter_mode.trim();
+    let chapter_api = !chapter_mode.eq_ignore_ascii_case("xpath")
+        && (chapter_mode.eq_ignore_ascii_case("api")
+            || (m.chapter_api_config.is_some()
+                && (chapter_mode.is_empty() || !chapter_xpath_complete)));
+
+    let mut missing: Vec<&str> = Vec::new();
+    if search_api {
+        if m.search_api_config.is_none() {
+            missing.push("searchApiConfig");
+        }
+    } else {
+        for (key, value) in [
+            ("searchURL", &m.search_url),
+            ("searchList", &m.search_list),
+            ("searchName", &m.search_name),
+            ("searchResult", &m.search_result),
+        ] {
+            if !nonempty(value) {
+                missing.push(key);
+            }
+        }
+    }
+    if chapter_api {
+        if m.chapter_api_config.is_none() {
+            missing.push("chapterApiConfig");
+        }
+    } else {
+        for (key, value) in [
+            ("chapterRoads", &m.chapter_roads),
+            ("chapterResult", &m.chapter_result),
+        ] {
+            if !nonempty(value) {
+                missing.push(key);
+            }
+        }
+    }
     if !missing.is_empty() {
         return Err(RuleLoadError::schema(format!(
             "kazumi 格式规则缺少字段: {}",
             missing.join(", ")
         )));
     }
+    if search_api {
+        validate_kazumi_search_api_config(
+            m.search_api_config
+                .as_ref()
+                .expect("searchApiConfig 已在上方检查"),
+        )?;
+    }
+    if chapter_api {
+        validate_kazumi_chapter_api_config(
+            m.chapter_api_config
+                .as_ref()
+                .expect("chapterApiConfig 已在上方检查"),
+        )?;
+    }
+
+    let api_search_config = if search_api {
+        let config = m
+            .search_api_config
+            .as_ref()
+            .expect("searchApiConfig 已在上方检查");
+        let envelope = serde_json::json!({
+            "baseUrl": m.base_url.trim().trim_end_matches('/'),
+            "userAgent": m.user_agent.as_deref().unwrap_or(""),
+            "referer": m.referer.as_deref().unwrap_or(""),
+            "request": &config.request,
+            "listPath": config.list_path.trim(),
+            "namePath": config.name_path.trim(),
+            "sourcePath": config.source_path.trim(),
+            "sourceTemplate": config.source_template.trim(),
+        });
+        Some(
+            serde_json::to_string(&envelope)
+                .map_err(|e| RuleLoadError::schema(format!("searchApiConfig 序列化失败: {e}")))?,
+        )
+    } else {
+        None
+    };
+    let api_chapter_config = if chapter_api {
+        let config = m
+            .chapter_api_config
+            .as_ref()
+            .expect("chapterApiConfig 已在上方检查");
+        let envelope = serde_json::json!({
+            "baseUrl": m.base_url.trim().trim_end_matches('/'),
+            "userAgent": m.user_agent.as_deref().unwrap_or(""),
+            "referer": m.referer.as_deref().unwrap_or(""),
+            "request": &config.request,
+            "format": config.format.trim(),
+            "roadsPath": config.roads_path.trim(),
+            "roadNamePath": config.road_name_path.trim(),
+            "episodesPath": config.episodes_path.trim(),
+            "episodeNamePath": config.episode_name_path.trim(),
+            "episodeUrlPath": config.episode_url_path.trim(),
+            "roadNamesPath": config.road_names_path.trim(),
+            "roadEpisodesPath": config.road_episodes_path.trim(),
+            "roadSeparator": config.road_separator.clone(),
+            "episodeSeparator": config.episode_separator.clone(),
+            "fieldSeparator": config.field_separator.clone(),
+            "variables": &config.variables,
+            "episodePage": &config.episode_page,
+        });
+        Some(
+            serde_json::to_string(&envelope)
+                .map_err(|e| RuleLoadError::schema(format!("chapterApiConfig 序列化失败: {e}")))?,
+        )
+    } else {
+        None
+    };
 
     let adapter = KAZUMI_ADAPTER_JS;
     let base = m.base_url.trim().trim_end_matches('/');
@@ -309,16 +448,32 @@ pub fn normalize_kazumi(m: &mut RuleManifest) -> Result<(), RuleLoadError> {
     let chapter_roads = s(&m.chapter_roads);
     let chapter_result = s(&m.chapter_result);
     let base_js = serde_json::to_string(&format!("{base}/")).unwrap_or_default();
+    let api_search_json = api_search_config.as_deref().unwrap_or("null");
+    let api_chapter_json = api_chapter_config.as_deref().unwrap_or("null");
 
-    m.search = format!(
-        r#"{adapter}
+    m.search = if search_api {
+        format!(
+            r#"{adapter}
+var KZ_API_SEARCH = {api_search_json};
+function search(kw, page) {{
+  try {{
+    return kzApiSearch(KZ_API_SEARCH, kw, page).catch(function (e) {{
+      throw new Error('search: ' + kzApiErrorMessage(e));
+    }});
+  }} catch (e) {{
+    throw new Error('search: ' + kzApiErrorMessage(e));
+  }}
+}}"#
+        )
+    } else {
+        format!(
+            r#"{adapter}
 function search(kw, page) {{
   try {{
     var url = {search_url}.replace('@keyword', encodeURIComponent(kw));
     return fetch(url, {{ headers: {headers} }}).then(function (r) {{
       if (r.status !== 200 || !r.dom) return [];
-      var root = JSON.parse(r.dom);
-      var list = kzXPath(root, {search_list});
+      var list = kzXPathDocument(r.body || '', {search_list});
       var out = [];
       for (var i = 0; i < list.length && i < 60; i++) {{
         var nameEl = kzXPath1(list[i], {search_name});
@@ -333,10 +488,20 @@ function search(kw, page) {{
     }}).catch(function (e) {{ throw new Error('search: ' + e.message); }});
   }} catch (e) {{ throw new Error('search: ' + e.message); }}
 }}"#,
-    );
+        )
+    };
 
-    m.detail = format!(
-        r#"{adapter}
+    m.detail = if search_api {
+        format!(
+            r#"{adapter}
+function detail(url) {{
+  try {{ return kzApiDetailFromUrl(url); }}
+  catch (e) {{ return {{ title: '未知', cover: null, description: null, extra: {{}} }}; }}
+}}"#
+        )
+    } else {
+        format!(
+            r#"{adapter}
 function detail(url) {{
   return fetch(url, {{ headers: {headers} }}).then(function (r) {{
     if (r.status !== 200) return {{ title: '未知', cover: null, description: null, extra: {{}} }};
@@ -352,15 +517,30 @@ function detail(url) {{
     }};
   }}).catch(function () {{ return {{ title: '未知', cover: null, description: null, extra: {{}} }}; }});
 }}"#
-    );
+        )
+    };
 
-    m.chapter = format!(
-        r#"{adapter}
+    m.chapter = if chapter_api {
+        format!(
+            r#"{adapter}
+var KZ_API_CHAPTER = {api_chapter_json};
+function chapter(detailUrl) {{
+  try {{
+    return kzApiChapters(KZ_API_CHAPTER, detailUrl).catch(function (e) {{
+      throw new Error('chapter: ' + kzApiErrorMessage(e));
+    }});
+  }} catch (e) {{
+    throw new Error('chapter: ' + kzApiErrorMessage(e));
+  }}
+}}"#
+        )
+    } else {
+        format!(
+            r#"{adapter}
 function chapter(detailUrl) {{
   return fetch(detailUrl, {{ headers: {headers} }}).then(function (r) {{
     if (r.status !== 200 || !r.dom) return [];
-    var root = JSON.parse(r.dom);
-    var roads = kzXPath(root, {chapter_roads});
+    var roads = kzXPathDocument(r.body || '', {chapter_roads});
     var out = [];
     var idx = 0;
     var seen = {{}};
@@ -381,7 +561,8 @@ function chapter(detailUrl) {{
     return out;
   }}).catch(function (e) {{ throw new Error('chapter: ' + e.message); }});
 }}"#
-    );
+        )
+    };
 
     m.parse = format!(
         r#"{adapter}
@@ -390,6 +571,77 @@ function parse(chapterUrl) {{
 }}"#
     );
 
+    Ok(())
+}
+
+fn validate_kazumi_search_api_config(
+    config: &crate::anime::SearchApiConfig,
+) -> Result<(), RuleLoadError> {
+    let method = config.request.method.trim().to_ascii_uppercase();
+    if !matches!(method.as_str(), "GET" | "POST") {
+        return Err(RuleLoadError::schema(format!(
+            "kazumi API 规则配置无效: unsupported API request method: {method}"
+        )));
+    }
+    if config.request.url.trim().is_empty() {
+        return Err(RuleLoadError::schema(
+            "kazumi API 规则配置无效: searchApiConfig.request.url 不能为空",
+        ));
+    }
+    for (key, value) in [
+        ("listPath", config.list_path.as_str()),
+        ("namePath", config.name_path.as_str()),
+        ("sourcePath", config.source_path.as_str()),
+    ] {
+        if value.trim().is_empty() {
+            return Err(RuleLoadError::schema(format!(
+                "kazumi API 规则配置无效: searchApiConfig.{key} 不能为空"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_kazumi_chapter_api_config(
+    config: &crate::anime::ChapterApiConfig,
+) -> Result<(), RuleLoadError> {
+    let method = config.request.method.trim().to_ascii_uppercase();
+    if !matches!(method.as_str(), "GET" | "POST") {
+        return Err(RuleLoadError::schema(format!(
+            "kazumi API 规则配置无效: unsupported API request method: {method}"
+        )));
+    }
+    if config.request.url.trim().is_empty() {
+        return Err(RuleLoadError::schema(
+            "kazumi API 规则配置无效: chapterApiConfig.request.url 不能为空",
+        ));
+    }
+    let format = config.format.trim().to_ascii_lowercase();
+    if !format.is_empty() && format != "nested" && format != "delimited" {
+        return Err(RuleLoadError::schema(format!(
+            "kazumi API 规则配置无效: unsupported API chapter format: {}",
+            config.format
+        )));
+    }
+    if format == "delimited" {
+        if config.road_separator.is_empty()
+            || config.episode_separator.is_empty()
+            || config.field_separator.is_empty()
+        {
+            return Err(RuleLoadError::schema(
+                "kazumi API 规则配置无效: 章节分隔符不能为空",
+            ));
+        }
+        if config.road_episodes_path.trim().is_empty() {
+            return Err(RuleLoadError::schema(
+                "kazumi API 规则配置无效: chapterApiConfig.roadEpisodesPath 不能为空",
+            ));
+        }
+    } else if config.episodes_path.trim().is_empty() {
+        return Err(RuleLoadError::schema(
+            "kazumi API 规则配置无效: chapterApiConfig.episodesPath 不能为空",
+        ));
+    }
     Ok(())
 }
 

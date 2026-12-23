@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.25.1 - 2026-12-23
+
+- 番剧规则兼容性继续补齐：旧番剧规则引擎与统一规则沙箱都支持 Kazumi 常用的 XPath 2 表达式——谓词比较、`and`/`or`/`not`、`contains` / `starts-with` / `normalize-space`、`following` / `preceding` / `ancestor` 等轴以及 `|` 并集；无根节点 HTML 片段同样能按上下文解析。
+- 修复旧版番剧规则中的 XPath 条件与属性比较，按真实 KazumiRules 数据验证了 AGE、7sefun、Fantuan、lzizy、mifun、moonci 等纯 XPath 源的搜索与章节解析；cyfz JSON API 源的搜索与多线路章节也可正常解析。
+- KazumiRules 改为启动后自动同步并每 6 小时检查更新；新增、更新或手动同步后立即热重载统一规则引擎与旧番剧规则列表并通知前端，无需重启应用。失效的旧规则保留并给出可读错误。
+- 第三方来源仍可能因 Cloudflare 挑战、站点变更或下架而失效；本版未绕过这些外部限制。
+
 ## 0.25.0 - 2026-12-23
 
 - 漫画新增 Breeze 社区插件源：可刷新官方索引、安装/更新/卸载插件，并在应用内搜索、查看详情、切换章节及连续阅读；图片与脚本只在本机运行，Breeze 页面按需加载。

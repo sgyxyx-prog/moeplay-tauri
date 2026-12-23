@@ -48,6 +48,22 @@ fn discover_rule_inputs(app: &tauri::AppHandle) -> Vec<RuleInput> {
     inputs
 }
 
+/// 重新扫描内置 + 自定义规则目录并刷新引擎注册表，返回完整加载结果。
+///
+/// KazumiRules 同步、内置规则包热更新后都走这里，避免已落盘的新规则要等下次冷启动
+/// 才进入执行引擎。`load_rules` 对同 id 的规则是覆盖式更新，不会注销其他规则。
+pub(crate) async fn reload_rules_from_disk(app: &tauri::AppHandle) -> Vec<LoadedRule> {
+    let engine = app.state::<RuleEngineState>().0.clone();
+    let inputs = discover_rule_inputs(app);
+    let loaded = engine.load_rules(inputs).await;
+    let ready = loaded
+        .iter()
+        .filter(|rule| rule.status == RuleStatus::Ready)
+        .count();
+    tracing::info!("重载规则完成: Ready {ready}/{}", loaded.len());
+    loaded
+}
+
 /// 加载全部规则（内置 + 自定义），返回含 Invalid 项的完整列表。
 #[tauri::command]
 pub async fn rules_load_all(
@@ -300,10 +316,30 @@ pub async fn rules_get_health(app: tauri::AppHandle) -> Result<Vec<SourceHealthI
 
 /// 从 KazumiRules 官方规则库同步（kazumi 更新源后，一键拉取最新规则）。
 /// 规则以 kazumi 原始格式落盘 `custom_rules/kazumi/`，下次 `rules_load_all`
-/// 时自动包装为可执行规则。返回同步统计。
+/// 时自动包装为可执行规则。有新增/更新时立即热重载引擎，并同时刷新旧番剧规则状态。
+/// 返回同步统计。
 #[tauri::command]
-pub async fn rules_sync_kazumi(force: Option<bool>) -> Result<KazumiSyncResult, String> {
-    Ok(crate::rules::kazumi_sync::sync_from_kazumi(force.unwrap_or(false)).await)
+pub async fn rules_sync_kazumi(
+    app: tauri::AppHandle,
+    force: Option<bool>,
+) -> Result<KazumiSyncResult, String> {
+    let result = crate::rules::kazumi_sync::sync_from_kazumi(force.unwrap_or(false)).await;
+    if result.added + result.updated > 0 {
+        reload_rules_from_disk(&app).await;
+        let anime_state = app.state::<crate::anime::AnimeState>();
+        if let Err(error) = crate::commands::import_kazumi_rules_from_disk(&anime_state) {
+            tracing::warn!("Kazumi 同步后刷新番剧规则失败: {error}");
+        }
+        let _ = tauri::Emitter::emit(
+            &app,
+            "kazumi-rules-synced",
+            serde_json::json!({
+                "added": result.added,
+                "updated": result.updated,
+            }),
+        );
+    }
+    Ok(result)
 }
 
 // ── 外部规则统一导入（MoePlay 原生 JSON / Legado-Lite JSON / Mangayomi JS）──
@@ -730,6 +766,10 @@ var __my_adapted = myAdaptProvider(__my_provider, {{ baseUrl: {base_js}, content
         user_agent: None,
         referer: None,
         kazumi_api: None,
+        search_mode: String::new(),
+        chapter_mode: String::new(),
+        search_api_config: None,
+        chapter_api_config: None,
         muli_sources: None,
     };
     validate_manifest(&manifest).map_err(|e| e.message)?;

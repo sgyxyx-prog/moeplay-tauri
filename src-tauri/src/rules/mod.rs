@@ -22,6 +22,7 @@ pub mod manifest_gen;
 pub mod sandbox;
 pub mod schema;
 pub mod update;
+pub mod xpath;
 
 use std::path::Path;
 use std::sync::Arc;

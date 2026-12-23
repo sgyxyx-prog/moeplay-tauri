@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{body_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::engine::{RuleEngine, RuleExecError, RuleInput};
@@ -48,6 +48,10 @@ fn make_manifest(name: &str, search: &str) -> RuleManifest {
         user_agent: None,
         referer: None,
         kazumi_api: None,
+        search_mode: String::new(),
+        chapter_mode: String::new(),
+        search_api_config: None,
+        chapter_api_config: None,
         muli_sources: None,
     }
 }
@@ -387,6 +391,45 @@ fn sandbox_global_surface_is_minimal() {
     // Promise/JSON 是规则运行必需（async/await、结构化解析），显式注入
     assert_eq!(obj.get("hasPromise"), Some(&serde_json::json!(true)));
     assert_eq!(obj.get("hasJson"), Some(&serde_json::json!(true)));
+}
+
+#[test]
+fn sandbox_xpath_globals_are_callable() {
+    let interrupt = Arc::new(AtomicBool::new(false));
+    let sandbox = Sandbox::new(test_http(), interrupt).unwrap();
+    let result = sandbox
+        .call(
+            r#"function search(k,p) {
+                return {
+                    documentType: typeof __moe_xpath,
+                    fragmentType: typeof __moe_xpath_fragment,
+                    nodes: JSON.parse(__moe_xpath('<html><body><div class="a"><a href="/x">Hi</a></div></body></html>', "//*[contains(@class,'a')]")),
+                    text: JSON.parse(__moe_xpath_fragment('<div class="a"><a href="/x">Hi</a></div>', ".//a[starts-with(@href,'/x')]"))
+                };
+            }"#,
+            "search",
+            vec![],
+        )
+        .expect("XPath 注入全局应可执行");
+    let obj = result.as_object().expect("应返回对象");
+    assert_eq!(
+        obj.get("documentType"),
+        Some(&serde_json::json!("function"))
+    );
+    assert_eq!(
+        obj.get("fragmentType"),
+        Some(&serde_json::json!("function"))
+    );
+    assert_eq!(
+        obj.get("nodes").and_then(|v| v.as_array()).map(Vec::len),
+        Some(1),
+        "nodes={:?}",
+        obj.get("nodes")
+    );
+    assert_eq!(
+        obj.get("text").and_then(|v| v.as_array()).map(Vec::len),
+        Some(1)
+    );
 }
 
 // ── 测试：注入前已存在全局 fetch → 强制覆盖为 reqwest 桥接 ─
@@ -2025,4 +2068,433 @@ fn sandbox_interrupt_handler_halts_infinite_loop_quickly() {
         elapsed < Duration::from_secs(2),
         "中断耗时过长: {elapsed:?}"
     );
+}
+
+// ── Kazumi JSON API（api >= 9）适配层回归 ───────────────────────────────
+
+#[test]
+fn kazumi_api_normalization_supports_mixed_and_inferred_modes() {
+    let raw = r#"{
+      "api": "10",
+      "type": "anime",
+      "name": "混合规则",
+      "version": "1.0.0",
+      "baseURL": "https://api.example.com/",
+      "searchMode": "api",
+      "chapterMode": "xpath",
+      "searchApiConfig": {
+        "request": { "method": "GET", "url": "https://api.example.com/search", "query": { "wd": "@keyword" } },
+        "listPath": "$.list[*]", "namePath": "$.name", "sourcePath": "$.id"
+      },
+      "chapterRoads": "//div[contains(@class,'road')]",
+      "chapterResult": "//a"
+    }"#;
+    let mut m = RuleManifest::from_str(raw, RuleFileFormat::Json).unwrap();
+    super::schema::normalize_kazumi(&mut m).unwrap();
+    assert!(m.search.contains("KZ_API_SEARCH"));
+    assert!(m.search.contains("kzApiSearch"));
+    assert!(m.detail.contains("kzApiDetailFromUrl"));
+    assert!(!m.chapter.contains("KZ_API_CHAPTER"));
+    assert!(m.chapter.contains("var roads = kzXPathDocument"));
+    assert!(m.parse.contains("kzParsePage"));
+
+    // 缺省 chapterMode 且 XPath 字段不完整时，有 chapterApiConfig 就推断为 API。
+    let inferred = r#"{
+      "api": "10",
+      "type": "anime",
+      "name": "推断 API 规则",
+      "version": "1.0.0",
+      "baseURL": "https://api.example.com/",
+      "searchMode": "api",
+      "searchApiConfig": {
+        "request": { "method": "GET", "url": "https://api.example.com/search" },
+        "listPath": "$.list[*]", "namePath": "$.name", "sourcePath": "$.id"
+      },
+      "chapterApiConfig": {
+        "request": { "method": "GET", "url": "https://api.example.com/episodes", "query": { "id": "@source" } },
+        "format": "nested",
+        "episodesPath": "$.data[*]",
+        "episodeNamePath": "$.name",
+        "episodeUrlPath": "$.url"
+      }
+    }"#;
+    let mut m = RuleManifest::from_str(inferred, RuleFileFormat::Json).unwrap();
+    super::schema::normalize_kazumi(&mut m).unwrap();
+    assert!(m.chapter.contains("KZ_API_CHAPTER"));
+    assert!(m.chapter.contains("kzApiChapters"));
+    assert!(!m.chapter.contains("var roads = kzXPathDocument"));
+}
+
+#[test]
+fn kazumi_api_normalization_reports_missing_or_invalid_api_config() {
+    let missing = r#"{
+      "api": "10", "type": "anime", "name": "缺少配置", "version": "1.0.0",
+      "baseURL": "https://api.example.com/", "searchMode": "api", "chapterMode": "api"
+    }"#;
+    let mut m = RuleManifest::from_str(missing, RuleFileFormat::Json).unwrap();
+    let err = super::schema::normalize_kazumi(&mut m).unwrap_err().message;
+    assert!(err.contains("searchApiConfig"), "unexpected err: {err}");
+    assert!(err.contains("chapterApiConfig"), "unexpected err: {err}");
+
+    let invalid = r#"{
+      "api": "10", "type": "anime", "name": "错误格式", "version": "1.0.0",
+      "baseURL": "https://api.example.com/", "searchMode": "api", "chapterMode": "api",
+      "searchApiConfig": {
+        "request": { "method": "GET", "url": "https://api.example.com/search" },
+        "listPath": "$.list[*]", "namePath": "$.name", "sourcePath": "$.id"
+      },
+      "chapterApiConfig": {
+        "request": { "method": "GET", "url": "https://api.example.com/episodes" },
+        "format": "mystery", "episodesPath": "$.data[*]"
+      }
+    }"#;
+    let mut m = RuleManifest::from_str(invalid, RuleFileFormat::Json).unwrap();
+    let err = super::schema::normalize_kazumi(&mut m).unwrap_err().message;
+    assert!(
+        err.contains("unsupported API chapter format: mystery"),
+        "unexpected err: {err}"
+    );
+}
+
+#[tokio::test]
+async fn kazumi_api_engine_searches_posts_json_and_reads_nested_chapters() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/search"))
+        .and(query_param("category", "anime"))
+        .and(header("X-Api-Token", "ok"))
+        .and(header("content-type", "application/json"))
+        .and(body_json(serde_json::json!({
+            "keyword": "进击 的巨人",
+            "nested": { "keep": 7 },
+            "items": [1, "x"]
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": {
+                "items": [
+                    { "title": "进击的巨人", "id": "/m/42" },
+                    { "title": "缺少 id 的条目", "id": "" }
+                ]
+            }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/episodes"))
+        .and(query_param("id", "/m/42"))
+        .and(header("X-Api-Token", "ok"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": {
+                "token": "abc",
+                "roads": [
+                    { "name": "主线", "episodes": [
+                        { "name": "第1话", "url": "ep1" },
+                        { "name": "第2话", "url": "ep2" }
+                    ] }
+                ]
+            }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let raw = format!(
+        r#"{{
+          "api": "10", "type": "anime", "name": "API 回归", "version": "1.0.0",
+          "baseURL": "{base}/",
+          "searchMode": "api", "chapterMode": "api",
+          "searchApiConfig": {{
+            "request": {{
+              "method": "POST", "url": "{base}/search",
+              "headers": {{ "X-Api-Token": "ok" }},
+              "query": {{ "category": "anime" }},
+              "bodyType": "json",
+              "body": {{ "keyword": "@keyword", "nested": {{ "keep": 7 }}, "items": [1, "x"] }}
+            }},
+            "listPath": "$.data.items[*]", "namePath": "$.title", "sourcePath": "$.id",
+            "sourceTemplate": "{base}/detail/@source"
+          }},
+          "chapterApiConfig": {{
+            "request": {{
+              "method": "GET", "url": "{base}/episodes",
+              "headers": {{ "X-Api-Token": "ok" }},
+              "query": {{ "id": "@source" }}
+            }},
+            "format": "nested", "roadsPath": "$.data.roads[*]",
+            "roadNamePath": "$.name", "episodesPath": "$.episodes[*]",
+            "episodeNamePath": "$.name", "episodeUrlPath": "$.url",
+            "variables": {{ "token": "$.data.token" }},
+            "episodePage": {{
+              "url": "/play/@token/@source/@episodeUrl",
+              "query": {{ "episode": "@episodeUrl", "road": "@roadNumber", "episodeIndex": "@episodeIndex" }}
+            }}
+          }}
+        }}"#,
+        base = server.uri()
+    );
+    let mut manifest = RuleManifest::from_str(&raw, RuleFileFormat::Json).unwrap();
+    super::schema::normalize_kazumi(&mut manifest).unwrap();
+    let engine = test_engine();
+    let loaded = engine
+        .load_rules(vec![RuleInput::Manifest {
+            manifest,
+            origin: RuleOrigin::Custom,
+        }])
+        .await;
+    let rule = &loaded[0];
+    assert_eq!(
+        rule.status,
+        RuleStatus::Ready,
+        "规则应为 Ready: {:?}",
+        rule.error
+    );
+
+    let items = engine
+        .search(&rule.id, "进击 的巨人", 1, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].title, "进击的巨人");
+    assert!(items[0]
+        .url
+        .starts_with(&format!("{}/detail/%2Fm%2F42#", server.uri())));
+    assert!(items[0].url.contains("moeplay-kz-source=%2Fm%2F42"));
+
+    let chapters = engine
+        .chapters(&rule.id, &items[0].url, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(chapters.len(), 2);
+    assert_eq!(chapters[0].title, "第1话");
+    assert_eq!(chapters[0].index, 1);
+    assert_eq!(
+        chapters[0].url,
+        format!(
+            "{}/play/abc/%2Fm%2F42/ep1?episode=ep1&episodeIndex=0&road=1",
+            server.uri()
+        )
+    );
+    assert_eq!(
+        chapters[1].url,
+        format!(
+            "{}/play/abc/%2Fm%2F42/ep2?episode=ep2&episodeIndex=1&road=1",
+            server.uri()
+        )
+    );
+}
+
+#[tokio::test]
+async fn kazumi_api_engine_parses_delimited_roads_with_aliases_and_page_query() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/detail/7"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": {
+                "roadNames": "正片线$$$备用线",
+                "play": "第1话$ep-a#第2话$ep-b$$$第3话$ep-c"
+            }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let raw = format!(
+        r#"{{
+          "api": "10", "type": "anime", "name": "分隔符 API 回归", "version": "1.0.0",
+          "baseURL": "{base}/",
+          "searchMode": "api", "chapterMode": "api",
+          "searchApiConfig": {{
+            "request": {{ "method": "GET", "url": "{base}/search", "query": {{ "wd": "@keyword" }} }},
+            "listPath": "$.list[*]", "namePath": "$.name", "sourcePath": "$.id"
+          }},
+          "chapterApiConfig": {{
+            "request": {{ "method": "GET", "url": "{base}/detail/@source" }},
+            "format": "delimited", "roadNamesPath": "$.data.roadNames",
+            "roadEpisodesPath": "$.data.play",
+            "episodePage": {{ "url": "/watch/@source/@roadNumber/@episodeNumber" }}
+          }}
+        }}"#,
+        base = server.uri()
+    );
+    let mut manifest = RuleManifest::from_str(&raw, RuleFileFormat::Json).unwrap();
+    super::schema::normalize_kazumi(&mut manifest).unwrap();
+    let engine = test_engine();
+    let loaded = engine
+        .load_rules(vec![RuleInput::Manifest {
+            manifest,
+            origin: RuleOrigin::Custom,
+        }])
+        .await;
+    let rule = &loaded[0];
+    assert_eq!(
+        rule.status,
+        RuleStatus::Ready,
+        "规则应为 Ready: {:?}",
+        rule.error
+    );
+
+    let detail_url = format!(
+        "{base}/detail/7#moeplay-kz-source=7&moeplay-kz-title=test",
+        base = server.uri()
+    );
+    let chapters = engine
+        .chapters(&rule.id, &detail_url, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(chapters.len(), 3);
+    assert_eq!(chapters[0].title, "第1话");
+    assert_eq!(chapters[0].url, format!("{}/watch/7/1/1", server.uri()));
+    assert_eq!(chapters[1].url, format!("{}/watch/7/1/2", server.uri()));
+    assert_eq!(chapters[2].title, "第3话");
+    assert_eq!(chapters[2].url, format!("{}/watch/7/2/1", server.uri()));
+    assert_eq!(chapters[2].index, 3);
+}
+
+#[tokio::test]
+async fn kazumi_api_search_can_hand_off_to_xpath_chapters() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/search"))
+        .and(query_param("wd", "海贼王"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "list": [{ "name": "海贼王", "id": "8" }]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/detail/8"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"<html><body><div class="play-road"><a href="/ep/1">第1话</a><a href="/ep/2">第2话</a></div></body></html>"#,
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let raw = format!(
+        r#"{{
+          "api": "9", "type": "anime", "name": "混合回归", "version": "1.0.0",
+          "baseURL": "{base}/", "searchMode": "api", "chapterMode": "xpath",
+          "searchApiConfig": {{
+            "request": {{ "method": "GET", "url": "{base}/search", "query": {{ "wd": "@keyword" }} }},
+            "listPath": "$.list[*]", "namePath": "$.name", "sourcePath": "$.id",
+            "sourceTemplate": "{base}/detail/@source"
+          }},
+          "chapterRoads": "//div[contains(@class,'play-road')]",
+          "chapterResult": "//a"
+        }}"#,
+        base = server.uri()
+    );
+    let mut manifest = RuleManifest::from_str(&raw, RuleFileFormat::Json).unwrap();
+    super::schema::normalize_kazumi(&mut manifest).unwrap();
+    let engine = test_engine();
+    let loaded = engine
+        .load_rules(vec![RuleInput::Manifest {
+            manifest,
+            origin: RuleOrigin::Custom,
+        }])
+        .await;
+    let rule = &loaded[0];
+    assert_eq!(
+        rule.status,
+        RuleStatus::Ready,
+        "规则应为 Ready: {:?}",
+        rule.error
+    );
+
+    let items = engine
+        .search(&rule.id, "海贼王", 1, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(items.len(), 1);
+    assert!(items[0].url.contains("moeplay-kz-source=8"));
+    let chapters = engine
+        .chapters(&rule.id, &items[0].url, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(chapters.len(), 2);
+    assert_eq!(chapters[0].title, "第1话");
+    assert_eq!(chapters[0].url, format!("{}/ep/1", server.uri()));
+}
+
+#[tokio::test]
+async fn kazumi_xpath_engine_runs_kazumi_predicates_and_relative_paths() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/search"))
+        .and(query_param("wd", "转生就是剑"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(r#"
+          <html><body><section class="hl-list-wrap">
+            <div class="hl-item-content is-ad"><div class="hl-item-title"><a href="/detail/ad">推广</a></div></div>
+            <div class="hl-item-content"><div class="hl-item-title"><a href="/detail/1">转生就是剑 第二季</a></div></div>
+            <div class="hl-item-content"><div class="hl-item-title"><a href="/detail/2">另一部番</a></div></div>
+          </section></body></html>"#, "text/html; charset=utf-8"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/detail/1"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"
+          <html><body>
+            <div id="playlist1" class="lists-box">
+              <a href="/play/1"> 第一话 </a>
+              <a href="/play/2"><span> 第二话 </span></a>
+              <button class="copy">复制</button>
+            </div>
+            <div id="unrelated" class="lists-box"><a href="/play/other">其他</a></div>
+          </body></html>"#,
+            "text/html; charset=utf-8",
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let raw = format!(
+        r#"{{
+          "api": "10", "type": "anime", "name": "XPath 回归", "version": "1.0.0",
+          "baseURL": "{base}/", "searchMode": "xpath", "chapterMode": "xpath",
+          "searchURL": "{base}/search?wd=@keyword",
+          "searchList": "//*[contains(@class,'hl-item-content')][not(contains(@class,'is-ad'))]/*[contains(@class,'hl-item-title')]",
+          "searchName": "./a", "searchResult": "./a",
+          "chapterRoads": "//div[starts-with(@id,'playlist')][contains(@class,'lists-box')]",
+          "chapterResult": ".//a[starts-with(@href,'/play/')]"
+        }}"#,
+        base = server.uri()
+    );
+    let mut manifest = RuleManifest::from_str(&raw, RuleFileFormat::Json).unwrap();
+    super::schema::normalize_kazumi(&mut manifest).unwrap();
+    let engine = test_engine();
+    let loaded = engine
+        .load_rules(vec![RuleInput::Manifest {
+            manifest,
+            origin: RuleOrigin::Custom,
+        }])
+        .await;
+    let rule = &loaded[0];
+    assert_eq!(
+        rule.status,
+        RuleStatus::Ready,
+        "规则应为 Ready: {:?}",
+        rule.error
+    );
+
+    let items = engine
+        .search(&rule.id, "转生就是剑", 1, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].title, "转生就是剑 第二季");
+    assert_eq!(items[0].url, format!("{}/detail/1", server.uri()));
+
+    let chapters = engine
+        .chapters(&rule.id, &items[0].url, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(chapters.len(), 2);
+    assert_eq!(chapters[0].title, "第一话");
+    assert_eq!(chapters[0].url, format!("{}/play/1", server.uri()));
+    assert_eq!(chapters[1].title, "第二话");
+    assert_eq!(chapters[1].url, format!("{}/play/2", server.uri()));
 }

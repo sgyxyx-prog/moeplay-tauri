@@ -860,6 +860,10 @@ mod tests {
             user_agent: None,
             referer: None,
             kazumi_api: None,
+            search_mode: String::new(),
+            chapter_mode: String::new(),
+            search_api_config: None,
+            chapter_api_config: None,
             muli_sources: None,
         }
     }

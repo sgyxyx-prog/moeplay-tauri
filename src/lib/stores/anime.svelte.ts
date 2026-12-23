@@ -942,6 +942,19 @@ export const animeStore = {
     }).catch((e) => {
       console.warn('[anime-init] 监听 video-proxy-ready 失败:', e);
     });
+    // 后台定时同步 KazumiRules 或设置页手动同步后，刷新前端规则列表（源列表与搜索共用）。
+    listen<{ added: number; updated: number }>('kazumi-rules-synced', () => {
+      void invokeCmd<AnimeRule[]>('anime_get_rules')
+        .then((remote) => {
+          if (remote.length === 0) return;
+          _rules = remote;
+          saveJson(RULES_KEY, _rules);
+          debugLog(`[anime-init] KazumiRules 已刷新，共 ${remote.length} 个源`);
+        })
+        .catch((e) => console.warn('[anime-init] 刷新 KazumiRules 失败:', e));
+    }).catch((e) => {
+      console.warn('[anime-init] 监听 kazumi-rules-synced 失败:', e);
+    });
 
     // 0.12.1 one-shot migration: send the historical localStorage token only to
     // the validating secure setter. Legacy plaintext is removed after the attempt,
