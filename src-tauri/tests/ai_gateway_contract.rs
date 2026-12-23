@@ -1,17 +1,5 @@
-#![allow(dead_code, unused_imports)]
-
-pub mod domain {
-    pub use moeplay_lib::domain::*;
-}
-
-#[path = "../src/secret_store.rs"]
-mod secret_store;
-
-#[path = "../src/ai/mod.rs"]
-mod ai;
-
-use ai::*;
-use serde_json::{json, Value};
+use moeplay_lib::ai::*;
+use moeplay_lib::domain;
 use std::collections::BTreeMap;
 
 const OPENAI_LIBRARY_FIXTURE: &str = include_str!("fixtures/ai/openai_library_cleanup_valid.json");

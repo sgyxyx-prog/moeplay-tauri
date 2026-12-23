@@ -6,6 +6,7 @@
   import { i18n } from "../stores/i18n.svelte";
   import { THEME_PACKS, normalizeAppearance, type ThemePackId } from "../theme-packs";
   import { clearAppCache, getAppCacheStats, secretDelete, secretSet, secretStatus, setAutostart } from "../api";
+  import { detectCompanionTools, setCustomLocaleEmulatorPath, type DetectedCompanionTools } from "../api/companion";
   import { wallpaperStore } from "../stores/wallpapers.svelte";
   import Button from "./ui/Button.svelte";
   import Card from "./ui/Card.svelte";
@@ -269,6 +270,16 @@
   let aiSecretConfigured = $state(false);
   let aiSecretBusy = $state(false);
   let aiSecretMessage = $state("");
+  let companionTools = $state<DetectedCompanionTools>({
+    locale_emulator: null,
+    ntleas: null,
+    magpie: null,
+    luna_translator: null,
+  });
+  let companionScanning = $state(false);
+  let customLePathInput = $state("");
+  let savingLePath = $state(false);
+  let activeSection = $state("settings-appearance");
 
   // 三态统一：设置尚未从后端加载完成时展示骨架/错误，而不是直接渲染默认值。
   const settingsViewState = $derived<ViewState>(
@@ -280,6 +291,7 @@
   }
 
   function scrollToSettings(id: string) {
+    activeSection = id;
     document.getElementById(id)?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
   }
 
@@ -345,9 +357,46 @@
     }
   }
 
+  async function refreshCompanionTools() {
+    companionScanning = true;
+    try {
+      const detected = await detectCompanionTools();
+      companionTools = detected;
+      if (!customLePathInput && detected.locale_emulator) {
+        customLePathInput = detected.locale_emulator;
+      }
+    } catch {
+      companionTools = {
+        locale_emulator: null,
+        ntleas: null,
+        magpie: null,
+        luna_translator: null,
+      };
+    } finally {
+      companionScanning = false;
+    }
+  }
+
+  async function saveCustomLePath() {
+    savingLePath = true;
+    try {
+      const trimmed = customLePathInput.trim();
+      await setCustomLocaleEmulatorPath(trimmed || null);
+      uiStore.notify(trimmed ? "已更新 Locale Emulator 路径覆盖" : "已清除自定义 LE 路径", "success");
+      await refreshCompanionTools();
+    } catch (e) {
+      uiStore.notify(`更新 LE 路径失败：${String(e)}`, "error");
+    } finally {
+      savingLePath = false;
+    }
+  }
+
   onMount(() => {
     void refreshCacheStats();
     void refreshAiSecretStatus();
+    if (!platformStore.isAndroid) {
+      void refreshCompanionTools();
+    }
     refreshConnectedPads();
     syncRemap();
     const padTimer = setInterval(refreshConnectedPads, 1500);
@@ -476,7 +525,7 @@
     <PageHeader
       id="settings-page-title"
       class="stg-header"
-      eyebrow="設置 / SETTINGS"
+      eyebrow="設置"
       title={i18n.t("settings.title")}
       description={i18n.t("settings.subtitle")}
     />
@@ -486,15 +535,15 @@
     {:else}
     <div class="stg-workspace">
       <aside class="stg-index" aria-label={i18n.t("settings.title")}>
-        <span>SETTINGS / INDEX</span>
-        <button type="button" onclick={() => scrollToSettings("settings-appearance")}><b>01</b><em>{i18n.t("settings.nav_appearance")}</em></button>
-        <button type="button" onclick={() => scrollToSettings("settings-scrape")}><b>02</b><em>{i18n.t("settings.nav_scrape")}</em></button>
-        <button type="button" onclick={() => scrollToSettings("settings-library")}><b>03</b><em>{i18n.t("settings.nav_library")}</em></button>
-        <button type="button" onclick={() => scrollToSettings("settings-bangumi")}><b>04</b><em>{i18n.t("settings.nav_bangumi")}</em></button>
-        <button type="button" onclick={() => scrollToSettings("settings-player")}><b>05</b><em>{i18n.t("settings.nav_player")}</em></button>
-        <button type="button" onclick={() => scrollToSettings("settings-rules")}><b>06</b><em>内置源规则</em></button>
-        <button type="button" onclick={() => scrollToSettings("settings-advanced")}><b>07</b><em>{i18n.t("settings.nav_advanced")}</em></button>
-        <button type="button" onclick={() => scrollToSettings("settings-maintenance")}><b>08</b><em>{i18n.t("settings.nav_maintenance")}</em></button>
+        <span>设置目录</span>
+        <button type="button" class:is-active={activeSection === "settings-appearance"} onclick={() => scrollToSettings("settings-appearance")}><em>{i18n.t("settings.nav_appearance")}</em></button>
+        <button type="button" class:is-active={activeSection === "settings-scrape"} onclick={() => scrollToSettings("settings-scrape")}><em>{i18n.t("settings.nav_scrape")}</em></button>
+        <button type="button" class:is-active={activeSection === "settings-library"} onclick={() => scrollToSettings("settings-library")}><em>{i18n.t("settings.nav_library")}</em></button>
+        <button type="button" class:is-active={activeSection === "settings-bangumi"} onclick={() => scrollToSettings("settings-bangumi")}><em>{i18n.t("settings.nav_bangumi")}</em></button>
+        <button type="button" class:is-active={activeSection === "settings-player"} onclick={() => scrollToSettings("settings-player")}><em>{i18n.t("settings.nav_player")}</em></button>
+        <button type="button" class:is-active={activeSection === "settings-rules"} onclick={() => scrollToSettings("settings-rules")}><em>内置源规则</em></button>
+        <button type="button" class:is-active={activeSection === "settings-advanced"} onclick={() => scrollToSettings("settings-advanced")}><em>{i18n.t("settings.nav_advanced")}</em></button>
+        <button type="button" class:is-active={activeSection === "settings-maintenance"} onclick={() => scrollToSettings("settings-maintenance")}><em>{i18n.t("settings.nav_maintenance")}</em></button>
         <small>{i18n.t("settings.index_hint")}</small>
       </aside>
 
@@ -752,7 +801,7 @@
         <span class="section-anchor" id="settings-advanced" aria-hidden="true"></span>
         <Card class="s-section" padding="lg" ariaLabel="settings-advanced">
           <div class="s-head">
-            <h2 class="s-title"><Icon name="toolbox" size={17} className="s-title-ic" /> {i18n.t("settings.section_advanced")}<span class="s-title-sub">実験 / SYSTEM</span></h2>
+            <h2 class="s-title"><Icon name="toolbox" size={17} className="s-title-ic" /> {i18n.t("settings.section_advanced")}<span class="s-title-sub">実験</span></h2>
           </div>
 
           <div class="src-item">
@@ -816,20 +865,63 @@
             </div>
           {/if}
 
+          <div class="s-divider"></div>
+          <div class="src-item">
+            <div class="src-info">
+              <span class="src-name">伴生工具路径检测</span>
+              <span class="s-desc">自动识别 Locale Emulator、NTLEAS、Magpie 与 LunaTranslator</span>
+            </div>
+            <Button size="sm" variant="secondary" press={refreshCompanionTools} loading={companionScanning}>
+              <Icon name="refresh" size={14} /> 重新检测
+            </Button>
+          </div>
+          <div class="companion-list" aria-label="伴生工具状态">
+            {#each [
+              { name: "Locale Emulator", path: companionTools.locale_emulator },
+              { name: "NTLEAS", path: companionTools.ntleas },
+              { name: "Magpie", path: companionTools.magpie },
+              { name: "LunaTranslator", path: companionTools.luna_translator },
+            ] as tool (tool.name)}
+              <div class="companion-row">
+                <span class="companion-name">
+                  <i class="companion-dot" class:is-found={Boolean(tool.path)} aria-hidden="true"></i>
+                  {tool.name}
+                </span>
+                <span class="companion-state" class:is-found={Boolean(tool.path)} title={tool.path ?? undefined}>
+                  {tool.path ?? "未检测到"}
+                </span>
+              </div>
+            {/each}
+          </div>
+          <div class="ai-form">
+            <div class="ai-field">
+              <span class="ai-label">自定义路径</span>
+              <Input
+                bind:value={customLePathInput}
+                placeholder="LEProc.exe 路径（留空恢复自动检测）"
+              />
+              <div class="ai-secret-actions">
+                <Button size="sm" variant="secondary" press={saveCustomLePath} loading={savingLePath}>
+                  保存 LE 路径
+                </Button>
+              </div>
+            </div>
+          </div>
+
         </Card>
 
         <!-- 维护与更新 -->
         <span class="section-anchor" id="settings-maintenance" aria-hidden="true"></span>
         <Card class="s-section" padding="lg" ariaLabel="settings-maintenance">
           <div class="s-head">
-            <h2 class="s-title"><Icon name="refresh" size={17} className="s-title-ic" /> {i18n.t("settings.section_maintenance")}<span class="s-title-sub">保守 / MAINTENANCE</span></h2>
+            <h2 class="s-title"><Icon name="refresh" size={17} className="s-title-ic" /> {i18n.t("settings.section_maintenance")}<span class="s-title-sub">保守</span></h2>
           </div>
           <p class="s-note">清理可重建文件或恢复界面偏好，不会删除游戏库、下载内容、存档和安全存储的账号密钥。</p>
 
           <div class="maintenance-grid">
             <article class="maintenance-card">
               <div class="maintenance-copy">
-                <span class="maintenance-kicker">CACHE / 可安全重建</span>
+                <span class="maintenance-kicker">可安全重建</span>
                 <strong>{formatBytes(cacheBytes)}</strong>
                 <small>{cacheFiles} 个缩略图、番剧封面代理及在线壁纸缓存文件</small>
               </div>
@@ -840,7 +932,7 @@
 
             <article class="maintenance-card maintenance-card--danger">
               <div class="maintenance-copy">
-                <span class="maintenance-kicker">RESET / 仅恢复偏好</span>
+                <span class="maintenance-kicker">仅恢复偏好</span>
                 <strong>恢复初始化设置</strong>
                 <small>重置主题、窗口、来源、播放器与实验设置；再次点击确认，8 秒后自动取消。</small>
               </div>
@@ -903,173 +995,453 @@
     position: relative;
     z-index: 1;
     width: 100%;
-    max-width: 1280px;
+    max-width: 1200px;
     margin: 0 auto;
-    padding: 26px 28px 14px;
+    padding: 32px 32px 20px;
+    border-bottom: 1px solid var(--border);
     flex-shrink: 0;
+  }
+  :global(.stg-header .v2-page-header__title) {
+    font-family: var(--v2-font-heading, "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif);
+    font-size: clamp(1.65rem, 2.6vw, 2.25rem);
+    font-weight: 500;
+    letter-spacing: -0.015em;
+  }
+  :global(.stg-header .v2-page-header__eyebrow) {
+    font-family: var(--v2-font-body, var(--font-ui));
+    font-size: 11px;
+    font-weight: 400;
+    letter-spacing: 0.12em;
+    color: var(--text-dim);
   }
 
   /* ── Wide settings workspace ── */
-  .stg-workspace { position: relative; z-index: 1; flex: 1; min-height: 0; width: 100%; max-width: 1280px; margin: 0 auto; padding: 0 28px 36px; display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 28px; overflow: hidden; }
-  .stg-index { align-self: start; position: sticky; top: 0; display: grid; padding-top: 10px; border-top: 1px solid var(--border-hover); }
-  .stg-index > span { padding: 0 0 14px; color: var(--accent); font: 700 8px/1 var(--font-mono); letter-spacing: .16em; }
-  .stg-index button { width: 100%; display: grid; padding: 0; border-right: 0; border-bottom: 0; border-left: 0; border-radius: 0; background: transparent; text-align: left; cursor: pointer; grid-template-columns: 32px 1fr; align-items: center; min-height: 42px; border-top: 1px solid var(--border); color: var(--text-secondary); text-decoration: none; transition: padding-left .28s var(--ui-ease-out), color .2s ease, background .2s ease; }
-  .stg-index button:last-of-type { border-bottom: 1px solid var(--border); }
-  .stg-index button:hover, .stg-index button:focus-visible { padding-left: 7px; color: var(--text-primary); background: color-mix(in srgb, var(--accent) 6%, transparent); outline: 0; }
-  .stg-index b { color: var(--text-dim); font: 700 8px/1 var(--font-mono); }
-  .stg-index em { font: 650 12px/1 var(--font-ui); font-style: normal; }
-  .stg-index small { margin-top: 16px; color: var(--text-dim); font-size: 10px; line-height: 1.6; }
-  .stg-content { min-height: 0; overflow-y: auto; width: 100%; padding: 8px 2px 40px; display: flex; flex-direction: column; gap: 14px; scroll-behavior: smooth; }
+  .stg-workspace {
+    position: relative;
+    z-index: 1;
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 0 32px 48px;
+    display: grid;
+    grid-template-columns: 196px minmax(0, 1fr);
+    gap: 48px;
+    overflow: hidden;
+  }
+  .stg-index {
+    align-self: start;
+    position: sticky;
+    top: 0;
+    display: grid;
+    gap: 2px;
+    padding-top: 28px;
+  }
+  .stg-index > span {
+    padding: 0 0 12px 12px;
+    color: var(--text-dim);
+    font-family: var(--v2-font-body, var(--font-ui));
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+  }
+  .stg-index button {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    min-height: 36px;
+    padding: 0 8px 0 12px;
+    border: 0;
+    border-left: 1px solid var(--border);
+    border-radius: 0;
+    background: transparent;
+    color: var(--text-muted);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.18s ease, color 0.18s ease;
+  }
+  .stg-index button:hover,
+  .stg-index button:focus-visible,
+  .stg-index button.is-active {
+    border-left-color: var(--text-primary);
+    color: var(--text-primary);
+    background: transparent;
+    outline: 0;
+  }
+  .stg-index em {
+    font-family: var(--v2-font-body, var(--font-ui));
+    font-size: 13px;
+    font-weight: 400;
+    font-style: normal;
+    line-height: 1.2;
+  }
+  .stg-index button.is-active em { font-weight: 500; }
+  .stg-index small {
+    margin-top: 20px;
+    padding-left: 12px;
+    color: var(--text-dim);
+    font-size: 11px;
+    line-height: 1.6;
+  }
+  .stg-content {
+    min-height: 0;
+    overflow-y: auto;
+    width: 100%;
+    padding: 0 2px 64px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    scroll-behavior: smooth;
+  }
+  :global(.stg-content > .ui-card.s-section:first-of-type) {
+    border-top: 0;
+    padding-top: 28px;
+  }
 
   /* ── Startup / orientation mode cards ── */
   .mode-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 10px;
+    gap: 12px;
   }
-  :global(.mode-card) {
+  :global(.mode-card.ui-card) {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
+    padding: 20px 14px;
     text-align: center;
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    background: transparent;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    clip-path: none;
     color: var(--text-secondary);
-    font-family: var(--font-ui);
-    transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+    font-family: var(--v2-font-body, var(--font-ui));
+    transition: border-color 0.18s ease, color 0.18s ease;
   }
-  :global(.mode-card):active { transform: translateY(0) scale(0.98); }
-  :global(.mode-card.active) {
-    border-color: var(--accent-ring);
-    background: var(--accent-lo);
+  :global(.mode-card.ui-card:hover) {
+    border-color: var(--border-hover, var(--border));
+    background: transparent;
+    box-shadow: none;
+    transform: none;
+  }
+  :global(.mode-card.ui-card:active) { transform: none; }
+  :global(.mode-card.ui-card.active) {
+    border-color: var(--text-primary);
+    background: transparent;
     color: var(--text-primary);
-    box-shadow: 0 0 0 1px var(--accent-ring), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    box-shadow: none;
   }
   .mode-icon {
-    width: 40px; height: 40px;
-    display: grid; place-items: center;
-    border-radius: 10px;
-    background: rgba(255, 255, 255, 0.04);
+    width: 36px;
+    height: 36px;
+    display: grid;
+    place-items: center;
+    border-radius: 2px;
+    background: transparent;
     color: var(--text-muted);
-    transition: color 0.2s, background 0.2s;
+    transition: color 0.18s ease, background 0.18s ease;
   }
   :global(.mode-card.active) .mode-icon {
-    background: var(--accent);
-    color: #fff;
+    background: var(--text-primary);
+    color: var(--bg-deep);
   }
-  .mode-label { font-size: 13px; font-weight: 700; }
+  .mode-label { font-size: 13px; font-weight: 500; }
 
   /* ── AI form ── */
   .ai-form {
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    padding-top: 14px;
+    gap: 14px;
+    padding-top: 16px;
   }
   .ai-field {
     display: grid;
-    grid-template-columns: 80px minmax(0, 1fr);
-    gap: 12px;
+    grid-template-columns: 96px minmax(0, 1fr);
+    gap: 14px;
     align-items: center;
   }
   .ai-label {
     font-size: 12.5px;
     color: var(--text-muted);
-    font-weight: 600;
+    font-weight: 500;
   }
   .ai-secret-actions {
     grid-column: 2;
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 10px;
   }
   .ai-secret-message {
     color: var(--text-muted);
     font-size: 12px;
   }
 
+  /* ── Companion tools status list ── */
+  .companion-list {
+    display: flex;
+    flex-direction: column;
+    margin-top: 4px;
+    border-top: 1px solid var(--border);
+  }
+  .companion-row {
+    display: grid;
+    grid-template-columns: 160px minmax(0, 1fr);
+    gap: 16px;
+    align-items: center;
+    padding: 11px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .companion-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--text-primary);
+    white-space: nowrap;
+  }
+  .companion-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    border: 1px solid var(--text-dim);
+    background: transparent;
+    flex-shrink: 0;
+  }
+  .companion-dot.is-found {
+    border-color: var(--color-success);
+    background: var(--color-success);
+    opacity: 0.8;
+  }
+  .companion-state {
+    font-size: 12px;
+    color: var(--text-dim);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .companion-state.is-found {
+    font-family: var(--font-mono);
+    color: var(--text-secondary);
+  }
+
   /* ── Maintenance ── */
-  .maintenance-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
-  .maintenance-card { min-height: 150px; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: linear-gradient(145deg, var(--bg-elev), color-mix(in srgb, var(--bg-elev) 72%, transparent)); display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 18px; }
-  .maintenance-card--danger { border-color: color-mix(in srgb, var(--color-error) 28%, var(--border)); }
-  .maintenance-copy { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
-  .maintenance-copy strong { font-size: 18px; color: var(--text-primary); letter-spacing: -.02em; }
-  .maintenance-copy small { color: var(--text-muted); font-size: 11px; line-height: 1.55; max-width: 38ch; }
-  .maintenance-kicker { color: var(--accent); font: 600 9px/1.2 var(--font-mono); letter-spacing: .13em; }
-  :global(.danger-action.is-armed) { border-color: var(--color-error) !important; color: var(--color-error) !important; background: color-mix(in srgb, var(--color-error) 9%, transparent) !important; }
-  .update-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid color-mix(in srgb, var(--color-success) 34%, var(--border)); border-radius: 999px; color: var(--color-success); font-size: 10px; font-weight: 650; }
-  .update-badge i { width: 6px; height: 6px; border-radius: 50%; background: var(--color-success); box-shadow: 0 0 12px color-mix(in srgb, var(--color-success) 75%, transparent); }
-  .about-update-copy { color: var(--text-muted); font-size: 11px; line-height: 1.55; max-width: 58ch; }
+  .maintenance-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; margin-top: 18px; }
+  .maintenance-card {
+    min-height: 140px;
+    padding: 20px 0 8px;
+    border: 0;
+    border-top: 1px solid var(--border);
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 18px;
+  }
+  .maintenance-card--danger { border-top-color: color-mix(in srgb, var(--color-error) 40%, var(--border)); }
+  .maintenance-copy { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+  .maintenance-copy strong {
+    font-family: var(--v2-font-heading, "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif);
+    font-size: 22px;
+    font-weight: 500;
+    color: var(--text-primary);
+    letter-spacing: -0.01em;
+  }
+  .maintenance-copy small { color: var(--text-muted); font-size: 12px; line-height: 1.6; max-width: 38ch; }
+  .maintenance-kicker { color: var(--text-dim); font-size: 11px; font-weight: 500; letter-spacing: 0.04em; }
+  :global(.danger-action.is-armed) {
+    border-color: var(--color-error) !important;
+    color: var(--color-error) !important;
+    background: transparent !important;
+  }
+  .update-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 11.5px;
+    font-weight: 400;
+  }
+  .update-badge i {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--color-success);
+    opacity: 0.78;
+    box-shadow: none;
+  }
+  .about-update-copy { color: var(--text-muted); font-size: 12px; line-height: 1.6; max-width: 58ch; }
 
   /* ── About ── */
-  .about-block { display: flex; flex-direction: column; gap: 8px; padding: 4px 0; }
-  .about-name { display: flex; align-items: baseline; gap: 10px; }
+  .about-block { display: flex; flex-direction: column; gap: 10px; padding: 6px 0 0; }
+  .about-name { display: flex; align-items: baseline; flex-wrap: wrap; gap: 12px; }
   .about-brand {
-    font-family: var(--font-display);
+    font-family: var(--v2-font-heading, "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif);
     font-size: 20px;
-    font-weight: 750;
+    font-weight: 500;
+    letter-spacing: 0.03em;
     color: var(--text-primary);
   }
   :global(.about-ver) {
     font-family: var(--font-mono);
-    font-size: 12px;
-    font-weight: 600;
+    font-size: 11.5px;
+    font-weight: 400;
+    color: var(--text-dim);
   }
 
   /* ── Theme pack cards ── */
-  .theme-pack-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 4px 0 14px; }
-  .theme-pack-card { position: relative; min-height: 148px; overflow: hidden; padding: 0; border: 1px solid var(--border); border-radius: 16px; background: var(--bg-card); color: white; cursor: pointer; text-align: left; transition: transform .18s var(--ease-enter), border-color .18s, box-shadow .18s; }
-  .theme-pack-card:hover { transform: translateY(-3px); border-color: var(--border-hover); }
-  .theme-pack-card.active { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-lo), 0 16px 34px rgba(0, 0, 0, .28); }
-  .theme-pack-card:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+  .theme-pack-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 10px 0 22px; }
+  .theme-pack-card {
+    position: relative;
+    min-height: 140px;
+    overflow: hidden;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    background: var(--bg-card);
+    color: #f0ede6;
+    cursor: pointer;
+    text-align: left;
+    box-shadow: none;
+    transition: border-color 0.18s ease, outline-color 0.18s ease;
+  }
+  .theme-pack-card:hover { border-color: var(--border-hover); transform: none; }
+  .theme-pack-card.active {
+    border-color: var(--text-primary);
+    outline: 1px solid var(--text-primary);
+    outline-offset: 2px;
+    box-shadow: none;
+  }
+  .theme-pack-card:focus-visible { outline: 1px solid var(--text-primary); outline-offset: 2px; box-shadow: none; }
   .theme-pack-card img, .theme-pack-card__scrim { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-  .theme-pack-card__scrim { background: linear-gradient(0deg, rgba(3, 5, 12, .9), rgba(3, 5, 12, .05) 75%); }
+  .theme-pack-card__scrim { background: linear-gradient(0deg, rgba(8, 8, 9, 0.86), rgba(8, 8, 9, 0.08) 72%); }
   .theme-pack-card__copy { position: absolute; left: 14px; right: 14px; bottom: 12px; display: flex; flex-direction: column; gap: 3px; }
-  .theme-pack-card__copy b { font-size: 14px; letter-spacing: .02em; }
+  .theme-pack-card__copy b { font-size: 13.5px; font-weight: 500; letter-spacing: 0.03em; }
 
   /* ── Per-device gamepad layout ── */
-  .s-link-btn { border: 0; color: var(--accent); background: transparent; font-size: 12px; font-weight: 650; cursor: pointer; }
-  .s-remap-list { display: flex; flex-direction: column; gap: 6px; width: min(46vw, 460px); min-width: 0; }
-  .s-remap-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg-hover); }
-  .s-remap-name { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .s-remap-name b { font-size: 12px; color: var(--text-primary); }
-  .s-remap-name small { padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; color: var(--text-muted); font: 750 10px var(--font-mono); }
-  .s-remap-capturing { display: flex; align-items: center; gap: 8px; color: var(--accent); font-size: 12px; }
-  .s-remap-capturing button, .s-remap-btn { border: 1px solid var(--border); border-radius: 7px; padding: 4px 10px; color: var(--text-secondary); background: var(--bg-elev); font-size: 11px; cursor: pointer; }
-  .s-row-sub { margin-left: 28px; border-bottom-style: dashed; }
-  .s-row-sub .s-label { font-size: 12.5px; }
-  .s-pad-list { display: flex; flex-direction: column; gap: 8px; width: min(46vw, 460px); min-width: 0; }
-  .s-pad-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-hover); }
+  .s-link-btn {
+    border: 0;
+    border-bottom: 1px solid var(--border-hover, var(--border));
+    border-radius: 0;
+    padding: 2px 0;
+    color: var(--text-secondary);
+    background: transparent;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: color 0.15s ease, border-color 0.15s ease;
+  }
+  .s-link-btn:hover { color: var(--text-primary); border-bottom-color: var(--text-primary); }
+  .s-remap-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    width: 100%;
+    max-width: 520px;
+    min-width: 0;
+    border-top: 1px solid var(--border);
+    margin: 4px 0 8px;
+  }
+  .s-remap-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 0;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    border-radius: 0;
+    background: transparent;
+  }
+  .s-remap-name { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .s-remap-name b { font-size: 12.5px; font-weight: 500; color: var(--text-primary); }
+  .s-remap-name small {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    color: var(--text-dim);
+    font: 500 11px var(--font-mono);
+  }
+  .s-remap-capturing { display: flex; align-items: center; gap: 10px; color: var(--text-primary); font-size: 12px; }
+  .s-remap-capturing button, .s-remap-btn {
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    padding: 4px 12px;
+    color: var(--text-secondary);
+    background: transparent;
+    font-size: 11.5px;
+    cursor: pointer;
+    transition: color 0.15s ease, border-color 0.15s ease;
+  }
+  .s-remap-capturing button:hover, .s-remap-btn:hover {
+    color: var(--text-primary);
+    border-color: var(--text-primary);
+  }
+  .s-row-sub { margin-left: 24px; border-bottom-color: var(--border); }
+  .s-row-sub .s-label { font-size: 13px; }
+  .s-pad-list { display: flex; flex-direction: column; gap: 0; width: min(46vw, 460px); min-width: 0; border-top: 1px solid var(--border); }
+  .s-pad-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 0;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    border-radius: 0;
+    background: transparent;
+  }
   .s-pad-name { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-  .s-pad-name b { overflow: hidden; font-size: 12px; color: var(--text-primary); text-overflow: ellipsis; white-space: nowrap; }
-  .s-pad-name small { color: var(--text-muted); font-size: 10px; }
+  .s-pad-name b { overflow: hidden; font-size: 12.5px; font-weight: 500; color: var(--text-primary); text-overflow: ellipsis; white-space: nowrap; }
+  .s-pad-name small { color: var(--text-muted); font-size: 11px; }
 
   /* ── Responsive ── */
   @media (max-width: 720px) {
     .s-pad-list { width: 100%; }
     .s-remap-list { width: 100%; }
+    .companion-row { grid-template-columns: 1fr; gap: 4px; }
     .maintenance-grid { grid-template-columns: 1fr; }
     .mode-grid { grid-template-columns: 1fr; }
     .ai-field { grid-template-columns: 1fr; }
     .ai-secret-actions { grid-column: 1; }
-    .stg-content { padding: 8px 16px 36px; }
-    :global(.stg-header) { padding: 20px 16px 12px; }
+    .stg-content { padding: 8px 16px 48px; }
+    :global(.stg-header) { padding: 20px 16px 14px; }
   }
   @media (max-width: 760px) { .theme-pack-grid { grid-template-columns: 1fr; } .theme-pack-card { min-height: 120px; } }
-  @media (max-width: 980px) { .stg-workspace { grid-template-columns: 1fr; padding-inline: 18px; } .stg-index { position: static; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; padding: 0; } .stg-index > span, .stg-index small { grid-column: 1 / -1; } .stg-index button { padding-inline: 8px; } :global(.stg-header) { padding-inline: 18px; } }
+  @media (max-width: 980px) {
+    .stg-workspace { grid-template-columns: 1fr; padding-inline: 18px; gap: 16px; }
+    .stg-index { position: static; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 12px; padding: 16px 0 0; }
+    .stg-index > span, .stg-index small { grid-column: 1 / -1; }
+    .stg-index button { padding-inline: 10px; }
+    :global(.stg-header) { padding-inline: 18px; }
+  }
   @media (max-width: 620px) { .stg-index { grid-template-columns: repeat(2, minmax(0, 1fr)); } .stg-workspace { padding-inline: 12px; } :global(.stg-header) { padding-inline: 12px; } }
 
   /* ── Reduced motion ── */
   @media (prefers-reduced-motion: reduce) {
-    .stg-index button, .theme-pack-card, .mode-icon { transition: none; }
-    :global(.mode-card) { transition: none; }
+    .stg-index button, .theme-pack-card, .mode-icon, .s-link-btn, .s-remap-btn, .s-remap-capturing button { transition: none; }
+    :global(.mode-card.ui-card) { transition: none; }
     .stg-content { scroll-behavior: auto; }
-    .theme-pack-card:hover { transform: none; }
   }
   :global([data-motion="reduce"]) .stg-index button,
   :global([data-motion="reduce"]) .theme-pack-card,
-  :global([data-motion="reduce"]) .mode-icon { transition: none; }
-  :global([data-motion="reduce"] .mode-card) { transition: none; }
+  :global([data-motion="reduce"]) .mode-icon,
+  :global([data-motion="reduce"]) .s-link-btn,
+  :global([data-motion="reduce"]) .s-remap-btn,
+  :global([data-motion="reduce"]) .s-remap-capturing button { transition: none; }
+  :global([data-motion="reduce"] .mode-card.ui-card) { transition: none; }
   :global([data-motion="reduce"]) .stg-content { scroll-behavior: auto; }
-  :global([data-motion="reduce"]) .theme-pack-card:hover { transform: none; }
 </style>

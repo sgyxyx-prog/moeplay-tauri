@@ -1,0 +1,11 @@
+﻿# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-breeze-search"
+description = "Enables the breeze_search command without any pre-configured scope."
+commands.allow = ["breeze_search"]
+
+[[permission]]
+identifier = "deny-breeze-search"
+description = "Denies the breeze_search command without any pre-configured scope."
+commands.deny = ["breeze_search"]

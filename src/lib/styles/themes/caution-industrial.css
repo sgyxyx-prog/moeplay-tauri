@@ -2,96 +2,115 @@
    全套换肤：c-*（scheme-c 消费面）+ 语义色 + 控件签名。
    选择器 html[data-theme-pack] 与 scheme-c 同特异性，靠 main.ts 末位导入取胜。 */
 html[data-theme-pack="caution-industrial"] {
-  /* ── 枪灰调色板（scheme-c c-* 面） ── */
-  --c-black: #0b0d10;
-  --c-void: #0d1014;
-  --c-surface-1: #10141a;
-  --c-surface-2: #161b22;
-  --c-surface-3: #1c2128;
-  --c-paper: #e8ecf0;
-  --c-muted: #9aa4b0;
-  --c-dim: #5d6772;
-  --c-line: rgba(232, 236, 240, .14);
-  --c-line-strong: rgba(232, 236, 240, .36);
-  --c-accent: #f59e0b;
-  --c-accent-hi: #ffb93d;
+  /* ── 哑光石墨调色板（scheme-c c-* 面） ── */
+  --c-black: #0c0d0f;
+  --c-void: #0e0f11;
+  --c-surface-1: #121315;
+  --c-surface-2: #17181b;
+  --c-surface-3: #1e2024;
+  --c-paper: #f0ede6;
+  --c-muted: #a7a39b;
+  --c-dim: #757169;
+  --c-line: rgba(240, 237, 230, .09);
+  --c-line-strong: rgba(240, 237, 230, .24);
+  --c-accent: #d4943a;
+  --c-accent-hi: #e2a856;
 
   /* ── 语义色 ── */
-  --accent: #f59e0b;
-  --accent-hi: #ffb93d;
-  --accent-lo: rgba(245, 158, 11, .15);
-  --accent-ring: rgba(245, 158, 11, .50);
-  --bg-void: #0b0d10;
-  --bg-deep: #0d1014;
-  --bg: #10141a;
-  --bg-base: #10141a;
-  --bg-surface: #141920;
-  --bg-secondary: #161b22;
-  --bg-elev: #1a2029;
-  --bg-card: #232a33;
-  --bg-hover: #2a333d;
-  --bg-active: rgba(245, 158, 11, .14);
-  --text-primary: #e8ecf0;
-  --text-secondary: #b6bfc9;
-  --text-muted: #9aa4b0;
-  --text-dim: #5d6772;
-  --border: rgba(232, 236, 240, .12);
-  --border-hover: rgba(232, 236, 240, .28);
-  --border-glass: rgba(232, 236, 240, .10);
+  --accent: #d4943a;
+  --accent-hi: #e2a856;
+  --accent-lo: rgba(212, 148, 58, .12);
+  --accent-ring: rgba(212, 148, 58, .42);
+  --bg-void: #0c0d0f;
+  --bg-deep: #0e0f11;
+  --bg: #121315;
+  --bg-base: #121315;
+  --bg-surface: #141518;
+  --bg-secondary: #17181b;
+  --bg-elev: #191b1f;
+  --bg-card: #1c1e22;
+  --bg-hover: #24272c;
+  --bg-active: rgba(212, 148, 58, .12);
+  --text-primary: #f0ede6;
+  --text-secondary: #c4bfb6;
+  --text-muted: #a7a39b;
+  --text-dim: #757169;
+  --border: rgba(240, 237, 230, .09);
+  --border-hover: rgba(240, 237, 230, .24);
+  --border-glass: rgba(240, 237, 230, .09);
 
-  /* ── 形态与质感：锐利小圆角、橙环焦点、去玻璃高光 ── */
+  /* ── 形态与质感：哑光平面、发丝线、克制琥珀刻度 ── */
   --radius-sm: 2px;
-  --radius-md: 3px;
-  --radius-lg: 4px;
-  --radius-xl: 4px;
-  --focus-ring: 0 0 0 2px #0b0d10, 0 0 0 4px rgba(245, 158, 11, .55);
-  --glass-bg: rgba(11, 13, 16, .94);
-  --glass-border: rgba(232, 236, 240, .14);
+  --radius-md: 2px;
+  --radius-lg: 3px;
+  --radius-xl: 3px;
+  --focus-ring: 0 0 0 1px #0e0f11, 0 0 0 2px rgba(212, 148, 58, .55);
+  --glass-bg: rgba(18, 19, 21, .88);
+  --glass-border: rgba(240, 237, 230, .10);
   --glass-highlight: none;
   --shadow-card: none;
-  --shadow-hover: 0 2px 10px rgba(0, 0, 0, .5);
+  --shadow-hover: none;
+
+  /* ── 4D 主题维度：石墨哑光 / 衬线标题 / 等宽数字 ── */
+  --v2-radius-card: 3px;
+  --v2-radius-control: 2px;
+  --v2-radius-pill: 2px;
+  --v2-border-hairline: 1px;
+  --v2-card-clip: none;
+  --v2-font-heading: "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif;
+  --v2-font-body: "Noto Sans SC", "Hiragino Sans", "Microsoft YaHei UI", ui-sans-serif, system-ui, sans-serif;
+  --v2-tracking-heading: -0.02em;
+  --v2-tracking-eyebrow: 0.12em;
+  --v2-glass-bg: rgba(18, 19, 21, 0.84);
+  --v2-glass-blur: none;
+  --v2-grain-opacity: 0.015;
+  --v2-chroma-intensity: 0.25;
+  --v2-shadow-ambient: none;
+  font-variant-numeric: tabular-nums;
 
   /* ── 壁纸舞台 ── */
-  --mascot-accent: #9aa4b0;
-  --theme-ambient: rgba(245, 158, 11, .14);
+  --mascot-accent: #a7a39b;
+  --theme-ambient: rgba(212, 148, 58, .06);
   --wallpaper-scrim:
-    linear-gradient(90deg, rgba(11,13,16,.92) 0%, rgba(11,13,16,.68) 47%, rgba(11,13,16,.32) 100%),
-    linear-gradient(0deg, rgba(11,13,16,.88), transparent 50%);
-  --wallpaper-brightness: .72;
-  --wallpaper-saturation: .90;
+    linear-gradient(90deg, rgba(14, 15, 17, .90) 0%, rgba(14, 15, 17, .60) 48%, rgba(14, 15, 17, .24) 100%),
+    linear-gradient(0deg, rgba(14, 15, 17, .86), transparent 52%);
+  --wallpaper-brightness: .74;
+  --wallpaper-saturation: .88;
 }
 
-/* ── 控件签名：工业 HUD 小切角 + 等宽工程字 ── */
+/* ── 控件签名：哑光石墨（直角平直、发丝线、琥珀主刻度） ── */
 html[data-theme-pack="caution-industrial"] .ui-button {
-  clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 0 100%);
+  border-radius: var(--v2-radius-control);
   border: 1px solid var(--border);
   box-shadow: none;
-  font-family: var(--font-mono);
-  text-transform: uppercase;
-  letter-spacing: .08em;
-  font-size: .78em;
+  letter-spacing: .02em;
 }
 html[data-theme-pack="caution-industrial"] .ui-button--primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #14181e; /* 橙底白字仅 2.15:1 → 深字 ≈8:1 */
+  color: #121315;
 }
 html[data-theme-pack="caution-industrial"] .ui-button--primary:hover:not(:disabled) {
   background: var(--accent-hi);
   border-color: var(--accent-hi);
   transform: none;
 }
-html[data-theme-pack="caution-industrial"] .ui-card {
+html[data-theme-pack="caution-industrial"] .ui-button--secondary,
+html[data-theme-pack="caution-industrial"] .ui-button--ghost {
   border: 1px solid var(--border);
-  border-radius: 3px;
-  box-shadow: none;
+  border-radius: var(--v2-radius-control);
+}
+html[data-theme-pack="caution-industrial"] .ui-card {
+  border: var(--v2-border-hairline) solid var(--border);
+  border-radius: var(--v2-radius-card);
+  box-shadow: var(--shadow-card);
 }
 html[data-theme-pack="caution-industrial"] .ui-input,
 html[data-theme-pack="caution-industrial"] .ui-search__input,
 html[data-theme-pack="caution-industrial"] input,
 html[data-theme-pack="caution-industrial"] select,
 html[data-theme-pack="caution-industrial"] textarea {
-  border-radius: 2px;
+  border-radius: var(--v2-radius-control);
   background: var(--bg-void);
 }
 

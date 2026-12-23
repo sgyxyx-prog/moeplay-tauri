@@ -72,6 +72,8 @@ export interface PlaySession {
   start_time: string;
   end_time?: string;
   duration_seconds: number;
+  active_focus_seconds?: number;
+  idle_paused_seconds?: number;
   notes?: string;
 }
 
@@ -287,7 +289,14 @@ export interface SaveConflict {
   reason: string;
 }
 
-export type CloudProvider = "None" | "WebDAV" | "AliyunOSS" | "LocalFolder";
+export type CloudProvider = "None" | "WebDAV" | "AliyunOSS" | "LocalFolder" | "S3Compatible";
+
+export interface S3Config {
+  endpoint: string;
+  bucket: string;
+  region: string;
+  prefix: string;
+}
 
 export interface CloudSyncConfig {
   enabled: boolean;
@@ -298,6 +307,7 @@ export interface CloudSyncConfig {
   sync_directory: string;
   auto_sync: boolean;
   sync_interval_seconds: number;
+  s3?: S3Config;
 }
 
 export interface Settings {
@@ -335,6 +345,8 @@ export type SecretKind =
   | "bangumi_token"
   | "picacg_token"
   | "webdav_password"
+  | "vndb_token"
+  | "s3_secret_key"
   | "runtime_connector_token";
 
 export interface SecretStatus {

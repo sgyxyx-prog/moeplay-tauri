@@ -21,10 +21,10 @@ html[data-theme-pack="shift-editorial"] {
   --accent-hi: #e8485a;
   --accent-lo: rgba(212, 41, 60, .10);
   --accent-ring: rgba(212, 41, 60, .45);
-  --bg-void: #f1ede4;
+  --bg-void: #efeae0;
   --bg-deep: #f7f4ee;
-  --bg: #f2eee6;
-  --bg-base: #f2eee6;
+  --bg: #f4f0e8;
+  --bg-base: #f4f0e8;
   --bg-surface: #fbf9f4;
   --bg-secondary: #ece7dc;
   --bg-elev: #fffefa;
@@ -39,17 +39,35 @@ html[data-theme-pack="shift-editorial"] {
   --border-hover: rgba(24, 21, 15, .28);
   --border-glass: rgba(24, 21, 15, .10);
 
-  /* ── 形态与质感：发丝线、微圆角、去阴影 ── */
-  --radius-sm: 2px;
-  --radius-md: 3px;
-  --radius-lg: 4px;
-  --radius-xl: 6px;
-  --focus-ring: 0 0 0 2px #f7f4ee, 0 0 0 4px rgba(212, 41, 60, .55);
-  --glass-bg: rgba(247, 244, 238, .94);
-  --glass-border: rgba(24, 21, 15, .16);
-  --glass-highlight: inset 0 1px rgba(255, 255, 255, .5);
-  --shadow-card: 0 1px 0 rgba(24, 21, 15, .05);
-  --shadow-hover: 0 3px 12px rgba(24, 21, 15, .10);
+  /* ── 形态与质感：发丝线、平直纸边、去阴影 ── */
+  --radius-sm: 0px;
+  --radius-md: 2px;
+  --radius-lg: 2px;
+  --radius-xl: 2px;
+  --focus-ring: 0 0 0 1px #f7f4ee, 0 0 0 2px rgba(212, 41, 60, .65);
+  --glass-bg: rgba(244, 240, 232, .94);
+  --glass-border: rgba(24, 21, 15, .14);
+  --glass-highlight: none;
+  --shadow-card: none;
+  --shadow-hover: none;
+
+  /* ── 4D 主题维度：素纸发丝线 / 衬线编排 / 无模糊平面印刷 ── */
+  --v2-radius-card: 2px;
+  --v2-radius-control: 2px;
+  --v2-radius-pill: 2px;
+  --v2-border-hairline: 0.5px;
+  --v2-card-clip: none;
+  --v2-font-heading: "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif;
+  --v2-font-body: "Noto Sans SC", "Microsoft YaHei UI", ui-sans-serif, system-ui, sans-serif;
+  --v2-font-serif-reading: "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif;
+  --v2-tracking-heading: -0.02em;
+  --v2-tracking-eyebrow: 0.14em;
+  --v2-glass-bg: rgba(244, 240, 232, 0.92);
+  --v2-glass-blur: none;
+  --v2-grain-opacity: 0.025;
+  --v2-chroma-intensity: 0.18;
+  --v2-shadow-ambient: none;
+  --v2-editorial-signal: #C7472F;
 
   /* ── 壁纸舞台 ── */
   --mascot-accent: #1a1a1a;
@@ -74,10 +92,10 @@ html[data-theme-pack="shift-editorial"][data-color-mode="light"] .view-wrapper .
 
 /* ── 控件签名：编辑发丝线 ── */
 html[data-theme-pack="shift-editorial"] .ui-button {
-  border-radius: 2px;
+  border-radius: var(--v2-radius-control);
   box-shadow: none;
-  letter-spacing: .08em;
-  font-weight: 650;
+  letter-spacing: .04em;
+  font-weight: 550;
 }
 html[data-theme-pack="shift-editorial"] .ui-button--primary {
   background: var(--accent);
@@ -89,7 +107,7 @@ html[data-theme-pack="shift-editorial"] .ui-button--primary:hover:not(:disabled)
   transform: none;
 }
 html[data-theme-pack="shift-editorial"] .ui-card {
-  border-radius: 3px;
+  border-radius: var(--v2-radius-card);
   box-shadow: var(--shadow-card);
 }
 html[data-theme-pack="shift-editorial"] .ui-input,
@@ -97,7 +115,7 @@ html[data-theme-pack="shift-editorial"] .ui-search__input,
 html[data-theme-pack="shift-editorial"] input,
 html[data-theme-pack="shift-editorial"] select,
 html[data-theme-pack="shift-editorial"] textarea {
-  border-radius: 2px;
+  border-radius: var(--v2-radius-control);
 }
 
 @media (prefers-reduced-motion: reduce) {

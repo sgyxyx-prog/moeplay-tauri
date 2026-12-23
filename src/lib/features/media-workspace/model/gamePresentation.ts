@@ -122,13 +122,18 @@ export function adaptGameToPresentation(
   const developer = developerOf(game) || undefined;
   const year = releaseYearOf(game);
 
+  const metadataDescription = (game.metadata as { description?: unknown } | undefined)?.description;
+  const description = game.description?.trim()
+    || (typeof metadataDescription === "string" ? metadataDescription.trim() : "")
+    || undefined;
+
   return {
     id: game.id,
     module: "games",
     title,
     originalTitle: originalTitle && originalTitle !== title ? originalTitle : undefined,
     subtitle: [developer, year].filter(Boolean).join(" · ") || undefined,
-    description: game.description?.trim() || undefined,
+    description,
     cover,
     hero,
     screenshots,

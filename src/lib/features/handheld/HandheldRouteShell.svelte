@@ -133,7 +133,7 @@
         <Icon name="arrowLeft" size={17} />
       </button>
       <button class="hh-route-logo" type="button" aria-label="返回掌机主屏幕" onclick={() => onNavigate("home")}>
-        <strong>萌游</strong><small>PORTABLE / XMB</small>
+        <strong>萌游</strong><small>掌机模式</small>
       </button>
       <div class="hh-route-context"><span>掌机工作区</span><b>{title}</b></div>
     </div>
@@ -172,7 +172,7 @@
   {#if menuOpen}
     <button class="hh-route-scrim" type="button" aria-label="关闭全部功能" onclick={closeMenu}></button>
     <div class="hh-route-menu" bind:this={menuEl} role="dialog" aria-modal="true" aria-label="全部功能">
-      <header><div><span>MOEPLAY / UTILITY DECK</span><h2>全部功能</h2></div><button type="button" aria-label="关闭全部功能" onclick={closeMenu}><Icon name="x" size={18} /></button></header>
+      <header><div><span>快捷工具</span><h2>全部功能</h2></div><button type="button" aria-label="关闭全部功能" onclick={closeMenu}><Icon name="x" size={18} /></button></header>
       <p class="hh-route-menu-intro">常用入口集中在这里，内容页面保持干净，B 键逐层返回。</p>
       <div class="hh-route-menu-grid">
         {#each quickItems as item, index (item.id)}
@@ -189,8 +189,10 @@
 
 <style>
   .hh-route-shell {
-    --hh-route-line: color-mix(in srgb, var(--text-primary) 14%, transparent);
-    --hh-route-panel: color-mix(in srgb, var(--bg-void) 94%, var(--bg-card));
+    --hh-route-line: var(--v2-color-border, rgba(240, 237, 230, .12));
+    --hh-route-panel: var(--v2-color-surface-raised, #161619);
+    --hh-route-ink: var(--v2-color-text, #f0ede6);
+    --hh-route-accent: var(--v2-color-accent, #c9b896);
     position: relative;
     display: grid;
     grid-template-rows: auto auto minmax(0, 1fr) auto;
@@ -200,46 +202,51 @@
     min-height: 0;
     overflow: hidden;
     isolation: isolate;
-    color: var(--text-primary);
-    background: radial-gradient(circle at 84% 0%, color-mix(in srgb, var(--accent) 11%, transparent), transparent 34%), #07090d;
+    color: var(--hh-route-ink);
+    font-family: var(--v2-font-body, var(--font-ui));
+    background: var(--v2-color-canvas, #101012);
   }
-  .hh-route-topbar { position: relative; z-index: 2; display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; align-items: center; gap: clamp(8px, 1.4vw, 20px); min-height: 58px; padding: max(8px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 7px max(14px, env(safe-area-inset-left)); border-bottom: 1px solid var(--hh-route-line); background: linear-gradient(180deg, rgb(5 7 12 / .95), rgb(5 7 12 / .78)); }
+  .hh-route-topbar { position: relative; z-index: 2; display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; align-items: center; gap: clamp(8px, 1.4vw, 20px); min-height: 58px; padding: max(8px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 7px max(14px, env(safe-area-inset-left)); border-bottom: 1px solid var(--hh-route-line); background: rgba(12, 12, 14, .95); backdrop-filter: none; }
   .hh-route-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .hh-route-back { display: grid; width: 36px; height: 36px; flex: 0 0 auto; place-items: center; border: 1px solid var(--hh-route-line); border-radius: 8px; background: rgb(255 255 255 / .04); color: var(--text-secondary); cursor: pointer; }
-  .hh-route-back:hover, .hh-route-back:focus-visible { border-color: var(--accent-ring); color: var(--accent-hi); }
+  .hh-route-back { display: grid; width: 36px; height: 36px; flex: 0 0 auto; place-items: center; border: 1px solid var(--hh-route-line); border-radius: 2px; background: var(--v2-color-surface, #121214); color: var(--v2-color-text-secondary, #aba59b); cursor: pointer; transition: border-color 160ms ease, color 160ms ease, background 160ms ease; }
+  .hh-route-back:hover, .hh-route-back:focus-visible { border-color: var(--v2-color-border-strong, rgba(240, 237, 230, .28)); color: var(--hh-route-ink); }
+  .hh-route-back:focus-visible { outline: 2px solid var(--hh-route-ink); outline-offset: 2px; }
   .hh-route-logo { display: grid; gap: 3px; min-width: 92px; padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; }
-  .hh-route-logo strong { color: var(--accent); font: 850 1.18rem/1 var(--font-display); letter-spacing: .05em; text-shadow: 0 0 18px color-mix(in srgb, var(--accent) 38%, transparent); }
-  .hh-route-logo small, .hh-route-context span, .hh-route-subbar, .hh-route-footer { color: var(--text-muted); font: 700 .54rem/1 var(--font-mono); letter-spacing: .1em; }
+  .hh-route-logo:focus-visible { outline: 2px solid var(--hh-route-ink); outline-offset: 2px; }
+  .hh-route-logo strong { color: var(--hh-route-ink); font: 700 1.18rem/1 var(--v2-font-heading, var(--font-display)); letter-spacing: var(--v2-tracking-heading, -.02em); text-shadow: none; }
+  .hh-route-logo small, .hh-route-context span, .hh-route-subbar, .hh-route-footer { color: var(--v2-color-text-muted, #78736a); font: 500 .6rem/1 var(--v2-font-body, var(--font-ui)); letter-spacing: .04em; }
   .hh-route-context { display: grid; gap: 4px; min-width: 92px; padding-left: 12px; border-left: 1px solid var(--hh-route-line); }
-  .hh-route-context b { overflow: hidden; color: var(--text-primary); font: 750 .78rem/1 var(--font-ui); letter-spacing: 0; text-overflow: ellipsis; white-space: nowrap; }
-  .hh-route-nav { display: flex; align-items: center; justify-content: center; gap: 3px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .hh-route-context b { overflow: hidden; color: var(--hh-route-ink); font: 700 .78rem/1 var(--v2-font-body, var(--font-ui)); letter-spacing: 0; text-overflow: ellipsis; white-space: nowrap; }
+  .hh-route-nav { display: flex; align-items: center; justify-content: center; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
   .hh-route-nav::-webkit-scrollbar { display: none; }
-  .hh-route-nav button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 64px; min-height: 40px; padding: 0 8px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--text-muted); font: 700 .68rem/1 var(--font-ui); white-space: nowrap; cursor: pointer; transition: color 160ms ease, background 160ms ease, border-color 160ms ease, transform 160ms ease; }
-  .hh-route-nav button:hover { color: var(--text-primary); background: rgb(255 255 255 / .04); }
-  .hh-route-nav button.active { border-color: color-mix(in srgb, var(--accent) 68%, transparent); background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--text-primary); transform: translateY(-1px); }
-  .hh-route-nav button:focus-visible, .hh-route-actions button:focus-visible, .hh-route-menu button:focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 2px; }
+  .hh-route-nav button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 64px; min-height: 38px; padding: 0 12px; border: 1px solid transparent; border-radius: 2px; background: transparent; color: var(--v2-color-text-muted, #78736a); font: 600 .68rem/1 var(--v2-font-body, var(--font-ui)); white-space: nowrap; cursor: pointer; transition: color 160ms ease, background 160ms ease, border-color 160ms ease; }
+  .hh-route-nav button:hover { color: var(--hh-route-ink); background: rgba(240, 237, 230, .04); }
+  .hh-route-nav button.active { border-color: var(--hh-route-line); border-bottom: 2px solid var(--hh-route-accent); background: var(--hh-route-panel); color: var(--hh-route-ink); }
+  .hh-route-nav button:focus-visible { outline: 2px solid var(--hh-route-ink); outline-offset: -2px; }
+  .hh-route-actions button:focus-visible, .hh-route-menu button:focus-visible { outline: 2px solid var(--hh-route-ink); outline-offset: 2px; }
   .hh-route-actions { display: flex; gap: 6px; min-width: max-content; }
-  .hh-route-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 36px; padding: 0 9px; border: 1px solid var(--hh-route-line); border-radius: 7px; background: rgb(255 255 255 / .04); color: var(--text-secondary); font: 700 .64rem/1 var(--font-ui); cursor: pointer; }
-  .hh-route-actions .hh-route-import { border-color: color-mix(in srgb, var(--accent) 50%, transparent); color: var(--accent-hi); }
-  .hh-route-subbar { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 28px; padding: 0 max(14px, env(safe-area-inset-right)) 0 max(14px, env(safe-area-inset-left)); border-bottom: 1px solid color-mix(in srgb, var(--hh-route-line) 80%, transparent); background: rgb(5 7 12 / .56); letter-spacing: .06em; }
+  .hh-route-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 36px; padding: 0 11px; border: 1px solid var(--hh-route-line); border-radius: 2px; background: var(--v2-color-surface, #121214); color: var(--v2-color-text-secondary, #aba59b); font: 600 .66rem/1 var(--v2-font-body, var(--font-ui)); cursor: pointer; transition: border-color 160ms ease, background 160ms ease, color 160ms ease; }
+  .hh-route-actions .hh-route-import { border-color: var(--v2-color-border-strong, rgba(240, 237, 230, .24)); color: var(--hh-route-accent); }
+  .hh-route-subbar { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 28px; padding: 0 max(14px, env(safe-area-inset-right)) 0 max(14px, env(safe-area-inset-left)); border-bottom: 1px solid var(--hh-route-line); background: var(--v2-color-surface, #121214); letter-spacing: .04em; }
   .hh-route-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .hh-route-status i { display: inline-block; width: 6px; height: 6px; margin-right: 4px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 60%, transparent); }
+  .hh-route-status i { display: inline-block; width: 5px; height: 5px; margin-right: 5px; border-radius: 50%; background: var(--hh-route-accent); box-shadow: none; vertical-align: middle; }
   .hh-route-hint { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
-  .hh-route-hint b, .hh-route-footer b, .hh-route-menu footer b { color: var(--accent-hi); font-weight: 800; }
+  .hh-route-hint b, .hh-route-footer b, .hh-route-menu footer b { color: var(--hh-route-accent); font-weight: 700; font-family: var(--v2-font-mono, var(--font-mono)); }
   .hh-route-content { position: relative; z-index: 1; min-width: 0; min-height: 0; overflow: hidden; }
-  .hh-route-footer { position: relative; z-index: 2; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px 18px; min-height: 30px; padding: 4px max(14px, env(safe-area-inset-right)) max(5px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); border-top: 1px solid var(--hh-route-line); background: rgb(5 7 12 / .86); }
-  .hh-route-footer span { white-space: nowrap; }
-  .hh-route-scrim { position: fixed; inset: 0; z-index: 20; border: 0; background: rgb(0 0 0 / .62); cursor: pointer; }
-  .hh-route-menu { position: absolute; z-index: 21; top: max(8px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); width: min(520px, calc(100% - 20px)); overflow: auto; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); background: var(--hh-route-panel); box-shadow: -18px 16px 60px rgb(0 0 0 / .44); }
+  .hh-route-footer { position: relative; z-index: 2; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px 18px; min-height: 32px; padding: 4px max(14px, env(safe-area-inset-right)) max(5px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); border-top: 1px solid var(--hh-route-line); background: rgba(12, 12, 14, .95); backdrop-filter: none; }
+  .hh-route-footer span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .hh-route-footer b, .hh-route-hint b { padding: 2px 5px; border: 1px solid var(--hh-route-line); border-radius: 2px; background: var(--hh-route-panel); }
+  .hh-route-scrim { position: fixed; inset: 0; z-index: 20; border: 0; background: rgba(8, 8, 9, .76); cursor: pointer; }
+  .hh-route-menu { position: absolute; z-index: 21; top: max(8px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); width: min(520px, calc(100% - 20px)); overflow: auto; border: 1px solid var(--v2-color-border-strong, rgba(240, 237, 230, .24)); border-radius: 3px; background: var(--hh-route-panel); backdrop-filter: none; box-shadow: none; }
   .hh-route-menu header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 15px 18px 12px; border-bottom: 1px solid var(--hh-route-line); }
-  .hh-route-menu header span { color: var(--accent); font: 700 .55rem/1 var(--font-mono); letter-spacing: .14em; }
-  .hh-route-menu h2 { margin: 6px 0 0; font: 850 1.28rem/1 var(--font-display); }
-  .hh-route-menu header button { display: grid; width: 36px; height: 36px; place-items: center; border: 1px solid var(--hh-route-line); background: transparent; color: var(--text-secondary); cursor: pointer; }
-  .hh-route-menu-intro { margin: 0; padding: 12px 18px 4px; color: var(--text-muted); font-size: .7rem; line-height: 1.5; }
-  .hh-route-menu-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; padding: 12px 18px; }
-  .hh-route-menu-grid > button { display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: center; gap: 8px; min-height: 58px; padding: 8px; border: 1px solid var(--hh-route-line); background: rgb(255 255 255 / .025); color: var(--text-secondary); text-align: left; cursor: pointer; }
-  .hh-route-menu-grid > button.active, .hh-route-menu-grid > button:hover { border-color: var(--accent-ring); background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--text-primary); }
-  .hh-route-menu-icon { display: grid; width: 30px; height: 30px; place-items: center; border: 1px solid var(--hh-route-line); color: var(--accent-hi); }
+  .hh-route-menu header span { color: var(--hh-route-accent); font: 600 .62rem/1 var(--v2-font-body, var(--font-ui)); letter-spacing: .04em; }
+  .hh-route-menu h2 { margin: 6px 0 0; font: 700 1.28rem/1 var(--v2-font-heading, var(--font-display)); letter-spacing: var(--v2-tracking-heading, -.02em); }
+  .hh-route-menu header button { display: grid; width: 36px; height: 36px; place-items: center; border: 1px solid var(--hh-route-line); border-radius: 2px; background: transparent; color: var(--v2-color-text-secondary, #aba59b); cursor: pointer; }
+  .hh-route-menu-intro { margin: 0; padding: 12px 18px 4px; color: var(--v2-color-text-muted, #78736a); font-size: .7rem; line-height: 1.5; }
+  .hh-route-menu-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 12px 18px; }
+  .hh-route-menu-grid > button { display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: center; gap: 8px; min-height: 58px; padding: 8px 10px; border: 1px solid var(--hh-route-line); border-radius: 2px; background: var(--v2-color-surface, #121214); color: var(--v2-color-text-secondary, #aba59b); text-align: left; cursor: pointer; transition: border-color 160ms ease, background 160ms ease, color 160ms ease; }
+  .hh-route-menu-grid > button.active, .hh-route-menu-grid > button:hover { border-color: var(--hh-route-accent); background: rgba(201, 184, 150, .1); color: var(--hh-route-ink); }
+  .hh-route-menu-icon { display: grid; width: 30px; height: 30px; place-items: center; border: 1px solid var(--hh-route-line); border-radius: 2px; color: var(--hh-route-accent); }
   .hh-route-menu-grid > button > span:last-child { display: grid; gap: 4px; min-width: 0; }
   .hh-route-menu-grid strong, .hh-route-menu-grid small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .hh-route-menu-grid strong { font-size: .72rem; }
@@ -267,7 +274,14 @@
     .hh-route-actions button span { display: none; }
     .hh-route-menu-grid { grid-template-columns: 1fr; }
   }
-  @media (prefers-reduced-motion: reduce) { .hh-route-nav button { transition: none; } }
+  :global([data-gfx-tier="low"]) .hh-route-topbar,
+  :global([data-gfx-tier="low"]) .hh-route-footer,
+  :global([data-gfx-tier="low"]) .hh-route-menu { backdrop-filter: none; background: var(--hh-route-panel); }
+  @media (prefers-reduced-motion: reduce) { .hh-route-nav button, .hh-route-actions button, .hh-route-back, .hh-route-menu-grid > button { transition: none; } }
+  :global([data-motion="reduce"]) .hh-route-nav button,
+  :global([data-motion="reduce"]) .hh-route-actions button,
+  :global([data-motion="reduce"]) .hh-route-back,
+  :global([data-motion="reduce"]) .hh-route-menu-grid > button { transition: none; }
 
   /* 统一外壳后，子页面只负责内容，不重复绘制桌面/移动端标题栏。 */
   .hh-route-shell--handheld-import :global(.ip-topbar) { display: none; }

@@ -1,20 +1,25 @@
 // 萌游 MoeGame - 库入口
 #![allow(clippy::field_reassign_with_default, clippy::too_many_arguments)]
 
+pub mod account_sync;
 pub mod ai;
 pub mod anime;
+pub mod breeze;
 pub mod archive;
 pub mod auto_scrape;
 pub mod autostart;
 pub mod cloud_save;
 pub mod comic;
 pub mod commands;
+pub mod companion_tools;
+pub mod core_adapters;
 pub mod db;
 pub mod db_sqlite;
 pub mod diagnostics;
 pub mod domain;
 pub mod downloader;
 pub mod emulator;
+pub mod focus_tracker;
 pub mod gal_download;
 pub mod http_client;
 pub mod image_scanner;
@@ -212,6 +217,13 @@ pub fn run() {
         .join("番剧");
 
     let database = Database::new();
+    let initial_proxy = database.get_settings().scraper_proxy;
+    if !initial_proxy.trim().is_empty() {
+        if let Err(err) = http_client::set_global_proxy(Some(&initial_proxy)) {
+            tracing::warn!("[http] 启动期代理配置无效，已回退直连: {err}");
+        }
+        scraper::utils::set_proxy(Some(initial_proxy));
+    }
     let task_queue = TaskQueue::from_database(database.sqlite_arc());
     let offline_store = offline::OfflineStore::new(
         dirs::data_dir()
@@ -232,12 +244,10 @@ pub fn run() {
         .expect("AI v2 runtime initialization failed");
 
     // 规则引擎（FR-01）：kazumi 兼容的沙箱化规则执行引擎，worker 线程池在 new 时派生。
-    let rule_engine = rules::RuleEngine::new(
-        reqwest::Client::builder()
-            .user_agent(concat!("moeplay/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .expect("failed to build rule engine http client"),
-    );
+    let rule_engine = rules::RuleEngine::new(http_client::build_reqwest_client(
+        30,
+        http_client::app_user_agent(),
+    ));
 
     crash_log("Building Tauri app...");
     let builder = tauri::Builder::default()
@@ -439,6 +449,7 @@ pub fn run() {
             commands::compare_save_snapshot,
             commands::detect_save_conflicts,
             commands::sync_save_snapshots_to_cloud,
+            commands::test_s3_save_connection,
             commands::restore_latest_save_snapshot_from_cloud,
             // ---- NSFW / 翻译 ----
             commands::get_nsfw_decision,
@@ -547,6 +558,9 @@ pub fn run() {
             migration::commands::migration_restore_backup,
             migration::commands::history_list,
             migration::commands::history_delete,
+            migration::commands::history_upsert,
+            migration::commands::history_clear_by_type,
+            migration::commands::history_batch_import,
             commands::scan_images_dir,
             commands::scan_game_images,
             commands::get_performance_snapshot,
@@ -744,6 +758,25 @@ pub fn run() {
             commands::rules_probe_health,
             commands::rules_get_health,
             commands::rules_sync_kazumi,
+            commands::rules_import_external,
+            // ---- Breeze 漫画插件 ----
+            breeze::breeze_catalog,
+            breeze::breeze_installed,
+            breeze::breeze_install,
+            breeze::breeze_uninstall,
+            breeze::breeze_search,
+            breeze::breeze_detail,
+            breeze::breeze_read,
+            breeze::breeze_image,
+            // ---- 伴生工具（LE / NTLEAS / Magpie / LunaTranslator）----
+            commands::detect_companion_tools,
+            commands::get_game_companion_profile,
+            commands::set_game_companion_profile,
+            // ---- 外部账号状态/评分同步（Bangumi 游戏 / VNDB ulist）----
+            commands::account_sync_verify_credentials,
+            commands::account_sync_pull_statuses,
+            commands::account_sync_push_game,
+            commands::account_sync_flush_queue,
         ])
         .setup(move |app| {
             crash_log("setup() ENTER");
@@ -956,6 +989,8 @@ pub fn run() {
                     }
                     let mut interval =
                         tokio::time::interval(std::time::Duration::from_secs(6 * 3600));
+                    // Tokio interval 的首 tick 会立即返回，消费掉避免启动后立即重复探测。
+                    interval.tick().await;
                     loop {
                         interval.tick().await;
                         let _ = rules::health::probe_all_from_app(&app_handle).await;

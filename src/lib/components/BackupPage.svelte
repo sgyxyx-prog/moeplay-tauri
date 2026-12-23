@@ -271,7 +271,7 @@
   }
 
   /* Halftone grain background layer (utility class lives in tokens-v2.css). */
-  .bk-grain { position: absolute; inset: 0; z-index: 0; }
+  .bk-grain { position: absolute; inset: 0; z-index: 0; opacity: 0.015; }
 
   :global(.bk-header) {
     position: relative;
@@ -279,7 +279,8 @@
     width: 100%;
     max-width: 1180px;
     margin: 0 auto;
-    padding: 26px 28px 14px;
+    padding: 26px 28px 16px;
+    border-bottom: 1px solid rgba(240, 237, 230, 0.09);
     flex-shrink: 0;
   }
 
@@ -292,17 +293,17 @@
     width: 100%;
     max-width: 1180px;
     margin: 0 auto;
-    padding: 0 28px 40px;
+    padding: 20px 28px 40px;
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 16px;
     scroll-behavior: smooth;
   }
 
   .select-field {
     min-width: min(320px, 100%);
     display: grid;
-    gap: 8px;
+    gap: 6px;
   }
 
   .select-field span,
@@ -311,9 +312,10 @@
   .timeline-copy span {
     color: var(--text-muted);
     font-size: 12px;
-    font-weight: 650;
-    line-height: 1.2;
+    font-weight: 500;
+    line-height: 1.25;
     letter-spacing: 0;
+    font-variant-numeric: tabular-nums;
   }
 
   h2,
@@ -323,10 +325,11 @@
 
   h2 {
     color: var(--text-primary);
-    font-size: 15px;
-    font-weight: 700;
-    line-height: 1.2;
-    letter-spacing: 0;
+    font-family: var(--font-display, "Shippori Mincho", "Noto Serif SC", Georgia, serif);
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
   }
 
   p {
@@ -337,10 +340,10 @@
   select {
     min-width: 0;
     width: 100%;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 11px 12px;
-    background: var(--bg-deep);
+    border: 1px solid rgba(240, 237, 230, 0.12);
+    border-radius: 2px;
+    padding: 10px 12px;
+    background: var(--bg-surface);
     color: var(--text-primary);
     font: inherit;
     outline: none;
@@ -359,11 +362,15 @@
     min-width: 0;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px;
+    gap: 16px;
   }
 
   :global(.ui-card.panel) {
     min-width: 0;
+    border-radius: 3px;
+    border-color: rgba(240, 237, 230, 0.09);
+    background: var(--bg-surface);
+    box-shadow: none;
   }
 
   .panel-head {
@@ -373,7 +380,7 @@
     justify-content: space-between;
     gap: 12px;
     padding-bottom: 12px;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid rgba(240, 237, 230, 0.09);
   }
 
   .panel-head span {
@@ -403,11 +410,11 @@
   .timeline-list::before {
     content: "";
     position: absolute;
-    left: 6px;
+    left: 5px;
     top: 16px;
     bottom: 16px;
     width: 1px;
-    background: var(--border);
+    background: rgba(240, 237, 230, 0.09);
   }
 
   .data-row {
@@ -417,7 +424,7 @@
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 12px;
     align-items: center;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid rgba(240, 237, 230, 0.09);
   }
 
   .data-row:last-child {
@@ -429,11 +436,11 @@
     min-width: 0;
     position: relative;
     display: grid;
-    grid-template-columns: 18px minmax(0, 1fr) auto;
+    grid-template-columns: 16px minmax(0, 1fr) auto;
     gap: 12px;
     align-items: center;
     padding: 12px 0;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid rgba(240, 237, 230, 0.09);
   }
 
   .timeline-row:last-child {
@@ -444,19 +451,19 @@
   .timeline-node {
     position: relative;
     z-index: 1;
-    width: 11px;
-    height: 11px;
-    border: 2px solid var(--accent);
-    border-radius: 50%;
-    background: var(--bg-card);
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 10%, transparent);
+    width: 7px;
+    height: 7px;
+    border: 1px solid var(--accent);
+    border-radius: 1px;
+    background: var(--bg-surface);
+    box-shadow: none;
   }
 
   .timeline-copy,
   .row-copy {
     min-width: 0;
     display: grid;
-    gap: 5px;
+    gap: 4px;
   }
 
   .row-copy strong,
@@ -464,7 +471,7 @@
     min-width: 0;
     color: var(--text-primary);
     font-size: 13px;
-    font-weight: 700;
+    font-weight: 600;
     line-height: 1.35;
     overflow-wrap: anywhere;
   }
@@ -486,15 +493,15 @@
   }
 
   @media (max-width: 560px) {
-    .bk-content { padding: 0 16px 36px; }
-    :global(.bk-header) { padding: 20px 16px 12px; }
+    .bk-content { padding: 16px 16px 36px; }
+    :global(.bk-header) { padding: 20px 16px 14px; }
 
     .data-row {
       grid-template-columns: 1fr;
     }
 
     .timeline-row {
-      grid-template-columns: 18px minmax(0, 1fr);
+      grid-template-columns: 16px minmax(0, 1fr);
     }
 
     .data-row :global(.ui-button),
@@ -509,15 +516,15 @@
     }
   }
 
-  .restore-backdrop { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 24px; background: rgba(0, 0, 0, 0.66); }
+  .restore-backdrop { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 72px 24px 24px; background: rgba(8, 8, 9, 0.78); }
   .restore-dialog-shell { width: min(760px, 100%); }
-  :global(.ui-card.restore-dialog) { width: 100%; max-height: min(760px, calc(100vh - 48px)); overflow: auto; display: grid; gap: 16px; padding: 20px; }
-  .restore-summary { display: grid; gap: 6px; }
+  :global(.ui-card.restore-dialog) { width: 100%; max-height: min(760px, calc(100vh - 96px)); overflow: auto; display: grid; gap: 16px; padding: 22px; border-radius: 3px; border-color: rgba(240, 237, 230, 0.12); background: var(--bg-surface); box-shadow: none; }
+  .restore-summary { display: grid; gap: 6px; font-variant-numeric: tabular-nums; }
   .restore-summary span, .restore-warning, .diff-columns span { color: var(--text-secondary); }
-  .restore-warning { margin: 0; padding: 12px; border: 1px solid color-mix(in srgb, var(--danger, #ef4444) 45%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--danger, #ef4444) 10%, transparent); }
+  .restore-warning { margin: 0; padding: 12px; border: 1px solid rgba(212, 118, 118, 0.38); border-radius: 2px; background: var(--bg-deep); }
   .diff-columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-  .diff-columns > div { min-width: 0; display: grid; align-content: start; gap: 6px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-inset, var(--bg-base)); }
-  .diff-columns code { overflow: hidden; color: var(--text-secondary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+  .diff-columns > div { min-width: 0; display: grid; align-content: start; gap: 6px; padding: 12px; border: 1px solid rgba(240, 237, 230, 0.09); border-radius: 2px; background: var(--bg-deep, var(--bg-void)); }
+  .diff-columns code { overflow: hidden; color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
   .restore-actions { display: flex; justify-content: flex-end; gap: 10px; }
   @media (max-width: 760px) { .diff-columns { grid-template-columns: 1fr; } }
 

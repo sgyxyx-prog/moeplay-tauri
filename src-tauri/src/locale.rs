@@ -336,7 +336,17 @@ impl LocaleEmulatorManager {
         &self,
         exe_path: &std::path::Path,
         method: &LocaleMethod,
+        locale: &str,
+    ) -> Result<std::process::Child, String> {
+        self.launch_with_locale_and_args(exe_path, method, locale, &[])
+    }
+
+    pub fn launch_with_locale_and_args(
+        &self,
+        exe_path: &std::path::Path,
+        method: &LocaleMethod,
         _locale: &str,
+        extra_args: &[String],
     ) -> Result<std::process::Child, String> {
         let wd = exe_path
             .parent()
@@ -345,25 +355,30 @@ impl LocaleEmulatorManager {
             LocaleMethod::LocaleEmulator => {
                 let le = self.le_path.lock().unwrap();
                 let le = le.as_ref().ok_or("Locale Emulator 未安装")?;
-                std::process::Command::new(le)
-                    .args(["-runas", &exe_path.to_string_lossy()])
-                    .current_dir(wd)
+                let mut cmd = std::process::Command::new(le);
+                cmd.args(["-runas", &exe_path.to_string_lossy()]);
+                cmd.args(extra_args);
+                cmd.current_dir(wd)
                     .spawn()
                     .map_err(|e| format!("LE 启动失败: {}", e))
             }
             LocaleMethod::Ntleas => {
                 let nt = self.ntleas_path.lock().unwrap();
                 let ntleas = nt.as_ref().ok_or("NTLEAS 未安装")?;
-                std::process::Command::new(ntleas)
-                    .args([&exe_path.to_string_lossy(), "C"])
-                    .current_dir(wd)
+                let mut cmd = std::process::Command::new(ntleas);
+                cmd.args([&exe_path.to_string_lossy(), "C"]);
+                cmd.args(extra_args);
+                cmd.current_dir(wd)
                     .spawn()
                     .map_err(|e| format!("NTLEAS 启动失败: {}", e))
             }
-            _ => std::process::Command::new(exe_path)
-                .current_dir(wd)
-                .spawn()
-                .map_err(|e| format!("直接启动失败: {}", e)),
+            _ => {
+                let mut cmd = std::process::Command::new(exe_path);
+                cmd.args(extra_args);
+                cmd.current_dir(wd)
+                    .spawn()
+                    .map_err(|e| format!("直接启动失败: {}", e))
+            }
         }
     }
 

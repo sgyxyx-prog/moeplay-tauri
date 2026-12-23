@@ -1,0 +1,467 @@
+/*
+ * Japanese Bunkobon editorial reader stylesheet.
+ * Shared by NovelReader and ComicReader (comic stage image canvas stays un-tinted).
+ */
+
+.bunko-reader {
+  --bunko-bg: #181716;
+  --bunko-text: #eae3d6;
+  --bunko-muted: #a89f91;
+  --bunko-surface: #22201e;
+  --bunko-chrome-bg: rgba(24, 23, 22, 0.84);
+  --bunko-border: rgba(234, 227, 214, 0.12);
+  --bunko-hairline: rgba(234, 227, 214, 0.2);
+  --bunko-accent: #d48a6a;
+  --bunko-accent-soft: rgba(212, 138, 106, 0.15);
+  --bunko-grain-opacity: 0.032;
+  --bunko-font-family: var(--v2-font-serif-reading, "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif);
+  --bunko-font-size: 18px;
+  --bunko-line-height: 1.9;
+  --bunko-measure: 65ch;
+  --bunko-para-gap: 0.95em;
+  --bunko-indent: 2em;
+  --bunko-col-gap: clamp(2.5rem, 6vw, 4.75rem);
+
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  overflow: hidden;
+  background: var(--bunko-bg);
+  color: var(--bunko-text);
+  transition: background-color 220ms ease, color 220ms ease;
+}
+
+/* Subtle warm washi paper grain overlay (pure CSS, zero image assets) */
+.bunko-paper-grain {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  opacity: var(--bunko-grain-opacity, 0.032);
+  background-image:
+    radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--bunko-text) 62%, transparent) 0.75px, transparent 1px),
+    radial-gradient(circle at 4px 5px, color-mix(in srgb, var(--bunko-accent) 40%, transparent) 0.65px, transparent 1px),
+    repeating-linear-gradient(
+      90deg,
+      transparent 0 22px,
+      color-mix(in srgb, var(--bunko-text) 16%, transparent) 22px 23px
+    );
+  background-size: 6px 6px, 9px 9px, 100% 100%;
+}
+
+[data-gfx-tier="low"] .bunko-paper-grain {
+  display: none;
+}
+
+@media (prefers-contrast: more) {
+  .bunko-paper-grain {
+    opacity: calc(var(--bunko-grain-opacity, 0.032) * 0.45);
+  }
+}
+
+/* Invisible top edge sensor to reveal auto-hidden chrome on hover */
+.bunko-chrome-hover-zone {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1.75rem;
+  z-index: 11;
+  background: transparent;
+}
+
+/* Translucent auto-hiding floating header bar */
+.bunko-toolbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 3.35rem;
+  padding: 0.45rem clamp(0.75rem, 2.5vw, 1.5rem);
+  border-bottom: 1px solid var(--bunko-border);
+  background: var(--bunko-chrome-bg);
+  color: var(--bunko-text);
+  backdrop-filter: var(--v2-glass-blur, blur(14px));
+  -webkit-backdrop-filter: var(--v2-glass-blur, blur(14px));
+  transform: translateY(0);
+  opacity: 1;
+  transition:
+    transform var(--v2-motion-base, 200ms) var(--v2-ease-standard, cubic-bezier(0.2, 0, 0, 1)),
+    opacity var(--v2-motion-base, 200ms) var(--v2-ease-standard, cubic-bezier(0.2, 0, 0, 1)),
+    background-color 220ms ease,
+    border-color 220ms ease;
+}
+
+.bunko-toolbar.is-hidden {
+  transform: translateY(-102%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.bunko-toolbar-left,
+.bunko-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.bunko-toolbar-center {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  text-align: center;
+}
+
+.bunko-toolbar-title {
+  max-width: 100%;
+  overflow: hidden;
+  font-family: var(--v2-font-serif-reading, "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif);
+  font-size: 0.92rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bunko-toolbar-subtitle {
+  margin-top: 0.08rem;
+  color: var(--bunko-muted);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+.bunko-icon-btn,
+.bunko-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-height: 2.25rem;
+  border: 1px solid var(--bunko-border);
+  border-radius: var(--v2-radius-control, 10px);
+  background: transparent;
+  color: var(--bunko-muted);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+  transition: color 150ms ease, border-color 150ms ease, background-color 150ms ease;
+}
+
+.bunko-icon-btn {
+  width: 2.25rem;
+  padding: 0;
+}
+
+.bunko-tool-btn {
+  padding: 0 0.65rem;
+  white-space: nowrap;
+}
+
+.bunko-icon-btn:hover,
+.bunko-tool-btn:hover {
+  color: var(--bunko-text);
+  border-color: var(--bunko-hairline);
+  background: var(--bunko-accent-soft);
+}
+
+.bunko-tool-btn[aria-expanded="true"],
+.bunko-tool-btn.is-active {
+  color: var(--bunko-text);
+  border-color: var(--bunko-accent);
+  background: var(--bunko-accent-soft);
+}
+
+.bunko-icon-btn:focus-visible,
+.bunko-tool-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--bunko-accent);
+}
+
+/* Novel scrolling & paged two-column container */
+.bunko-scroll {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 5.25rem clamp(1.25rem, 6vw, 4.5rem) 4.5rem;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  outline: none;
+}
+
+.bunko-scroll.is-paged-two-column {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4.5rem clamp(1.5rem, 4.5vw, 4rem) 3.25rem;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+}
+
+/* Chapter title page / frontispiece */
+.bunko-frontispiece {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  margin: 0.75rem auto 2.6rem;
+  padding-bottom: 0.5rem;
+  max-width: min(var(--bunko-measure, 65ch), 40rem);
+  break-inside: avoid-column;
+  break-after: avoid;
+}
+
+.bunko-frontispiece-label {
+  display: inline-block;
+  margin-bottom: 0.65rem;
+  color: var(--bunko-muted);
+  font-family: var(--v2-font-serif-reading, "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif);
+  font-size: 0.74rem;
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+}
+
+.bunko-frontispiece-title {
+  margin: 0;
+  color: var(--bunko-text);
+  font-family: var(--v2-font-serif-reading, "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif);
+  font-size: clamp(1.45rem, 2.8vw, 2.05rem);
+  font-weight: 600;
+  line-height: 1.38;
+  letter-spacing: 0.04em;
+}
+
+.bunko-frontispiece-rule {
+  width: 3.25rem;
+  height: 1px;
+  margin-top: 1.25rem;
+  background: var(--bunko-hairline);
+  position: relative;
+}
+
+.bunko-frontispiece-rule::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--bunko-accent);
+  transform: translate(-50%, -50%);
+}
+
+/* Main reading column */
+.bunko-article {
+  max-width: var(--bunko-measure, 65ch);
+  margin: 0 auto;
+  color: var(--bunko-text);
+  font-family: var(--bunko-font-family);
+  font-size: var(--bunko-font-size, 18px);
+  line-height: var(--bunko-line-height, 1.9);
+  letter-spacing: 0.012em;
+  overflow-wrap: break-word;
+}
+
+.bunko-article p {
+  margin: 0 0 var(--bunko-para-gap, 0.95em);
+  text-indent: var(--bunko-indent, 2em);
+  white-space: pre-wrap;
+  text-align: justify;
+  hanging-punctuation: allow-end;
+}
+
+.bunko-article--paged {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  margin: 0;
+  column-count: 1;
+  column-gap: var(--bunko-col-gap, 3.5rem);
+  column-fill: auto;
+}
+
+.bunko-article--paged .bunko-frontispiece {
+  margin-top: 0.25rem;
+  margin-bottom: 1.75rem;
+}
+
+@media (min-width: 900px) {
+  .bunko-article--paged {
+    column-count: 2;
+    column-rule: 1px solid var(--bunko-hairline);
+  }
+}
+
+/* Running folio readout */
+.bunko-folio {
+  position: absolute;
+  left: clamp(0.9rem, 3vw, 2rem);
+  right: clamp(0.9rem, 3vw, 2rem);
+  bottom: 0.5rem;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  pointer-events: none;
+  color: var(--bunko-muted);
+  font-family: var(--v2-font-serif-reading, "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+  opacity: 0.78;
+}
+
+.bunko-folio-chapter {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 60%;
+}
+
+.bunko-folio-page {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Ultra-thin 2px bottom reading progress filament */
+.bunko-progress-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 13;
+  height: 2px;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--bunko-border) 85%, transparent);
+}
+
+.bunko-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--bunko-accent);
+  transition: width 160ms var(--v2-ease-standard, cubic-bezier(0.2, 0, 0, 1));
+}
+
+/* Paged side click nudges */
+.bunko-page-nav {
+  position: absolute;
+  top: 50%;
+  z-index: 8;
+  display: grid;
+  width: 2.35rem;
+  height: 3.5rem;
+  place-items: center;
+  border: 1px solid var(--bunko-border);
+  border-radius: 999px;
+  background: var(--bunko-chrome-bg);
+  color: var(--bunko-muted);
+  backdrop-filter: var(--v2-glass-blur, blur(14px));
+  -webkit-backdrop-filter: var(--v2-glass-blur, blur(14px));
+  transform: translateY(-50%);
+  cursor: pointer;
+  opacity: 0.45;
+  transition: opacity 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.bunko-page-nav:hover,
+.bunko-page-nav:focus-visible {
+  opacity: 1;
+  color: var(--bunko-text);
+  border-color: var(--bunko-accent);
+  outline: none;
+}
+
+.bunko-page-nav--prev { left: 0.65rem; }
+.bunko-page-nav--next { right: 0.65rem; }
+
+/* Slide-over sheets & drawers */
+.bunko-sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.bunko-typography-sheet,
+.bunko-chapter-drawer {
+  position: absolute;
+  top: 3.85rem;
+  z-index: 21;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - 4.75rem);
+  overflow: auto;
+  border: 1px solid var(--bunko-border);
+  border-radius: 14px;
+  background: var(--bunko-chrome-bg);
+  color: var(--bunko-text);
+  backdrop-filter: var(--v2-glass-blur, blur(18px));
+  -webkit-backdrop-filter: var(--v2-glass-blur, blur(18px));
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.28);
+}
+
+.bunko-typography-sheet {
+  right: clamp(0.75rem, 2.5vw, 1.5rem);
+  width: min(21rem, calc(100% - 1.5rem));
+  padding: 1rem 1.05rem;
+  gap: 0.95rem;
+}
+
+.bunko-chapter-drawer {
+  left: clamp(0.75rem, 2.5vw, 1.5rem);
+  width: min(20rem, calc(100% - 1.5rem));
+  padding: 0.85rem;
+  gap: 0.65rem;
+}
+
+.bunko-sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--bunko-border);
+}
+
+.bunko-sheet-title {
+  margin: 0;
+  font-family: var(--v2-font-serif-reading, "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif);
+  font-size: 0.95rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+/* Reduced motion */
+[data-motion="reduce"] .bunko-reader,
+[data-motion="reduce"] .bunko-toolbar,
+[data-motion="reduce"] .bunko-progress-fill,
+[data-motion="reduce"] .bunko-page-nav,
+[data-motion="reduce"] .bunko-icon-btn,
+[data-motion="reduce"] .bunko-tool-btn {
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bunko-reader,
+  .bunko-toolbar,
+  .bunko-progress-fill,
+  .bunko-page-nav,
+  .bunko-icon-btn,
+  .bunko-tool-btn {
+    transition: none !important;
+  }
+}

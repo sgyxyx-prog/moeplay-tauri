@@ -209,22 +209,25 @@ fn test_history_repo_list_filter_search_pagination() {
             1 => ContentType::Manga,
             _ => ContentType::Novel,
         };
-        db.upsert(&HistoryRecord {
-            id: format!("id{i}"),
-            content_id: format!("c{i}"),
-            content_type,
-            title: format!("Title {i}"),
-            cover: None,
-            source_id: "src".into(),
-            chapter_id: None,
-            chapter_title: None,
-            page_index: 0,
-            position_sec: i as f64,
-            scroll_pct: 0.0,
-            updated_at: 1_600_000_000_000 + i,
-            device_id: "dev".into(),
-            deleted: false,
-        })
+        <HistoryDb as HistoryRepo>::upsert(
+            &db,
+            &HistoryRecord {
+                id: format!("id{i}"),
+                content_id: format!("c{i}"),
+                content_type,
+                title: format!("Title {i}"),
+                cover: None,
+                source_id: "src".into(),
+                chapter_id: None,
+                chapter_title: None,
+                page_index: 0,
+                position_sec: i as f64,
+                scroll_pct: 0.0,
+                updated_at: 1_600_000_000_000 + i,
+                device_id: "dev".into(),
+                deleted: false,
+            },
+        )
         .unwrap();
     }
 
@@ -249,22 +252,25 @@ fn test_history_repo_list_filter_search_pagination() {
 fn test_tombstone_and_list_exclusion() {
     let dir = temp_app_dir();
     let db = HistoryDb::open(dir.path()).unwrap();
-    db.upsert(&HistoryRecord {
-        id: "r1".into(),
-        content_id: "c1".into(),
-        content_type: ContentType::Anime,
-        title: "T".into(),
-        cover: None,
-        source_id: "src".into(),
-        chapter_id: None,
-        chapter_title: None,
-        page_index: 0,
-        position_sec: 0.0,
-        scroll_pct: 0.0,
-        updated_at: 1_000,
-        device_id: "dev".into(),
-        deleted: false,
-    })
+    <HistoryDb as HistoryRepo>::upsert(
+        &db,
+        &HistoryRecord {
+            id: "r1".into(),
+            content_id: "c1".into(),
+            content_type: ContentType::Anime,
+            title: "T".into(),
+            cover: None,
+            source_id: "src".into(),
+            chapter_id: None,
+            chapter_title: None,
+            page_index: 0,
+            position_sec: 0.0,
+            scroll_pct: 0.0,
+            updated_at: 1_000,
+            device_id: "dev".into(),
+            deleted: false,
+        },
+    )
     .unwrap();
     assert_eq!(history_rows(&db).len(), 1);
 
@@ -416,10 +422,8 @@ fn test_rollback_restores_replaced_rows() {
         device_id: "dev".into(),
         deleted: false,
     };
-    db.upsert(&seed("pre-1", "c1", "Old Title 1", 1_000))
-        .unwrap();
-    db.upsert(&seed("pre-2", "c2", "Old Title 2", 1_000))
-        .unwrap();
+    <HistoryDb as HistoryRepo>::upsert(&db, &seed("pre-1", "c1", "Old Title 1", 1_000)).unwrap();
+    <HistoryDb as HistoryRepo>::upsert(&db, &seed("pre-2", "c2", "Old Title 2", 1_000)).unwrap();
 
     // v1 数据：同一 merge key，updated_at 更新 → 迁移会触发 UPDATE。
     write_v1(
@@ -847,22 +851,25 @@ fn test_crash_resume_keeps_original_replaced_snapshot() {
     // 否则续迁失败回滚只能还原到中间值，违背“回滚彻底”。
     let dir = temp_app_dir();
     let db = HistoryDb::open(dir.path()).unwrap();
-    db.upsert(&HistoryRecord {
-        id: "pre-1".into(),
-        content_id: "c1".into(),
-        content_type: ContentType::Anime,
-        title: "Original".into(),
-        cover: None,
-        source_id: "src".into(),
-        chapter_id: None,
-        chapter_title: None,
-        page_index: 0,
-        position_sec: 0.0,
-        scroll_pct: 0.0,
-        updated_at: 1_000,
-        device_id: "dev".into(),
-        deleted: false,
-    })
+    <HistoryDb as HistoryRepo>::upsert(
+        &db,
+        &HistoryRecord {
+            id: "pre-1".into(),
+            content_id: "c1".into(),
+            content_type: ContentType::Anime,
+            title: "Original".into(),
+            cover: None,
+            source_id: "src".into(),
+            chapter_id: None,
+            chapter_title: None,
+            page_index: 0,
+            position_sec: 0.0,
+            scroll_pct: 0.0,
+            updated_at: 1_000,
+            device_id: "dev".into(),
+            deleted: false,
+        },
+    )
     .unwrap();
 
     // v1: 第 1 条 REPLACE pre-1（batch 1），第 502 条会在 batch 2 再次 REPLACE 同一 merge key。
@@ -986,10 +993,9 @@ fn test_count_validation_with_pre_existing_rows() {
     //  - manual-1：同设备手动 upsert、merge key 不在 v1 中；
     //  - other-dev：他设备、merge key 与 v1 的 c1 相同（会被 REPLACE 覆盖）；
     //  - pre-1：同设备、merge key 不在 v1 中。
-    db.upsert(&seed("manual-1", "manual", "dev", 100)).unwrap();
-    db.upsert(&seed("other-dev", "c1", "other-device", 100))
-        .unwrap();
-    db.upsert(&seed("pre-1", "pre1", "dev", 1_000)).unwrap();
+    <HistoryDb as HistoryRepo>::upsert(&db, &seed("manual-1", "manual", "dev", 100)).unwrap();
+    <HistoryDb as HistoryRepo>::upsert(&db, &seed("other-dev", "c1", "other-device", 100)).unwrap();
+    <HistoryDb as HistoryRepo>::upsert(&db, &seed("pre-1", "pre1", "dev", 1_000)).unwrap();
 
     write_v1(
         dir.path(),
@@ -1495,5 +1501,212 @@ fn test_migrate_10k_records_perf() {
         t0.elapsed() < Duration::from_millis(50),
         "list took {:?}",
         t0.elapsed()
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Phase 3 / Task 5：HistoryDb LWW upsert / clear_by_type / batch_import
+// ---------------------------------------------------------------------------
+
+fn sample_record(
+    id: &str,
+    content_id: &str,
+    source_id: &str,
+    content_type: ContentType,
+    updated_at: i64,
+    page_index: i64,
+    deleted: bool,
+) -> HistoryRecord {
+    HistoryRecord {
+        id: id.into(),
+        content_id: content_id.into(),
+        content_type,
+        title: format!("Title {id}"),
+        cover: None,
+        source_id: source_id.into(),
+        chapter_id: Some("ch-1".into()),
+        chapter_title: Some("第 1 话".into()),
+        page_index,
+        position_sec: 0.0,
+        scroll_pct: 0.0,
+        updated_at,
+        device_id: "dev-a".into(),
+        deleted,
+    }
+}
+
+#[test]
+fn test_history_upsert_lww_preserves_id_and_fills_device_id() {
+    let dir = temp_app_dir();
+    let db = HistoryDb::open(dir.path()).unwrap();
+    let expected_dev = get_or_create_device_id(dir.path()).unwrap();
+
+    // 首次插入且 device_id 为空 → 自动填充 device.id。
+    let mut first = sample_record("id-1", "c1", "src-a", ContentType::Manga, 1_000, 3, false);
+    first.device_id = "   ".into();
+    let saved = db.upsert(first).unwrap();
+    assert_eq!(saved.id, "id-1");
+    assert_eq!(saved.device_id, expected_dev);
+    assert_eq!(saved.page_index, 3);
+
+    // 较旧的写入被忽略，返回库中现有胜出记录。
+    let older = sample_record("id-2", "c1", "src-a", ContentType::Manga, 900, 99, false);
+    let kept = db.upsert(older).unwrap();
+    assert_eq!(kept.id, "id-1");
+    assert_eq!(kept.page_index, 3);
+    assert_eq!(kept.updated_at, 1_000);
+
+    // 较新的写入覆盖，但保留原 id。
+    let newer = sample_record("id-3", "c1", "src-a", ContentType::Manga, 2_000, 12, false);
+    let updated = db.upsert(newer).unwrap();
+    assert_eq!(updated.id, "id-1");
+    assert_eq!(updated.page_index, 12);
+    assert_eq!(updated.updated_at, 2_000);
+    assert_eq!(history_rows(&db).len(), 1);
+}
+
+#[test]
+fn test_history_upsert_same_timestamp_tombstone_wins() {
+    let dir = temp_app_dir();
+    let db = HistoryDb::open(dir.path()).unwrap();
+
+    let live = sample_record(
+        "id-live",
+        "c1",
+        "src-a",
+        ContentType::Novel,
+        5_000,
+        0,
+        false,
+    );
+    db.upsert(live).unwrap();
+
+    // 同毫秒墓碑胜出，保留原 id。
+    let tomb = sample_record("id-tomb", "c1", "src-a", ContentType::Novel, 5_000, 0, true);
+    let saved = db.upsert(tomb).unwrap();
+    assert_eq!(saved.id, "id-live");
+    assert!(saved.deleted);
+    assert_eq!(history_rows(&db).len(), 0);
+
+    // 同毫秒非删除写入不得复活墓碑。
+    let revive_tie = sample_record("id-tie", "c1", "src-a", ContentType::Novel, 5_000, 0, false);
+    let still_tomb = db.upsert(revive_tie).unwrap();
+    assert_eq!(still_tomb.id, "id-live");
+    assert!(still_tomb.deleted);
+
+    // 严格更新的非删除写入可以复活。
+    let revive_new = sample_record("id-new", "c1", "src-a", ContentType::Novel, 5_001, 0, false);
+    let revived = db.upsert(revive_new).unwrap();
+    assert_eq!(revived.id, "id-live");
+    assert!(!revived.deleted);
+}
+
+#[test]
+fn test_history_clear_by_type_soft_deletes_without_physical_removal() {
+    let dir = temp_app_dir();
+    let db = HistoryDb::open(dir.path()).unwrap();
+
+    db.upsert(sample_record(
+        "m1",
+        "c1",
+        "src",
+        ContentType::Manga,
+        1_000,
+        5,
+        false,
+    ))
+    .unwrap();
+    // 模拟时钟偏差：已有记录 updated_at > now_ms。
+    db.upsert(sample_record(
+        "m2",
+        "c2",
+        "src",
+        ContentType::Manga,
+        9_000,
+        7,
+        false,
+    ))
+    .unwrap();
+    db.upsert(sample_record(
+        "m3",
+        "c3",
+        "src",
+        ContentType::Manga,
+        500,
+        1,
+        true,
+    ))
+    .unwrap();
+    db.upsert(sample_record(
+        "n1",
+        "c4",
+        "src",
+        ContentType::Novel,
+        1_000,
+        0,
+        false,
+    ))
+    .unwrap();
+
+    let affected = db.clear_by_type(ContentType::Manga, 5_000).unwrap();
+    assert_eq!(affected, 2, "only active manga rows should be tombstoned");
+
+    // 活跃列表仅剩小说，物理表仍保留全部 4 行。
+    let active = history_rows(&db);
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].id, "n1");
+    assert_eq!(db.list_all_with_deleted().unwrap().len(), 4);
+
+    let m1 = db.get("m1").unwrap().unwrap();
+    assert!(m1.deleted);
+    assert_eq!(m1.updated_at, 5_000);
+
+    let m2 = db.get("m2").unwrap().unwrap();
+    assert!(m2.deleted);
+    assert_eq!(m2.updated_at, 9_000, "MAX(updated_at, now_ms) preserved");
+}
+
+#[test]
+fn test_history_batch_import_transactional_report() {
+    let dir = temp_app_dir();
+    let db = HistoryDb::open(dir.path()).unwrap();
+    let expected_dev = get_or_create_device_id(dir.path()).unwrap();
+
+    db.upsert(sample_record(
+        "keep",
+        "c1",
+        "src",
+        ContentType::Manga,
+        2_000,
+        10,
+        false,
+    ))
+    .unwrap();
+
+    let mut fresh = sample_record("new-1", "c2", "src", ContentType::Novel, 1_500, 0, false);
+    fresh.device_id = String::new();
+    let stale = sample_record("stale-1", "c1", "src", ContentType::Manga, 1_000, 1, false);
+    let newer = sample_record("newer-1", "c1", "src", ContentType::Manga, 3_000, 20, false);
+
+    let report = db.batch_import(vec![fresh, stale, newer]).unwrap();
+    assert_eq!(report.total, 3);
+    assert_eq!(report.imported, 2);
+    assert_eq!(report.skipped, 1);
+
+    let c1 = db.get("keep").unwrap().unwrap();
+    assert_eq!(c1.page_index, 20);
+    assert_eq!(c1.updated_at, 3_000);
+
+    let c2 = db.get("new-1").unwrap().unwrap();
+    assert_eq!(c2.device_id, expected_dev);
+
+    let empty = db.batch_import(vec![]).unwrap();
+    assert_eq!(
+        empty,
+        crate::db_sqlite::HistoryImportReport {
+            imported: 0,
+            skipped: 0,
+            total: 0,
+        }
     );
 }

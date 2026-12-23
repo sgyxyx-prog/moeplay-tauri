@@ -2,80 +2,98 @@
    全套换肤：c-*（scheme-c 消费面）+ 语义色 + 控件签名。
    选择器 html[data-theme-pack] 与 scheme-c 同特异性，靠 main.ts 末位导入取胜。 */
 html[data-theme-pack="phantom-pop"] {
-  /* ── 怪盗黑红调色板（scheme-c c-* 面） ── */
-  --c-black: #0a0809;
-  --c-void: #0d0a0b;
-  --c-surface-1: #120e10;
-  --c-surface-2: #1a1416;
-  --c-surface-3: #221a1d;
-  --c-paper: #f5f0f1;
-  --c-muted: #a89a9e;
-  --c-dim: #6e5f63;
-  --c-line: rgba(245, 240, 241, .16);
-  --c-line-strong: rgba(245, 240, 241, .40);
+  /* ── 美术馆丝网印调色板（scheme-c c-* 面） ── */
+  --c-black: #0d0c0d;
+  --c-void: #111011;
+  --c-surface-1: #161516;
+  --c-surface-2: #1b191b;
+  --c-surface-3: #222022;
+  --c-paper: #f5f2ed;
+  --c-muted: #aba49d;
+  --c-dim: #78726b;
+  --c-line: rgba(245, 242, 237, .12);
+  --c-line-strong: rgba(245, 242, 237, .28);
   --c-accent: #e6242f;
-  --c-accent-hi: #ff4d57;
+  --c-accent-hi: #f05a5f;
+  --gallery-vermilion: #c9382e;
+  --gallery-vermilion-hi: #d64b41;
 
   /* ── 语义色 ── */
   --accent: #e6242f;
-  --accent-hi: #ff4d57;
-  --accent-lo: rgba(230, 36, 47, .18);
-  --accent-ring: rgba(230, 36, 47, .55);
-  --bg-void: #0a0809;
-  --bg-deep: #0d0a0b;
-  --bg: #120e10;
-  --bg-base: #120e10;
-  --bg-surface: #171114;
-  --bg-secondary: #1a1416;
-  --bg-elev: #1e1518;
-  --bg-card: #241a1e;
-  --bg-hover: #2a1e23;
-  --bg-active: rgba(230, 36, 47, .16);
-  --text-primary: #f5f0f1;
-  --text-secondary: #cfc0c4;
-  --text-muted: #a89a9e;
-  --text-dim: #6e5f63;
-  --border: rgba(245, 240, 241, .14);
-  --border-hover: rgba(245, 240, 241, .30);
-  --border-glass: rgba(245, 240, 241, .10);
+  --accent-hi: #f05a5f;
+  --accent-lo: rgba(230, 36, 47, .12);
+  --accent-ring: rgba(230, 36, 47, .45);
+  --bg-void: #0d0c0d;
+  --bg-deep: #111011;
+  --bg: #111011;
+  --bg-base: #111011;
+  --bg-surface: #161516;
+  --bg-secondary: #1b191b;
+  --bg-elev: #1e1c1e;
+  --bg-card: #211f21;
+  --bg-hover: #292629;
+  --bg-active: rgba(230, 36, 47, .12);
+  --text-primary: #f5f2ed;
+  --text-secondary: #bdb6ae;
+  --text-muted: #857e76;
+  --text-dim: #666059;
+  --border: rgba(245, 242, 237, .12);
+  --border-hover: rgba(245, 242, 237, .28);
+  --border-glass: rgba(245, 242, 237, .10);
 
-  /* ── 形态与质感：锐角、硬边、去阴影 ── */
-  --radius-sm: 0px;
-  --radius-md: 0px;
-  --radius-lg: 0px;
-  --radius-xl: 0px;
-  --focus-ring: 0 0 0 2px #0a0809, 0 0 0 4px rgba(230, 36, 47, .60);
-  --glass-bg: rgba(10, 8, 9, .92);
-  --glass-border: rgba(245, 240, 241, .16);
+  /* ── 形态与质感：克制展签、哑光平直、去霓虹阴影 ── */
+  --radius-sm: 2px;
+  --radius-md: 2px;
+  --radius-lg: 2px;
+  --radius-xl: 2px;
+  --focus-ring: 0 0 0 1px #111011, 0 0 0 2px rgba(245, 242, 237, .65);
+  --glass-bg: rgba(17, 16, 17, .88);
+  --glass-border: rgba(245, 242, 237, .12);
   --glass-highlight: none;
   --shadow-card: none;
-  --shadow-hover: 0 4px 0 rgba(230, 36, 47, .25);
+  --shadow-hover: none;
+
+  /* ── 4D 主题维度：版画平面 / 无模糊无切角 / 克制朱红 ── */
+  --v2-radius-card: 2px;
+  --v2-radius-control: 2px;
+  --v2-radius-pill: 2px;
+  --v2-border-hairline: 1px;
+  --v2-card-clip: none;
+  --v2-font-heading: "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif;
+  --v2-tracking-heading: -0.02em;
+  --v2-tracking-eyebrow: 0.12em;
+  --v2-glass-bg: rgba(17, 16, 17, 0.86);
+  --v2-glass-blur: none;
+  --v2-grain-opacity: 0.02;
+  --v2-chroma-intensity: 0.2;
+  --v2-shadow-ambient: none;
+  --v2-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --v2-motion-base: 160ms;
 
   /* ── 壁纸舞台 ── */
   --mascot-accent: #ffffff;
-  --theme-ambient: rgba(230, 36, 47, .20);
+  --theme-ambient: rgba(230, 36, 47, .08);
   --wallpaper-scrim:
-    linear-gradient(90deg, rgba(10,8,9,.90) 0%, rgba(10,8,9,.62) 47%, rgba(10,8,9,.28) 100%),
-    linear-gradient(0deg, rgba(10,8,9,.86), transparent 52%);
-  --wallpaper-brightness: .78;
-  --wallpaper-saturation: 1.05;
+    linear-gradient(90deg, rgba(17, 16, 17, .90) 0%, rgba(17, 16, 17, .60) 47%, rgba(17, 16, 17, .26) 100%),
+    linear-gradient(0deg, rgba(17, 16, 17, .86), transparent 52%);
+  --wallpaper-brightness: .76;
+  --wallpaper-saturation: .94;
 }
 
-/* ── 控件签名：怪盗波普（锐角切角 + 硬边无阴影） ── */
+/* ── 控件签名：美术馆版画（直角平印、无切角无阴影、克制朱红指示线） ── */
 html[data-theme-pack="phantom-pop"] .ui-button {
-  border-radius: 0;
-  clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 0 100%);
+  border-radius: var(--v2-radius-control);
   box-shadow: none;
-  letter-spacing: .06em;
+  letter-spacing: .04em;
 }
 html[data-theme-pack="phantom-pop"] .ui-button--primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
+  background: var(--gallery-vermilion);
+  border-color: var(--gallery-vermilion);
+  color: #f5f2ed;
 }
 html[data-theme-pack="phantom-pop"] .ui-button--primary:hover:not(:disabled) {
-  background: var(--accent-hi);
-  border-color: var(--accent-hi);
+  background: var(--gallery-vermilion-hi);
+  border-color: var(--gallery-vermilion-hi);
   transform: none;
 }
 html[data-theme-pack="phantom-pop"] .ui-button:disabled {
@@ -86,9 +104,36 @@ html[data-theme-pack="phantom-pop"] .ui-button--ghost {
   background: transparent;
   border: 1px solid var(--border);
 }
+html[data-theme-pack="phantom-pop"] .top-navigation .content-link.active::after,
+html[data-theme-pack="phantom-pop"] .mw-mode-switcher button.active::after {
+  height: 1.5px;
+  background: var(--gallery-vermilion);
+}
+html[data-theme-pack="phantom-pop"] .chips button.active,
+html[data-theme-pack="phantom-pop"] .view-switch button.active,
+html[data-theme-pack="phantom-pop"] .records-modebar button.active,
+html[data-theme-pack="phantom-pop"] .tag-text.is-lead {
+  border-bottom-color: var(--gallery-vermilion);
+}
+html[data-theme-pack="phantom-pop"] .home-task-dot,
+html[data-theme-pack="phantom-pop"] .achieve-bar i,
+html[data-theme-pack="phantom-pop"] .frequency-list i,
+html[data-theme-pack="phantom-pop"] .month-list article::before {
+  background: var(--gallery-vermilion);
+}
+html[data-theme-pack="phantom-pop"] .archive-index button.active {
+  box-shadow: inset 2px 0 var(--gallery-vermilion);
+}
+html[data-theme-pack="phantom-pop"] .dossier-index {
+  border-top-color: var(--gallery-vermilion);
+}
+html[data-theme-pack="phantom-pop"] .private-review {
+  border-left-color: var(--gallery-vermilion);
+}
 html[data-theme-pack="phantom-pop"] .ui-card {
-  border-radius: 0;
-  border: 1px solid var(--border);
+  border-radius: var(--v2-radius-card);
+  border: var(--v2-border-hairline) solid var(--border);
+  clip-path: var(--v2-card-clip);
   box-shadow: none;
 }
 html[data-theme-pack="phantom-pop"] .ui-input,
@@ -96,7 +141,7 @@ html[data-theme-pack="phantom-pop"] .ui-search__input,
 html[data-theme-pack="phantom-pop"] input,
 html[data-theme-pack="phantom-pop"] select,
 html[data-theme-pack="phantom-pop"] textarea {
-  border-radius: 0;
+  border-radius: var(--v2-radius-control);
 }
 
 @media (prefers-reduced-motion: reduce) {

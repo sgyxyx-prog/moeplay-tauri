@@ -297,10 +297,10 @@
           loadingRows={5}
         >
           <div class="facet-editorial">
-            <header><span>STUDIO INDEX</span><h2>{i18n.t("discovery.devs_title")}</h2><p>{i18n.t("discovery.devs_desc")}</p></header>
+            <header><span>开发商索引</span><h2>{i18n.t("discovery.devs_title")}</h2><p>{i18n.t("discovery.devs_desc")}</p></header>
             <div class="facet-lines">
               {#each topDevs.slice(0, 20) as d, index}
-                <article><span>{String(index + 1).padStart(2, "0")}</span><strong>{d.name}</strong><i style={`--facet:${(d.count / maxDeveloperCount) * 100}%`}></i><small>{i18n.t("discovery.count_games", { count: d.count })}</small></article>
+                <article><span>{index + 1}</span><strong>{d.name}</strong><i style={`--facet:${(d.count / maxDeveloperCount) * 100}%`}></i><small>{i18n.t("discovery.count_games", { count: d.count })}</small></article>
               {/each}
             </div>
           </div>
@@ -316,7 +316,7 @@
           loadingRows={5}
         >
           <div class="facet-editorial tag-editorial">
-            <header><span>TAG LANDSCAPE</span><h2>{i18n.t("discovery.tags_title")}</h2><p>{i18n.t("discovery.tags_desc")}</p></header>
+            <header><span>标签分布</span><h2>{i18n.t("discovery.tags_title")}</h2><p>{i18n.t("discovery.tags_desc")}</p></header>
             <div class="tag-field">
               {#each topTags.slice(0, 30) as t}
                 <span class="tag-chip" style={`--weight:${Math.max(0.45, t.count / maxTagCount)}`}><strong>{t.name}</strong><small>{t.count}</small></span>
@@ -338,10 +338,10 @@
           loadingRows={4}
         >
           <div class="collection-editorial">
-            <header><span>{isYears ? "TIME INDEX" : "SCORE INDEX"}</span><h2>{isYears ? i18n.t("discovery.years_title") : i18n.t("discovery.ratings_title")}</h2></header>
+            <header><span>{isYears ? "年份索引" : "评分索引"}</span><h2>{isYears ? i18n.t("discovery.years_title") : i18n.t("discovery.ratings_title")}</h2></header>
             <div>
-              {#each list as c, index}
-                <Card class="coll-card" padding="md"><span class="coll-no">{String(index + 1).padStart(2, "0")}</span><strong>{c.name}</strong><Tag variant="muted" size="sm">{i18n.t("discovery.count_games", { count: c.game_count })}</Tag><p>{c.description}</p></Card>
+              {#each list as c}
+                <Card class="coll-card" padding="md"><strong>{c.name}</strong><Tag variant="muted" size="sm">{i18n.t("discovery.count_games", { count: c.game_count })}</Tag><p>{c.description}</p></Card>
               {/each}
             </div>
           </div>
@@ -365,7 +365,7 @@
   }
 
   /* Halftone grain background layer (utility class lives in tokens-v2.css). */
-  .dc-grain { position: absolute; inset: 0; z-index: 0; }
+  .dc-grain { position: absolute; inset: 0; z-index: 0; opacity: 0.015; }
 
   :global(.dc-header) {
     position: relative;
@@ -373,16 +373,18 @@
     width: 100%;
     max-width: 1280px;
     margin: 0 auto;
-    padding: 26px 28px 14px;
+    padding: 26px 28px 16px;
+    border-bottom: 1px solid rgba(240, 237, 230, 0.09);
     flex-shrink: 0;
   }
   .dc-stats { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
   .dc-stats span {
     display: inline-flex; align-items: baseline; gap: 5px;
-    padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px;
-    background: var(--bg-deep); color: var(--text-secondary); font-size: 0.76rem;
+    padding: 6px 10px; border: 1px solid rgba(240, 237, 230, 0.09); border-radius: 2px;
+    background: var(--bg-surface); color: var(--text-secondary); font-size: 0.76rem;
+    font-variant-numeric: tabular-nums;
   }
-  .dc-stats strong { color: var(--text-primary); font-size: 0.95rem; }
+  .dc-stats strong { color: var(--text-primary); font-size: 0.92rem; font-variant-numeric: tabular-nums; }
 
   .dc-tabs {
     position: relative;
@@ -390,7 +392,7 @@
     flex-shrink: 0;
     width: 100%;
     max-width: 1280px;
-    margin: 0 auto 14px;
+    margin: 14px auto 14px;
     padding: 0 28px;
   }
   .dc-content {
@@ -413,34 +415,33 @@
   /* ── AI filter applied banner ── */
   .applied-filter-banner {
     display: flex; align-items: center; gap: 9px;
-    padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--color-success, #4ade80) 35%, var(--border)); border-radius: 8px;
-    background: var(--bg-card); color: var(--color-success, #4ade80); font-size: 11px;
+    padding: 10px 12px; border: 1px solid rgba(240, 237, 230, 0.12); border-radius: 2px;
+    background: var(--bg-surface); color: var(--accent); font-size: 12px;
   }
   .applied-filter-banner span { flex: 1; color: var(--text-secondary); }
 
   /* ── Recommendation / collection cards ── */
-  :global(.rec-card), :global(.coll-card) { display: flex; flex-direction: column; gap: 8px; }
-  .rec-row { display: flex; align-items: center; gap: 10px; }
-  p { color: var(--text-secondary); font-size: 0.8rem; line-height: 1.4; }
+  :global(.rec-card), :global(.coll-card) { display: flex; flex-direction: column; gap: 8px; border-radius: 3px; border-color: rgba(240, 237, 230, 0.09); background: var(--bg-surface); box-shadow: none; }
+  .rec-row { display: flex; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; }
+  p { color: var(--text-secondary); font-size: 0.82rem; line-height: 1.5; }
 
-  /* ── Facet editorials (kept from the legacy page) ── */
-  .facet-editorial,.collection-editorial { display:grid; grid-template-columns:minmax(220px,.36fr) minmax(0,1fr); gap:clamp(24px,5vw,72px); padding:clamp(22px,4vw,56px); border:1px solid var(--border); background:linear-gradient(125deg,color-mix(in srgb,var(--bg-card) 92%,transparent),transparent); }
-  .facet-editorial>header>span,.collection-editorial>header>span { color:var(--accent); font:700 8px/1 var(--font-mono); letter-spacing:.16em; }
-  .facet-editorial h2,.collection-editorial h2 { margin:14px 0 8px; font:720 clamp(1.8rem,3vw,3.8rem)/.92 var(--font-display); letter-spacing:-.055em; }
-  .facet-editorial header p { max-width:42ch; color:var(--text-muted); font-size:11px; line-height:1.65; }
-  .facet-lines { border-top:1px solid var(--border); }
-  .facet-lines article { min-height:46px; display:grid; grid-template-columns:34px minmax(120px,.55fr) minmax(100px,1fr) 52px; align-items:center; gap:12px; border-bottom:1px solid var(--border); }
-  .facet-lines article>span,.facet-lines small,.coll-no { color:var(--text-dim); font:700 8px/1 var(--font-mono); }
-  .facet-lines article>strong { overflow:hidden; font-size:12px; text-overflow:ellipsis; white-space:nowrap; }
-  .facet-lines i { width:var(--facet); height:3px; background:var(--accent); }
+  /* ── Facet editorials ── */
+  .facet-editorial,.collection-editorial { display:grid; grid-template-columns:minmax(220px,.36fr) minmax(0,1fr); gap:clamp(24px,5vw,64px); padding:clamp(22px,3.5vw,44px); border:1px solid rgba(240,237,230,.09); border-radius:3px; background:var(--bg-surface); }
+  .facet-editorial>header>span,.collection-editorial>header>span { color:var(--text-muted); font-size:11px; line-height:1; letter-spacing:.1em; }
+  .facet-editorial h2,.collection-editorial h2 { margin:12px 0 8px; font:600 clamp(1.5rem,2.6vw,2.6rem)/1.12 var(--font-display, "Shippori Mincho", "Noto Serif SC", Georgia, serif); letter-spacing:-.02em; }
+  .facet-editorial header p { max-width:42ch; color:var(--text-muted); font-size:12px; line-height:1.65; }
+  .facet-lines { border-top:1px solid rgba(240,237,230,.09); }
+  .facet-lines article { min-height:44px; display:grid; grid-template-columns:28px minmax(120px,.55fr) minmax(100px,1fr) 56px; align-items:center; gap:12px; border-bottom:1px solid rgba(240,237,230,.09); }
+  .facet-lines article>span,.facet-lines small { color:var(--text-dim); font-size:11px; line-height:1; font-variant-numeric:tabular-nums; }
+  .facet-lines article>strong { overflow:hidden; font-size:13px; font-weight:500; text-overflow:ellipsis; white-space:nowrap; }
+  .facet-lines i { width:var(--facet); height:2px; background:var(--accent); }
   .facet-lines small { text-align:right; }
   .tag-field { align-content:start; display:flex; flex-wrap:wrap; gap:6px; }
-  .tag-field .tag-chip { display:flex; align-items:baseline; gap:7px; padding:8px 10px; border:1px solid var(--border); border-radius:1px; background:transparent; color:var(--text-primary); opacity:calc(.45 + var(--weight)*.55); }
-  .tag-field strong { font-size:calc(.72rem + var(--weight)*.36rem); }
-  .tag-field small { color:var(--text-muted); font:700 8px/1 var(--font-mono); }
-  .collection-editorial>div { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
-  :global(.collection-editorial .coll-card) { position:relative; min-height:150px; border-radius:2px; }
-  .coll-no { position:absolute; right:12px; top:12px; }
+  .tag-field .tag-chip { display:flex; align-items:baseline; gap:7px; padding:7px 10px; border:1px solid rgba(240,237,230,.09); border-radius:2px; background:var(--bg-deep); color:var(--text-primary); opacity:calc(.55 + var(--weight)*.45); }
+  .tag-field strong { font-size:calc(.74rem + var(--weight)*.26rem); font-weight:500; }
+  .tag-field small { color:var(--text-muted); font-size:10px; font-variant-numeric:tabular-nums; }
+  .collection-editorial>div { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+  :global(.collection-editorial .coll-card) { position:relative; min-height:136px; border-radius:3px; }
 
   /* ── Responsive ── */
   @media (max-width: 760px) {

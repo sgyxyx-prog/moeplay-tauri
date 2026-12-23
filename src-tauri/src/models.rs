@@ -6,19 +6,7 @@ use serde::{Deserialize, Serialize};
 // ============================================================================
 
 /// 游戏完成状态
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
-#[serde(rename_all = "snake_case")]
-#[derive(Default)]
-pub enum CompletionStatus {
-    #[default]
-    NotStarted,
-    Playing,
-    Completed,
-    Dropped,
-    OnHold,
-    PlanToPlay,
-    Replaying,
-}
+pub use moeplay_core::domain::CompletionStatus;
 
 /// 标签分类
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -193,6 +181,12 @@ pub struct PlaySession {
     pub end_time: Option<String>,
     /// 本次游玩时长（秒）
     pub duration_seconds: u64,
+    /// 前台活跃专注时长（秒；旧记录或不支持前台探测时为空）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_focus_seconds: Option<u64>,
+    /// 因用户无输入超时而暂停计时的空闲时长（秒）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_paused_seconds: Option<u64>,
     /// 玩家备注
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
@@ -544,6 +538,8 @@ impl Game {
             start_time: now.clone(),
             end_time: None,
             duration_seconds: 0,
+            active_focus_seconds: None,
+            idle_paused_seconds: None,
             notes: None,
         };
 

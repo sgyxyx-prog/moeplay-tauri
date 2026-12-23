@@ -35,9 +35,9 @@
   let pad: ReturnType<typeof attachGamepad> | null = null;
 
   const labels: Record<HandheldMediaKind, { eyebrow: string; label: string; accent: string }> = {
-    anime: { eyebrow: "ANIME / WATCH", label: "番剧", accent: "coral" },
-    comic: { eyebrow: "COMIC / READ", label: "漫画", accent: "cyan" },
-    novel: { eyebrow: "NOVEL / READ", label: "小说", accent: "amber" },
+    anime: { eyebrow: "观看", label: "番剧", accent: "coral" },
+    comic: { eyebrow: "阅读", label: "漫画", accent: "cyan" },
+    novel: { eyebrow: "阅读", label: "小说", accent: "amber" },
   };
 
   const media = $derived(labels[kind]);
@@ -172,7 +172,7 @@
         </button>
       {/if}
       <button class="hms-brand" type="button" aria-label="返回掌机主屏幕" onclick={() => navigateTo("home")}>
-        <strong>萌游</strong><small>PORTABLE / XMB</small>
+        <strong>萌游</strong><small>掌机模式</small>
       </button>
       <div class="hms-title-block">
         <div class="hms-eyebrow"><span>{media.eyebrow}</span><b>{media.label}</b></div>
@@ -244,7 +244,12 @@
 
 <style>
   .handheld-media-shell {
-    --hms-accent: #f06d58;
+    --hms-accent: var(--v2-color-accent, #c9b896);
+    --hms-ink: var(--v2-color-text, #f0ede6);
+    --hms-muted: var(--v2-color-text-secondary, #aba59b);
+    --hms-dim: var(--v2-color-text-muted, #78736a);
+    --hms-line: var(--v2-color-border, rgba(240, 237, 230, .12));
+    --hms-surface: var(--v2-color-surface, #121214);
     position: absolute;
     inset: 0;
     display: grid;
@@ -253,19 +258,17 @@
     min-height: 0;
     overflow: hidden;
     isolation: isolate;
-    background:
-      radial-gradient(circle at 76% 8%, color-mix(in srgb, var(--hms-accent) 13%, transparent), transparent 34%),
-      #07090c;
-    color: #f4f5f7;
+    background: var(--v2-color-canvas, #101012);
+    color: var(--hms-ink);
   }
 
   .hms-artwork { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
   .hms-mode-minimal { grid-template-rows: auto minmax(0, 1fr) 0; }
   .hms-mode-minimal .hms-footer { display: none; }
 
-  .handheld-media-shell--coral { --hms-accent: #f06d58; }
-  .handheld-media-shell--cyan { --hms-accent: #55c4d8; }
-  .handheld-media-shell--amber { --hms-accent: #d5a35d; }
+  .handheld-media-shell--coral,
+  .handheld-media-shell--cyan,
+  .handheld-media-shell--amber { --hms-accent: var(--v2-color-accent, #c9b896); }
 
   .hms-chrome {
     position: relative;
@@ -283,9 +286,9 @@
     gap: clamp(8px, 1.4vw, 18px);
     min-height: 64px;
     padding: max(8px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 8px max(14px, env(safe-area-inset-left));
-    border-bottom: 1px solid rgba(255, 255, 255, .1);
-    background: rgba(7, 9, 12, .88);
-    backdrop-filter: blur(14px) saturate(1.1);
+    border-bottom: 1px solid var(--hms-line);
+    background: rgba(12, 12, 14, .95);
+    backdrop-filter: none;
   }
   .hms-header-main, .hms-header-side, .hms-eyebrow, .hms-hints { display: flex; align-items: center; }
   .hms-header-main { min-width: 0; gap: 10px; }
@@ -296,13 +299,13 @@
     height: 44px;
     flex: 0 0 auto;
     place-items: center;
-    border: 1px solid rgba(255, 255, 255, .16);
-    border-radius: 12px;
-    background: rgba(255, 255, 255, .04);
-    color: #fff;
+    border: 1px solid var(--hms-line);
+    border-radius: 2px;
+    background: var(--hms-surface);
+    color: var(--hms-ink);
     cursor: pointer;
   }
-  .hms-back:hover { border-color: var(--hms-accent); background: color-mix(in srgb, var(--hms-accent) 14%, transparent); }
+  .hms-back:hover { border-color: var(--v2-color-border-strong, rgba(240, 237, 230, .28)); background: var(--v2-color-surface-raised, #161619); }
   .hms-brand {
     display: grid;
     gap: 3px;
@@ -313,8 +316,8 @@
     text-align: left;
     cursor: pointer;
   }
-  .hms-brand strong { color: var(--hms-accent); font: 850 1.08rem/1 var(--font-display, system-ui); letter-spacing: .05em; text-shadow: 0 0 18px color-mix(in srgb, var(--hms-accent) 34%, transparent); }
-  .hms-brand small { color: rgba(255, 255, 255, .42); font: 700 7px/1 var(--font-mono, monospace); letter-spacing: .1em; white-space: nowrap; }
+  .hms-brand strong { color: var(--hms-ink); font: 700 1.08rem/1 var(--v2-font-heading, var(--font-display, serif)); letter-spacing: .04em; text-shadow: none; }
+  .hms-brand small { color: var(--hms-dim); font: 500 9px/1 var(--v2-font-body, var(--font-ui, system-ui)); letter-spacing: .04em; white-space: nowrap; }
   .hms-nav { display: flex; align-items: center; justify-content: center; gap: 3px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
   .hms-nav::-webkit-scrollbar { display: none; }
   .hms-nav button {
@@ -324,35 +327,35 @@
     gap: 5px;
     min-width: 58px;
     min-height: 40px;
-    padding: 0 7px;
+    padding: 0 8px;
     border: 1px solid transparent;
-    border-radius: 7px;
+    border-radius: 2px;
     background: transparent;
-    color: rgba(255, 255, 255, .48);
-    font: 700 .66rem/1 var(--font-ui, system-ui);
+    color: var(--hms-dim);
+    font: 600 .68rem/1 var(--v2-font-body, var(--font-ui, system-ui));
     white-space: nowrap;
     cursor: pointer;
-    transition: color 160ms ease, background 160ms ease, border-color 160ms ease, transform 160ms ease;
+    transition: color 160ms ease, background 160ms ease, border-color 160ms ease;
   }
-  .hms-nav button:hover { color: #fff; background: rgba(255, 255, 255, .04); }
-  .hms-nav button.active { border-color: color-mix(in srgb, var(--hms-accent) 68%, transparent); background: color-mix(in srgb, var(--hms-accent) 14%, transparent); color: #fff; transform: translateY(-1px); }
+  .hms-nav button:hover { color: var(--hms-ink); background: rgba(240, 237, 230, .04); }
+  .hms-nav button.active { border-color: var(--hms-line); border-bottom: 2px solid var(--hms-accent); background: var(--v2-color-surface-raised, #161619); color: var(--hms-ink); }
   .hms-quick-action {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 5px;
     min-height: 36px;
-    padding: 0 8px;
-    border: 1px solid rgba(255, 255, 255, .14);
-    border-radius: 7px;
-    background: rgba(255, 255, 255, .04);
-    color: rgba(255, 255, 255, .72);
-    font: 700 .64rem/1 var(--font-ui, system-ui);
+    padding: 0 9px;
+    border: 1px solid var(--hms-line);
+    border-radius: 2px;
+    background: var(--hms-surface);
+    color: var(--hms-muted);
+    font: 600 .66rem/1 var(--v2-font-body, var(--font-ui, system-ui));
     white-space: nowrap;
     cursor: pointer;
   }
-  .hms-quick-action:first-child { border-color: color-mix(in srgb, var(--hms-accent) 50%, transparent); color: var(--hms-accent); }
-  .hms-quick-action:hover, .hms-quick-action:focus-visible { border-color: var(--hms-accent); color: #fff; background: color-mix(in srgb, var(--hms-accent) 12%, transparent); }
+  .hms-quick-action:first-child { border-color: var(--v2-color-border-strong, rgba(240, 237, 230, .24)); color: var(--hms-accent); }
+  .hms-quick-action:hover, .hms-quick-action:focus-visible { border-color: var(--hms-ink); color: var(--hms-ink); background: var(--v2-color-surface-raised, #161619); }
   .hms-back-dock {
     position: absolute;
     z-index: 25;
@@ -362,10 +365,10 @@
     width: 44px;
     height: 44px;
     place-items: center;
-    border: 1px solid rgba(255, 255, 255, .2);
-    border-radius: 12px;
-    background: rgba(7, 9, 12, .78);
-    color: #fff;
+    border: 1px solid var(--v2-color-border-strong, rgba(240, 237, 230, .24));
+    border-radius: 2px;
+    background: rgba(12, 12, 14, .92);
+    color: var(--hms-ink);
     cursor: pointer;
     opacity: 0;
     pointer-events: none;
@@ -373,30 +376,31 @@
     transition: opacity 180ms ease, transform 220ms ease, border-color 180ms ease, background 180ms ease;
   }
   .hms-back-dock.visible { opacity: 1; pointer-events: auto; transform: none; }
-  .hms-back-dock:hover { border-color: var(--hms-accent); background: color-mix(in srgb, var(--hms-accent) 14%, rgba(7, 9, 12, .78)); }
+  .hms-back-dock:hover { border-color: var(--hms-ink); background: var(--v2-color-surface-raised, #161619); }
   .hms-title-block { min-width: 0; display: grid; gap: 3px; }
   .hms-title-block { max-width: min(22vw, 220px); }
   .hms-title-block strong, .hms-title-block small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .hms-title-block strong { font: 750 15px/1.15 var(--font-display, system-ui); letter-spacing: -.02em; }
-  .hms-title-block small { color: rgba(255, 255, 255, .54); font-size: 10px; }
-  .hms-eyebrow { gap: 8px; color: var(--hms-accent); font: 700 8px/1 var(--font-mono, monospace); letter-spacing: .14em; }
-  .hms-eyebrow b { color: rgba(255, 255, 255, .4); font-weight: 700; }
-  .hms-eyebrow b::before { content: "/"; margin-right: 8px; color: rgba(255, 255, 255, .24); }
-  .hms-progress-label { color: rgba(255, 255, 255, .62); font: 700 10px/1 var(--font-mono, monospace); }
+  .hms-title-block strong { font: 700 15px/1.15 var(--v2-font-heading, var(--font-display, serif)); letter-spacing: -.02em; }
+  .hms-title-block small { color: var(--hms-muted); font-size: 10px; }
+  .hms-eyebrow { gap: 6px; color: var(--hms-accent); font: 600 10px/1 var(--v2-font-body, var(--font-ui, system-ui)); letter-spacing: .04em; }
+  .hms-eyebrow b { color: var(--hms-dim); font-weight: 500; }
+  .hms-eyebrow b::before { content: "·"; margin-right: 6px; color: var(--hms-line); }
+  .hms-progress-label { color: var(--hms-muted); font: 600 10px/1 var(--v2-font-body, var(--font-ui, system-ui)); font-variant-numeric: tabular-nums; }
 
   .hms-stage { position: relative; z-index: 1; min-width: 0; min-height: 0; overflow: hidden; }
   .hms-footer {
     padding: 0 max(14px, env(safe-area-inset-right)) max(9px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
-    border-top: 1px solid rgba(255, 255, 255, .1);
-    background: rgba(7, 9, 12, .9);
-    backdrop-filter: blur(14px);
+    border-top: 1px solid var(--hms-line);
+    background: rgba(12, 12, 14, .95);
+    backdrop-filter: none;
   }
-  .hms-progress { height: 3px; margin-bottom: 9px; overflow: hidden; background: rgba(255, 255, 255, .1); }
-  .hms-progress span { display: block; height: 100%; background: var(--hms-accent); box-shadow: 0 0 14px color-mix(in srgb, var(--hms-accent) 60%, transparent); }
-  .hms-hints { flex-wrap: wrap; gap: 8px 16px; color: rgba(255, 255, 255, .58); font: 600 10px/1 var(--font-ui, system-ui); }
+  .hms-progress { height: 2px; margin-bottom: 9px; overflow: hidden; background: var(--hms-line); }
+  .hms-progress span { display: block; height: 100%; background: var(--hms-accent); box-shadow: none; }
+  .hms-hints { flex-wrap: wrap; gap: 8px 16px; color: var(--hms-dim); font: 500 10px/1 var(--v2-font-body, var(--font-ui, system-ui)); }
   .hms-hints span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
-  kbd { min-width: 22px; height: 20px; display: inline-grid; place-items: center; padding: 0 5px; border: 1px solid rgba(255, 255, 255, .2); border-radius: 5px; background: rgba(255, 255, 255, .08); color: #fff; font: 800 9px/1 var(--font-mono, monospace); }
-  button:focus-visible { outline: 2px solid var(--hms-accent); outline-offset: 2px; }
+  kbd { min-width: 22px; height: 20px; display: inline-grid; place-items: center; padding: 0 5px; border: 1px solid var(--hms-line); border-radius: 2px; background: var(--hms-surface); color: var(--hms-ink); font: 700 9px/1 var(--font-mono, monospace); }
+  button:focus-visible { outline: 2px solid var(--hms-ink); outline-offset: 2px; }
+  .hms-nav button:focus-visible { outline: 2px solid var(--hms-ink); outline-offset: -2px; }
 
   @media (max-width: 760px) {
     .hms-header { min-height: 58px; gap: 8px; padding-inline: max(10px, env(safe-area-inset-left)) max(10px, env(safe-area-inset-right)); }
@@ -412,14 +416,14 @@
 
   @media (max-height: 560px) and (orientation: landscape) {
     .hms-header { min-height: 50px; padding-block: max(5px, env(safe-area-inset-top)) 5px; }
-    .hms-back { width: 38px; height: 38px; border-radius: 9px; }
+    .hms-back { width: 38px; height: 38px; border-radius: 2px; }
     .hms-brand { min-width: 70px; }
     .hms-brand strong { font-size: 1rem; }
     .hms-nav button { min-height: 36px; min-width: 54px; padding-inline: 5px; font-size: .6rem; }
     .hms-quick-action { min-height: 32px; padding-inline: 7px; }
-    .hms-back-dock { width: 40px; height: 40px; border-radius: 9px; }
+    .hms-back-dock { width: 40px; height: 40px; border-radius: 2px; }
     .hms-title-block strong { font-size: 13px; }
-    .hms-eyebrow { font-size: 7px; }
+    .hms-eyebrow { font-size: 9px; }
     .hms-footer { padding-bottom: max(5px, env(safe-area-inset-bottom)); }
     .hms-progress { margin-bottom: 5px; }
     .hms-hints { gap: 5px 12px; font-size: 9px; }

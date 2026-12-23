@@ -8,6 +8,7 @@
   // **页索引始终以单页原子单位存储**（`currentPage` / `pageIndex` 都是单页序号，
   // 与渲染模式无关）；双页仅为视图层配对，由 `buildScreens` 计算。
   import { onDestroy, untrack } from 'svelte';
+  import '../../styles/bunkobon-reader.css';
   import { buildHistoryId, upsertHistory } from '../../history/historyApi';
   import type { HistoryItem } from '../../history/types';
   import { getCachedImageSize, probeImageSize } from '../../reader/imageMeta';
@@ -25,6 +26,8 @@
   } from '../../reader/dualPage';
   import {
     createReaderSettingsStore,
+    getReaderPaperTokens,
+    readReaderPreferences,
     type PageMode,
     type ReadingDirection,
   } from '../../stores/readerSettings';
@@ -52,6 +55,16 @@
   } = $props();
 
   const settingsStore = untrack(() => createReaderSettingsStore(contentId, { android: platformStore.isAndroid }));
+  const paperTokens = untrack(() => getReaderPaperTokens(readReaderPreferences().paper));
+  const chromeStyle = [
+    `--bunko-chrome-bg: ${paperTokens.chromeBg}`,
+    `--bunko-border: ${paperTokens.border}`,
+    `--bunko-hairline: ${paperTokens.hairline}`,
+    `--bunko-text: ${paperTokens.text}`,
+    `--bunko-muted: ${paperTokens.muted}`,
+    `--bunko-accent: ${paperTokens.accent}`,
+    `--bunko-accent-soft: ${paperTokens.accentSoft}`,
+  ].join('; ');
   const pageMode = $derived($settingsStore.pageMode);
   const direction = $derived($settingsStore.direction);
   const forceNarrowDual = $derived($settingsStore.forceNarrowDual);
@@ -92,6 +105,13 @@
   const currentScreenIsSpread = $derived(
     pageMode === 'dual' && (currentScreen?.pageIndexes.length ?? 0) === 1,
   );
+
+  const comicProgressPct = $derived.by(() => {
+    if (pages.length === 0) return 0;
+    const screen = currentScreen;
+    const lastIndex = screen ? screen.pageIndexes[screen.pageIndexes.length - 1] : currentPage;
+    return Math.min(1, Math.max(0, (lastIndex + 1) / pages.length));
+  });
 
   // ---- 状态装配：pages 变化 → 重建 PageMeta，并异步探测尺寸后重建 screens ----
   $effect(() => {
@@ -142,6 +162,10 @@
 
   function toggleToolbar() {
     toolbarVisible = !toolbarVisible;
+  }
+
+  function revealToolbar() {
+    if (!toolbarVisible) toolbarVisible = true;
   }
 
   // ---- 工具栏：模式 / 方向 ----
@@ -247,8 +271,29 @@
   }
 </script>
 
-<div class="comic-reader" data-testid="comic-reader" data-page-mode={pageMode} data-direction={direction}>
-  <header class="reader-toolbar" class:hidden={!toolbarVisible} data-testid="reader-toolbar">
+<div
+  class="comic-reader bunko-reader"
+  style={chromeStyle}
+  data-testid="comic-reader"
+  data-page-mode={pageMode}
+  data-direction={direction}
+  data-paper={paperTokens.paper}
+  data-chrome-hidden={!toolbarVisible ? 'true' : 'false'}
+>
+  {#if !toolbarVisible}
+    <div
+      class="bunko-chrome-hover-zone"
+      aria-hidden="true"
+      onmouseenter={revealToolbar}
+    ></div>
+  {/if}
+
+  <header
+    class="reader-toolbar bunko-toolbar"
+    class:hidden={!toolbarVisible}
+    class:is-hidden={!toolbarVisible}
+    data-testid="reader-toolbar"
+  >
     <div class="toolbar-left">
       {#if onclose}
         <button type="button" class="icon-btn" onclick={onclose} aria-label="关闭阅读器" data-testid="reader-close">
@@ -334,6 +379,10 @@
       </div>
     </div>
   {/if}
+
+  <div class="bunko-progress-track" data-testid="comic-progress-filament" aria-hidden="true">
+    <div class="bunko-progress-fill" style="width: {(comicProgressPct * 100).toFixed(2)}%;"></div>
+  </div>
 </div>
 
 <svelte:window onkeydown={handleKey} />
@@ -342,8 +391,7 @@
   .comic-reader {
     position: absolute;
     inset: 0;
-    display: grid;
-    grid-template-rows: auto minmax(0, 1fr);
+    display: block;
     overflow: hidden;
     background: #0a0c10;
     color: var(--v2-color-text, var(--text-primary));
@@ -357,12 +405,14 @@
     gap: var(--v2-space-3, 0.75rem);
     min-height: 3.5rem;
     padding: 0.5rem 0.75rem;
-    border-bottom: 1px solid var(--v2-color-border, rgba(255, 255, 255, 0.08));
-    background: rgba(10, 12, 16, 0.94);
-    backdrop-filter: blur(0.8rem);
-    transition: transform 180ms ease;
+    border-bottom: 1px solid var(--bunko-border, var(--v2-color-border, rgba(255, 255, 255, 0.08)));
+    background: var(--bunko-chrome-bg, rgba(10, 12, 16, 0.86));
+    color: var(--bunko-text, var(--v2-color-text, #f5f7fb));
+    backdrop-filter: var(--v2-glass-blur, blur(14px));
+    -webkit-backdrop-filter: var(--v2-glass-blur, blur(14px));
+    transition: transform var(--v2-motion-base, 180ms) ease, opacity var(--v2-motion-base, 180ms) ease;
   }
-  .reader-toolbar.hidden { transform: translateY(-100%); }
+  .reader-toolbar.hidden { transform: translateY(-102%); opacity: 0; pointer-events: none; }
 
   .toolbar-left { display: flex; }
   .icon-btn {
@@ -370,17 +420,17 @@
     width: 2.5rem;
     height: 2.5rem;
     place-items: center;
-    border: 1px solid var(--v2-color-border, rgba(255, 255, 255, 0.12));
+    border: 1px solid var(--bunko-border, rgba(255, 255, 255, 0.12));
     border-radius: var(--v2-radius-md, 0.5rem);
     background: transparent;
-    color: var(--v2-color-text-secondary, var(--text-muted));
+    color: var(--bunko-muted, var(--v2-color-text-secondary, var(--text-muted)));
     cursor: pointer;
   }
-  .icon-btn:hover { color: var(--v2-color-text, var(--text-primary)); }
+  .icon-btn:hover { color: var(--bunko-text, var(--v2-color-text, var(--text-primary))); border-color: var(--bunko-hairline, rgba(255, 255, 255, 0.24)); }
 
   .toolbar-title { min-width: 0; text-align: center; }
   .chapter-title { display: block; overflow: hidden; font-size: var(--v2-text-sm, 0.875rem); text-overflow: ellipsis; white-space: nowrap; }
-  .page-indicator { display: block; margin-top: 0.1rem; color: var(--v2-color-text-secondary, var(--text-muted)); font-size: var(--v2-text-xs, 0.75rem); }
+  .page-indicator { display: block; margin-top: 0.1rem; color: var(--bunko-muted, var(--v2-color-text-secondary, var(--text-muted))); font-size: var(--v2-text-xs, 0.75rem); font-variant-numeric: tabular-nums; }
 
   .toolbar-actions { display: flex; justify-content: flex-end; gap: 0.35rem; }
   .tool-btn {
@@ -389,35 +439,38 @@
     align-items: center;
     gap: 0.35rem;
     padding: 0 0.7rem;
-    border: 1px solid var(--v2-color-border, rgba(255, 255, 255, 0.12));
+    border: 1px solid var(--bunko-border, rgba(255, 255, 255, 0.12));
     border-radius: var(--v2-radius-md, 0.5rem);
     background: transparent;
-    color: var(--v2-color-text-secondary, var(--text-muted));
+    color: var(--bunko-muted, var(--v2-color-text-secondary, var(--text-muted)));
     font: inherit;
     font-size: var(--v2-text-sm, 0.875rem);
     cursor: pointer;
   }
-  .tool-btn:hover { border-color: var(--v2-color-accent, var(--accent)); color: var(--v2-color-text, var(--text-primary)); }
-  .tool-btn:focus-visible, .icon-btn:focus-visible, .tap-zone:focus-visible { outline: none; box-shadow: var(--v2-focus-ring, 0 0 0 2px var(--accent)); }
+  .tool-btn:hover { border-color: var(--bunko-accent, var(--v2-color-accent, var(--accent))); color: var(--bunko-text, var(--v2-color-text, var(--text-primary))); }
+  .tool-btn:focus-visible, .icon-btn:focus-visible, .tap-zone:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bunko-accent, var(--v2-color-accent, var(--accent))); }
 
   .toolbar-reveal {
     position: absolute;
-    z-index: 5;
+    z-index: 14;
     top: 0.5rem;
     right: 0.5rem;
     display: grid;
     width: 2.75rem;
     height: 2.75rem;
     place-items: center;
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    border: 1px solid var(--bunko-border, rgba(255, 255, 255, 0.12));
     border-radius: 999px;
-    background: rgba(10, 12, 16, 0.85);
-    color: #fff;
+    background: var(--bunko-chrome-bg, rgba(10, 12, 16, 0.85));
+    color: var(--bunko-text, #fff);
+    backdrop-filter: var(--v2-glass-blur, blur(14px));
+    -webkit-backdrop-filter: var(--v2-glass-blur, blur(14px));
     cursor: pointer;
   }
 
   .reader-stage {
-    position: relative;
+    position: absolute;
+    inset: 0;
     min-height: 0;
     overflow: hidden;
     background: #111318;
@@ -478,7 +531,7 @@
 
   .narrow-bar {
     position: absolute;
-    z-index: 6;
+    z-index: 15;
     left: 50%;
     bottom: 1.5rem;
     display: flex;
@@ -487,27 +540,32 @@
     justify-content: center;
     gap: 0.75rem;
     padding: 0.75rem 1rem;
-    border: 1px solid var(--v2-color-border, rgba(255, 255, 255, 0.16));
+    border: 1px solid var(--bunko-border, var(--v2-color-border, rgba(255, 255, 255, 0.16)));
     border-radius: var(--v2-radius-lg, 0.75rem);
-    background: rgba(10, 12, 16, 0.96);
+    background: var(--bunko-chrome-bg, rgba(10, 12, 16, 0.94));
+    backdrop-filter: var(--v2-glass-blur, blur(16px));
+    -webkit-backdrop-filter: var(--v2-glass-blur, blur(16px));
     box-shadow: 0 0.5rem 1.5rem rgba(0, 0, 0, 0.4);
     transform: translateX(-50%);
-    color: var(--v2-color-text, var(--text-primary));
+    color: var(--bunko-text, var(--v2-color-text, var(--text-primary)));
     font-size: var(--v2-text-sm, 0.875rem);
   }
   .narrow-actions { display: flex; gap: 0.4rem; }
   .narrow-btn {
     min-height: 2.25rem;
     padding: 0 0.7rem;
-    border: 1px solid var(--v2-color-accent, var(--accent));
+    border: 1px solid var(--bunko-accent, var(--v2-color-accent, var(--accent)));
     border-radius: var(--v2-radius-md, 0.5rem);
-    background: color-mix(in srgb, var(--v2-color-accent, var(--accent)) 14%, transparent);
-    color: var(--v2-color-text, var(--text-primary));
+    background: var(--bunko-accent-soft, color-mix(in srgb, var(--v2-color-accent, var(--accent)) 14%, transparent));
+    color: var(--bunko-text, var(--v2-color-text, var(--text-primary)));
     font: inherit;
     font-size: var(--v2-text-xs, 0.75rem);
     cursor: pointer;
   }
-  .narrow-btn.narrow-cancel { border-color: var(--v2-color-border, rgba(255, 255, 255, 0.16)); background: transparent; }
+  .narrow-btn.narrow-cancel { border-color: var(--bunko-border, var(--v2-color-border, rgba(255, 255, 255, 0.16))); background: transparent; }
+
+  :global([data-motion="reduce"]) .page-cell,
+  :global([data-motion="reduce"]) .reader-toolbar { transition: none; }
 
   @media (prefers-reduced-motion: reduce) {
     .page-cell { transition: none; }

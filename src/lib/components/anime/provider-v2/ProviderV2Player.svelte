@@ -1,6 +1,6 @@
 <script lang="ts">
   import { convertFileSrc } from "@tauri-apps/api/core";
-  import Hls from "hls.js";
+  import Hls from "hls.js/dist/hls.light.mjs";
   import { releaseVideo, watchVideoProgress } from "../../../player/videoProgress";
   import type { AnimeEpisode, AnimeResolveResponse } from "../../../features/anime";
   import Icon from "../../Icon.svelte";

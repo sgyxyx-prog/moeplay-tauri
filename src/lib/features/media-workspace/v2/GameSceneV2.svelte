@@ -30,6 +30,17 @@
   const launch = $derived(active ? findAction(active, "launch") : undefined);
   const open = $derived(active ? findAction(active, "open") : undefined);
 
+  const activeMetaParts = $derived.by(() => {
+    if (!active) return [] as string[];
+    const parts: string[] = [];
+    if (active.metadata.releaseYear) parts.push(String(active.metadata.releaseYear));
+    const studio = active.metadata.developer || active.metadata.publisher;
+    if (studio) parts.push(studio);
+    parts.push(statusLabel(active.metadata.completionStatus));
+    if (active.metadata.rating) parts.push(`${active.metadata.rating.toFixed(1)} 分`);
+    return parts;
+  });
+
   $effect(() => {
     if (typeof window === "undefined") return;
     const query = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -140,13 +151,11 @@
   onpointercancel={() => { pointerStartY = null; pointerId = null; }}
 >
   {#if active}
-    <header class="fs-header">
-      <div><span>MOEPLAY / CONTINUE ROLL</span><strong id="fs-title">继续游玩</strong></div>
-      <div><span>{String(activeIndex + 1).padStart(3, "0")} / {String(games.length).padStart(3, "0")}</span><span>SCROLL / DRAG / ARROWS</span></div>
-    </header>
+    <div class="v2-grain fs-grain" aria-hidden="true"></div>
 
-    <div class="fs-slash fs-slash--a" aria-hidden="true"></div>
-    <div class="fs-slash fs-slash--b" aria-hidden="true"></div>
+    <div class="fs-eyebrow">
+      <strong id="fs-title">继续游玩</strong>
+    </div>
 
     <div class="fs-film" aria-label="继续游玩海报墙">
       {#each games as item, index (item.id)}
@@ -164,12 +173,11 @@
           aria-hidden={Math.abs(offset) > 2 ? "true" : undefined}
         >
           <button type="button" tabindex={index === activeIndex ? 0 : -1} onclick={() => activateCard(item, index)} aria-label={`${index === activeIndex ? "打开档案" : "切换到"} ${item.title}`} data-gamepad-activate={index === activeIndex ? "打开档案" : "切换游戏"}>
-            <span class="fs-frame-number">{String(index + 1).padStart(3, "0")}</span>
             <span class="fs-image">
               {#if asset}<MediaArtwork src={asset.src} alt={asset.alt} title={item.title} eager={Math.abs(offset) <= 1} />{:else}<i>{item.title.slice(0, 1)}</i>{/if}
               <span aria-hidden="true"></span>
             </span>
-            <span class="fs-caption"><strong>{item.title}</strong><small>{statusLabel(item.metadata.completionStatus)} / {formatPlaytime(item.metadata.totalSeconds)}</small></span>
+            <span class="fs-caption"><strong>{item.title}</strong><small>{[statusLabel(item.metadata.completionStatus), (item.metadata.totalSeconds ?? 0) > 0 ? formatPlaytime(item.metadata.totalSeconds) : ""].filter(Boolean).join(" · ")}</small></span>
           </button>
         </article>
       {/each}
@@ -183,20 +191,21 @@
 
     <footer class="fs-footer">
       <div class="fs-current-copy">
-        <div class="fs-current-register"><span>CURRENT FRAME</span>{#if active.metadata.rating}<strong>{active.metadata.rating.toFixed(1)} / 10</strong>{/if}</div>
         <h2>{active.title}</h2>
-        <p>{active.description || "滚轮转动封面滚筒，回到你最近游玩的作品。"}</p>
-        <div class="fs-current-meta" aria-label="游戏档案摘要">
-          <span>{active.metadata.releaseYear || "----"}</span><span>{active.metadata.developer || active.metadata.publisher || "PRIVATE ARCHIVE"}</span><span>{statusLabel(active.metadata.completionStatus)}</span>
-          {#each active.metadata.tags.slice(0, 2) as tag}<span>{tag}</span>{/each}
+        {#if active.description}<p>{active.description}</p>{/if}
+        <div class="fs-current-meta" aria-label="游戏信息">
+          <span>{activeMetaParts.join(" · ")}</span>
+          {#if active.metadata.tags.length}
+            <span class="fs-current-tags">{active.metadata.tags.slice(0, 3).join(" / ")}</span>
+          {/if}
         </div>
       </div>
       <div class="fs-actions">
-        {#if launch}<button class="primary" type="button" data-gamepad-activate="启动游戏" onclick={() => runAction(active, "launch", onAction)}>{launch.label}</button>{/if}
-        {#if open}<button type="button" data-gamepad-activate="打开档案" onclick={() => runAction(active, "open", onAction)}>打开档案</button>{/if}
+        {#if launch}<button class="primary" type="button" data-gamepad-activate="启动游戏" onclick={() => runAction(active, "launch", onAction)}>{(active.metadata.totalSeconds ?? 0) > 0 ? "继续游玩" : (launch.label || "继续游玩")}</button>{/if}
+        {#if open}<button type="button" class="fs-text-action" data-gamepad-activate="打开档案" onclick={() => runAction(active, "open", onAction)}>查看详情</button>{/if}
       </div>
     </footer>
   {:else}
-    <div class="mw-v2-empty fs-empty"><span>ROLL 000</span><h1 id="fs-title">还没有可继续的游戏</h1><p>导入或启动游戏后，最近游玩的作品会在这里排成可以滚动的封面滚筒。</p>{#if onImport}<button class="mw-v2-action mw-v2-action--accent" onclick={() => void onImport?.()}><span>导入游戏</span><i aria-hidden="true"></i></button>{/if}</div>
+    <div class="mw-v2-empty fs-empty"><span>画廊</span><h1 id="fs-title">还没有可继续的游戏</h1><p>导入或启动游戏后，最近游玩的作品会在这里陈列成海报墙。</p>{#if onImport}<button class="mw-v2-action mw-v2-action--accent" onclick={() => void onImport?.()}><span>导入游戏</span></button>{/if}</div>
   {/if}
 </section>

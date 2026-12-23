@@ -253,19 +253,6 @@
           <div class="home-stage">
           {#if showGrid && !searching}
             <div class="home-overview">
-              <div class="home-stats-row" role="list" aria-label="库概览">
-                <div class="home-stat" role="listitem"><b>{homeStats.total}</b><span>游戏总数</span></div>
-                <div class="home-stat" role="listitem"><b>{homeStats.installed}</b><span>已安装</span></div>
-                <div class="home-stat" role="listitem"><b>{homeStats.playing}</b><span>游玩中</span></div>
-                <div class="home-stat" role="listitem"><b>{homeStats.playTime}</b><span>累计时长</span></div>
-                {#if taskActiveCount > 0 || taskFailedCount > 0}
-                  <button class="home-task-pill" type="button" onclick={() => navigateTo("tasks")}>
-                    <span class="home-task-dot" aria-hidden="true"></span>
-                    任务 {taskActiveCount} 进行中
-                    {#if taskFailedCount > 0}<span class="home-task-fail">{taskFailedCount} 失败</span>{/if}
-                  </button>
-                {/if}
-              </div>
               <ContinueHeroRail />
             </div>
           {/if}
@@ -274,16 +261,34 @@
               <section class="index-toolbar" aria-labelledby="library-page-title">
                 {#snippet gridHeaderActions()}
                   {#if platformStore.capabilities.localGameScan}
-                  <button class="header-action add-game" type="button" onclick={importLocalGame}><Icon name="plus" size={15} /> 添加游戏</button>
+                  <button class="header-action add-game" type="button" onclick={importLocalGame}><Icon name="plus" size={14} /> 添加游戏</button>
                   {/if}
                 {/snippet}
                 <PageHeader
                   id="library-page-title"
                   title={allGamesTitle}
-                  description={`${gameStore.games.length} / ${allGames.length} 款 · ${activeFilterLabel}`}
+                  description={searching || gameStore.games.length !== allGames.length || (activeFilterLabel && activeFilterLabel !== "全部")
+                    ? `${gameStore.games.length}${gameStore.games.length !== allGames.length ? ` / ${allGames.length}` : ""}${activeFilterLabel && activeFilterLabel !== "全部" ? ` · ${activeFilterLabel}` : ""}`
+                    : undefined}
                   actions={gridHeaderActions}
                   class="library-grid-header"
-                />
+                >
+                  {#if !searching}
+                    <div class="home-stats-row" role="list" aria-label="库概览">
+                      <div class="home-stat" role="listitem"><b>{homeStats.total}</b><span>总数</span></div>
+                      <div class="home-stat" role="listitem"><b>{homeStats.installed}</b><span>已装</span></div>
+                      <div class="home-stat" role="listitem"><b>{homeStats.playing}</b><span>在玩</span></div>
+                      <div class="home-stat" role="listitem"><b>{homeStats.playTime}</b><span>时长</span></div>
+                      {#if taskActiveCount > 0 || taskFailedCount > 0}
+                        <button class="home-task-pill" type="button" onclick={() => navigateTo("tasks")}>
+                          <span class="home-task-dot" aria-hidden="true"></span>
+                          任务 {taskActiveCount} 进行中
+                          {#if taskFailedCount > 0}<span class="home-task-fail">{taskFailedCount} 失败</span>{/if}
+                        </button>
+                      {/if}
+                    </div>
+                  {/if}
+                </PageHeader>
                 {#snippet filterControls()}
                   <div class="chips" role="group" aria-label="快速筛选">
                     {#each quickFilters as filter}
@@ -328,36 +333,61 @@
   :global(.library-page-shell .library-async-state[data-state]:not([data-state="ready"])) { margin: 1.5rem; height: auto; }
   .workspace-view { width: 100%; height: 100%; min-height: 0; overflow: hidden; }
   .home-stage { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-  .home-overview { flex: 0 0 auto; padding: 14px 26px 4px; display: grid; gap: 12px; background: var(--bg-deep); border-bottom: 1px solid var(--border); }
-  .home-stats-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .home-stat { display: inline-flex; align-items: baseline; gap: 6px; padding: 5px 12px 5px 0; border-right: 1px solid var(--border); }
-  .home-stat b { font-family: var(--font-mono); font-size: 1.02rem; color: var(--text-primary); letter-spacing: -.02em; }
-  .home-stat span { color: var(--text-muted); font-size: 10px; letter-spacing: .08em; font-family: var(--font-mono); text-transform: uppercase; }
-  .home-task-pill { min-height: 2.1rem; display: inline-flex; align-items: center; gap: 7px; padding: 0 12px; border: 1px solid rgb(var(--media-accent-rgb, 232 85 127) / .5); border-radius: 999px; background: transparent; color: var(--text-secondary); font: 650 11px/1 var(--font-ui); cursor: pointer; }
-  .home-task-pill:focus-visible { outline: none; box-shadow: 0 0 0 2px rgb(var(--media-accent-rgb, 232 85 127) / .4); }
-  .home-task-dot { width: 6px; height: 6px; border-radius: 999px; background: rgb(var(--media-accent-rgb, 232 85 127)); box-shadow: 0 0 0 0 rgb(var(--media-accent-rgb, 232 85 127) / .5); animation: home-task-pulse 1.6s ease-out infinite; }
-  @keyframes home-task-pulse { 0% { box-shadow: 0 0 0 0 rgb(var(--media-accent-rgb, 232 85 127) / .5); } 70% { box-shadow: 0 0 0 6px rgb(var(--media-accent-rgb, 232 85 127) / 0); } 100% { box-shadow: 0 0 0 0 rgb(var(--media-accent-rgb, 232 85 127) / 0); } }
+  .home-overview { flex: 0 0 auto; background: var(--bg-deep); }
+  .home-overview:empty,
+  .home-overview:not(:has(*)) { display: none; }
+  .home-stats-row { display: inline-flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .home-stat { display: inline-flex; align-items: baseline; gap: 4px; padding: 0; border-right: 0; line-height: 1; }
+  .home-stat b { font-family: var(--v2-font-body, var(--font-ui)); font-size: 12.5px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--text-primary); }
+  .home-stat span { color: var(--text-muted); font-size: 11.5px; font-family: var(--v2-font-body, var(--font-ui)); }
+  .home-task-pill { height: 24px; min-height: 24px; display: inline-flex; align-items: center; gap: 6px; padding: 0 2px; border: 0; border-bottom: 1px solid var(--border-hover); border-radius: 0; background: transparent; color: var(--text-secondary); font: 400 11.5px/1 var(--v2-font-body, var(--font-ui)); cursor: pointer; }
+  .home-task-pill:focus-visible { outline: 1px solid var(--text-primary); outline-offset: 3px; }
+  .home-task-dot { width: 5px; height: 5px; border-radius: 999px; background: var(--accent); animation: home-task-pulse 2s ease-in-out infinite; }
+  @keyframes home-task-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
   .home-task-fail { color: var(--color-error); }
   @media (prefers-reduced-motion: reduce) { .home-task-dot { animation: none; } }
-  @media (max-width: 760px) { .home-overview { padding: 12px 14px 2px; } .home-stat { padding: 6px 10px; } }
+  :global([data-motion="reduce"]) .home-task-dot { animation: none; }
   .home-stage > .index-workbench,
   .home-stage > .workspace-view { flex: 1 1 auto; height: auto; min-height: 0; }
-  .index-workbench { height: 100%; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); background: rgb(5 7 10 / .92); }
-  .index-toolbar { display: grid; gap: 10px; padding: 18px 26px 12px; border-bottom: 1px solid rgb(255 255 255 / .12); background: linear-gradient(90deg, rgb(var(--media-primary-rgb, 36 45 54) / .12), transparent 58%); }
-  .index-grid { min-height: 0; display: flex; overflow: hidden; }
-  :global(.library-grid-header .v2-page-header__title) { font-family: var(--font-display); font-size: clamp(1.5rem, 3vw, 2.4rem); letter-spacing: -.045em; }
-  :global(.library-filter-bar.v2-filter-bar) { padding: .65rem; border-radius: 0; border-color: rgb(255 255 255 / .12); background: rgb(255 255 255 / .025); }
-  .header-action { min-height: 2.3rem; display: inline-flex; align-items: center; gap: .4rem; padding: 0 .9rem; border: 1px solid rgb(255 255 255 / .14); border-radius: 0; background: transparent; color: var(--text-secondary); font: 650 .78rem/1 var(--font-ui); cursor: pointer; }
-  .header-action.add-game { border-color: rgb(var(--media-accent-rgb, 232 85 127) / .72); background: rgb(var(--media-accent-rgb, 232 85 127)); color: rgb(var(--media-on-accent-rgb, 12 13 16)); }
-  .chips { min-width: 0; display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none; }
-  .chips button { flex: 0 0 auto; min-height: 2rem; padding: 0 12px; border: 1px solid rgb(255 255 255 / .12); border-radius: 0; background: transparent; color: var(--text-secondary); font: 650 11px/1 var(--font-ui); cursor: pointer; }
-  .chips button.active { color: rgb(var(--media-accent-rgb, 232 85 127)); border-color: rgb(var(--media-accent-rgb, 232 85 127) / .55); background: rgb(var(--media-accent-rgb, 232 85 127) / .08); }
-  .selects { display: flex; align-items: end; gap: 8px; }
-  .selects label { min-width: 8.5rem; display: grid; gap: 4px; }
-  .selects label > span { color: var(--text-muted); font-size: 9px; font-family: var(--font-mono); letter-spacing: .1em; }
-  .selects select { min-height: 32px; padding: 0 9px; border: 1px solid rgb(255 255 255 / .13); border-radius: 0; background: rgb(7 9 12 / .9); color: var(--text-primary); font: 11px/1 var(--font-ui); }
-  .view-switch { display: inline-flex; border: 1px solid rgb(255 255 255 / .13); }
-  .view-switch button { min-height: 32px; display: inline-flex; align-items: center; gap: 5px; padding: 0 9px; border: 0; border-right: 1px solid rgb(255 255 255 / .1); background: transparent; color: var(--text-muted); font: 650 11px/1 var(--font-ui); cursor: pointer; }
-  .view-switch button.active { color: rgb(var(--media-accent-rgb, 232 85 127)); background: rgb(var(--media-accent-rgb, 232 85 127) / .09); }
-  @media (max-width: 760px) { .index-toolbar { padding: 14px; } .selects { width: 100%; flex-wrap: wrap; } .selects label { flex: 1; min-width: 8rem; } .view-switch { width: 100%; } .view-switch button { flex: 1; justify-content: center; } }
+  .index-workbench { height: 100%; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--bg-deep); }
+  .index-toolbar { display: grid; gap: 14px; padding: 20px 28px 0; border-bottom: 0; background: transparent; }
+  .index-grid { min-height: 0; display: flex; overflow: hidden; padding-bottom: 64px; }
+  :global(.index-toolbar .library-grid-header.v2-page-header) { align-items: baseline; gap: 16px; min-height: 36px; padding: 0; border-bottom: 0; }
+  :global(.index-toolbar .library-grid-header.v2-page-header .v2-page-header__copy) { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+  :global(.index-toolbar .library-grid-header.v2-page-header .v2-page-header__title) { font-family: "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif; font-size: clamp(26px, 2.6vw, 36px); font-weight: 500; line-height: 1.1; letter-spacing: -0.015em; }
+  :global(.index-toolbar .library-grid-header.v2-page-header .v2-page-header__description) { margin-top: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--text-muted); font: 400 13px/1.2 var(--v2-font-body, var(--font-ui)); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  :global(.index-toolbar .library-filter-bar.v2-filter-bar) { display: flex; align-items: flex-end; gap: 16px; padding: 0; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; flex-wrap: nowrap; }
+  :global(.index-toolbar .library-filter-bar .v2-filter-bar__controls) { flex: 1 1 auto; min-width: 0; flex-wrap: nowrap; overflow: hidden; }
+  :global(.index-toolbar .library-filter-bar .v2-filter-bar__actions) { flex: 0 0 auto; flex-wrap: nowrap; gap: 14px; padding-bottom: 6px; }
+  .header-action { height: 32px; min-height: 32px; display: inline-flex; align-items: center; gap: 5px; padding: 0 14px; border: 1px solid var(--border-hover); border-radius: 2px; background: transparent; color: var(--text-primary); font: 450 12px/1 var(--v2-font-body, var(--font-ui)); cursor: pointer; }
+  .header-action.add-game { border: 0; border-radius: 2px; background: #F0EDE6; color: #0B0B0C; font-weight: 500; }
+  .header-action.add-game:hover { opacity: 0.86; }
+  :global(html[data-theme-pack="shift-editorial"]) .header-action.add-game { background: #1A1816; color: #F4F0E8; }
+  .chips { min-width: 0; display: flex; align-items: center; gap: 20px; overflow-x: auto; scrollbar-width: none; }
+  .chips button { flex: 0 0 auto; height: 32px; min-height: 32px; padding: 0 1px 8px; border: 0; border-bottom: 1.5px solid transparent; border-radius: 0; background: transparent; color: var(--text-muted); font: 400 13px/1 var(--v2-font-body, var(--font-ui)); letter-spacing: 0.02em; cursor: pointer; white-space: nowrap; transition: color 140ms ease, border-color 140ms ease; }
+  .chips button:hover { color: var(--text-primary); }
+  .chips button.active { color: var(--text-primary); border-bottom-color: var(--text-primary); font-weight: 500; }
+  .selects { display: flex; align-items: center; gap: 14px; }
+  .selects label { min-width: 0; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .selects label > span { color: var(--text-muted); font-size: 11.5px; font-family: var(--v2-font-body, var(--font-ui)); }
+  .selects select { height: 26px; min-height: 26px; max-width: 8.5rem; padding: 0 16px 0 2px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; color: var(--text-primary); font: 400 12px/1 var(--v2-font-body, var(--font-ui)); cursor: pointer; }
+  .selects select:focus-visible { outline: none; border-bottom-color: var(--text-primary); }
+  .view-switch { display: inline-flex; align-items: center; gap: 12px; border: 0; border-radius: 0; overflow: visible; }
+  .view-switch button { height: 26px; min-height: 26px; display: inline-flex; align-items: center; gap: 4px; padding: 0 1px 2px; border: 0; border-bottom: 1px solid transparent; background: transparent; color: var(--text-muted); font: 400 12px/1 var(--v2-font-body, var(--font-ui)); cursor: pointer; white-space: nowrap; transition: color 140ms ease, border-color 140ms ease; }
+  .view-switch button:hover { color: var(--text-primary); }
+  .view-switch button.active { color: var(--text-primary); border-bottom-color: var(--text-primary); font-weight: 500; }
+  @media (max-width: 1060px) {
+    :global(.index-toolbar .library-filter-bar.v2-filter-bar) { flex-wrap: wrap; }
+    .selects label > span { display: none; }
+  }
+  @media (max-width: 760px) {
+    .index-toolbar { padding: 8px 12px; gap: 6px; }
+    :global(.index-toolbar .library-filter-bar .v2-filter-bar__actions) { width: 100%; flex-wrap: wrap; justify-content: flex-start; }
+    .home-stat { padding-right: 8px; }
+    .selects { width: 100%; flex-wrap: wrap; }
+    .selects label { flex: 1; min-width: 7rem; }
+    .selects select { width: 100%; max-width: none; }
+    .view-switch { width: 100%; }
+    .view-switch button { flex: 1; justify-content: center; }
+  }
 </style>

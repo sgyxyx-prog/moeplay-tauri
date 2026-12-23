@@ -142,6 +142,23 @@
     "handheld:default",
     "allow-handheld-rom-roots",
     "allow-handheld-scan-roms",
-    "allow-handheld-import-roms"
+    "allow-handheld-import-roms",
+    "allow-history-upsert",
+    "allow-history-clear-by-type",
+    "allow-history-batch-import",
+    "allow-account-sync-verify-credentials",
+    "allow-account-sync-pull-statuses",
+    "allow-account-sync-push-game",
+    "allow-account-sync-flush-queue",
+    "allow-rules-import-external",
+    "allow-breeze-catalog",
+    "allow-breeze-installed",
+    "allow-breeze-install",
+    "allow-breeze-uninstall",
+    "allow-breeze-search",
+    "allow-breeze-detail",
+    "allow-breeze-read",
+    "allow-breeze-image",
+    "allow-test-s3-save-connection"
   ]
 }

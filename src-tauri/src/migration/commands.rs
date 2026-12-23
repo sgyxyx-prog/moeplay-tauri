@@ -7,7 +7,7 @@
 //! 门控，非放行态时用 `Migrator::try_check`（`try_lock`）核对落盘；后台迁移持有
 //! 数据库连接锁时立即返回 `MIGRATION_PENDING`，绝不等待锁释放。
 
-use crate::db_sqlite::{HistoryDb, HistoryRepo};
+use crate::db_sqlite::{HistoryDb, HistoryImportReport, HistoryRepo};
 use crate::domain::history::{ContentType, HistoryRecord};
 use crate::migration::{MigrationReport, MigrationStatus, Migrator};
 use std::path::Path;
@@ -193,6 +193,60 @@ pub async fn history_delete(id: String, state: State<'_, AppState>) -> Result<()
     let history = history(&state)?;
     tauri::async_runtime::spawn_blocking(move || {
         history.tombstone(&id).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// 按 `(content_id, source_id)` + LWW 语义写入或更新单条历史记录。
+#[tauri::command]
+pub async fn history_upsert(
+    item: HistoryRecord,
+    state: State<'_, AppState>,
+) -> Result<HistoryRecord, String> {
+    gate_history(&state)?;
+
+    let history = history(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        history.upsert(item).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// 按类型软删除历史记录（墓碑标记，不物理删除）。
+#[tauri::command]
+pub async fn history_clear_by_type(
+    content_type: String,
+    state: State<'_, AppState>,
+) -> Result<u64, String> {
+    gate_history(&state)?;
+
+    let history = history(&state)?;
+    let content_type = ContentType::from_str(content_type.trim())?;
+    let now_ms = crate::db_sqlite::now_ms();
+    tauri::async_runtime::spawn_blocking(move || {
+        history
+            .clear_by_type(content_type, now_ms)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// 事务化批量导入历史记录（按 `(content_id, source_id)` + LWW 语义合并）。
+#[tauri::command]
+pub async fn history_batch_import(
+    items: Vec<HistoryRecord>,
+    state: State<'_, AppState>,
+) -> Result<HistoryImportReport, String> {
+    gate_history(&state)?;
+
+    let history = history(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        history
+            .batch_import(items)
+            .map_err(|error| error.to_string())
     })
     .await
     .map_err(|error| error.to_string())?

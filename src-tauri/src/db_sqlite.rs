@@ -3023,6 +3023,15 @@ CREATE TABLE IF NOT EXISTS migration_staging (
 );
 "#;
 
+/// 历史数据库批量导入报告（事务化 LWW upsert）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryImportReport {
+    pub imported: u64,
+    pub skipped: u64,
+    pub total: u64,
+}
+
 /// 历史数据库。持有 `Arc<Mutex<rusqlite::Connection>>`，可廉价 Clone
 /// 供 Tauri command 与 spawn_blocking 迁移任务共享。
 #[derive(Clone)]
@@ -3111,6 +3120,79 @@ impl HistoryDb {
         let guard = self.lock_conn()?;
         guard.execute_batch(&format!("PRAGMA user_version = {version};"))?;
         Ok(())
+    }
+
+    fn resolve_device_id(&self) -> Result<String, DbError> {
+        if let Some(dir) = self.path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            get_or_create_device_id(dir)
+        } else {
+            Ok(uuid::Uuid::new_v4().to_string())
+        }
+    }
+
+    /// 按 `(content_id, source_id)` 执行 LWW upsert：
+    /// - 命中已有行时保留原 `id`；
+    /// - 仅当 `record.updated_at > existing.updated_at`，或同毫秒且 `record.deleted && !existing.deleted`
+    ///   时覆盖；
+    /// - `device_id` 为空时自动填充本机 `device.id`；
+    /// - 返回最终落库的胜出记录。
+    pub fn upsert(&self, record: HistoryRecord) -> Result<HistoryRecord, DbError> {
+        let fallback_device_id = if record.device_id.trim().is_empty() {
+            self.resolve_device_id()?
+        } else {
+            String::new()
+        };
+        let mut guard = self.lock_conn()?;
+        let tx = guard.transaction()?;
+        let (winner, _applied) = upsert_history_lww_tx(&tx, record, &fallback_device_id)?;
+        tx.commit()?;
+        Ok(winner)
+    }
+
+    /// 按类型软删除历史记录（墓碑标记，`updated_at = MAX(updated_at, now_ms)`，绝不物理删除）。
+    pub fn clear_by_type(&self, content_type: ContentType, now_ms: i64) -> Result<u64, DbError> {
+        let guard = self.lock_conn()?;
+        let affected = guard.execute(
+            "UPDATE history SET deleted = 1, updated_at = MAX(updated_at, ?1) \
+             WHERE content_type = ?2 AND deleted = 0",
+            params![now_ms, content_type.as_str()],
+        )?;
+        Ok(affected as u64)
+    }
+
+    /// 事务化批量 LWW upsert 导入，返回 `{ imported, skipped, total }`。
+    pub fn batch_import(&self, items: Vec<HistoryRecord>) -> Result<HistoryImportReport, DbError> {
+        let total = items.len() as u64;
+        if items.is_empty() {
+            return Ok(HistoryImportReport {
+                imported: 0,
+                skipped: 0,
+                total: 0,
+            });
+        }
+        let fallback_device_id = if items.iter().any(|item| item.device_id.trim().is_empty()) {
+            self.resolve_device_id()?
+        } else {
+            String::new()
+        };
+        let mut guard = self.lock_conn()?;
+        let tx = guard.transaction()?;
+        let mut imported = 0u64;
+        let mut skipped = 0u64;
+        for item in items {
+            let (_winner, applied) = upsert_history_lww_tx(&tx, item, &fallback_device_id)?;
+            if applied {
+                imported += 1;
+            } else {
+                skipped += 1;
+            }
+        }
+        tx.commit()?;
+        Ok(HistoryImportReport {
+            imported,
+            skipped,
+            total,
+        })
     }
 }
 
@@ -3459,7 +3541,90 @@ fn read_history_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryRecord> 
     })
 }
 
-fn now_ms() -> i64 {
+fn upsert_history_lww_tx(
+    tx: &Connection,
+    mut record: HistoryRecord,
+    fallback_device_id: &str,
+) -> Result<(HistoryRecord, bool), DbError> {
+    if record.device_id.trim().is_empty() {
+        record.device_id = fallback_device_id.to_string();
+    }
+    let mut stmt = tx.prepare(&format!(
+        "SELECT {HISTORY_COLUMNS} FROM history \
+         WHERE content_id = ?1 AND source_id = ?2 \
+         ORDER BY updated_at DESC, deleted DESC LIMIT 1"
+    ))?;
+    let existing = stmt
+        .query_map(
+            params![record.content_id, record.source_id],
+            read_history_row,
+        )?
+        .next()
+        .transpose()?;
+    drop(stmt);
+
+    if let Some(existing) = existing {
+        let should_overwrite = record.updated_at > existing.updated_at
+            || (record.updated_at == existing.updated_at && record.deleted && !existing.deleted);
+        if !should_overwrite {
+            return Ok((existing, false));
+        }
+        record.id = existing.id;
+        tx.execute(
+            "UPDATE history SET
+                content_id=?2, content_type=?3, title=?4, cover=?5, source_id=?6,
+                chapter_id=?7, chapter_title=?8, page_index=?9, position_sec=?10,
+                scroll_pct=?11, updated_at=?12, device_id=?13, deleted=?14
+             WHERE id=?1",
+            params![
+                record.id,
+                record.content_id,
+                record.content_type.as_str(),
+                record.title,
+                record.cover,
+                record.source_id,
+                record.chapter_id,
+                record.chapter_title,
+                record.page_index,
+                record.position_sec,
+                record.scroll_pct,
+                record.updated_at,
+                record.device_id,
+                i64::from(record.deleted),
+            ],
+        )?;
+        Ok((record, true))
+    } else {
+        if record.id.trim().is_empty() {
+            record.id = uuid::Uuid::new_v4().to_string();
+        }
+        tx.execute(
+            "INSERT INTO history
+                (id, content_id, content_type, title, cover, source_id, chapter_id, chapter_title,
+                 page_index, position_sec, scroll_pct, updated_at, device_id, deleted)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+            params![
+                record.id,
+                record.content_id,
+                record.content_type.as_str(),
+                record.title,
+                record.cover,
+                record.source_id,
+                record.chapter_id,
+                record.chapter_title,
+                record.page_index,
+                record.position_sec,
+                record.scroll_pct,
+                record.updated_at,
+                record.device_id,
+                i64::from(record.deleted),
+            ],
+        )?;
+        Ok((record, true))
+    }
+}
+
+pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis() as i64)

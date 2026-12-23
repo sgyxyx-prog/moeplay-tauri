@@ -763,6 +763,8 @@ mod tests {
             start_time: "2026-02-01 10:00".into(),
             end_time: Some("2026-02-01 11:00".into()),
             duration_seconds: 3_600,
+            active_focus_seconds: None,
+            idle_paused_seconds: None,
             notes: Some("route A".into()),
         });
         assert_eq!(

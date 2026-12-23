@@ -1,0 +1,11 @@
+﻿# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-breeze-uninstall"
+description = "Enables the breeze_uninstall command without any pre-configured scope."
+commands.allow = ["breeze_uninstall"]
+
+[[permission]]
+identifier = "deny-breeze-uninstall"
+description = "Denies the breeze_uninstall command without any pre-configured scope."
+commands.deny = ["breeze_uninstall"]

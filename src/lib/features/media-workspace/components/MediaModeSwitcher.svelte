@@ -44,7 +44,6 @@
 </script>
 
 <div class:mw-mode-switcher--compact={compact} class="mw-mode-switcher" role="group" aria-label={label}>
-  <span class="mw-mode-switcher__rail" aria-hidden="true"></span>
   {#each modes as item, index}
     <button
       type="button"
@@ -55,7 +54,6 @@
       onclick={() => onModeChange?.(item.id)}
       onkeydown={(event) => moveFocus(event, index)}
     >
-      <span class="mw-mode-switcher__number">0{index + 1}</span>
       <span class="mw-mode-switcher__copy">
         <strong>{item.label}</strong>
         {#if !compact}<small>{item.hint}</small>{/if}

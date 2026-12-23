@@ -178,3 +178,30 @@ describe("ComicReader 位置上报", () => {
     expect(item.contentType).toBe("manga");
   });
 });
+
+describe("ComicReader 文库本浮层与进度细线", () => {
+  it("渲染 2px 底部进度细线，并同步纸张预设浮层属性与工具栏显隐", async () => {
+    const pages = ["p0", "p1", "p2", "p3"];
+    renderComic(
+      { contentId: "manga-6", sourceId: "s", chapterId: "ch1", chapterTitle: "第1话", pages },
+      { pageMode: "single", direction: "rtl", forceNarrowDual: false },
+    );
+
+    await waitFor(() => expect(screen.getByTestId("page-indicator")).toHaveTextContent("1 / 4"));
+    const fill = screen
+      .getByTestId("comic-progress-filament")
+      .querySelector(".bunko-progress-fill") as HTMLElement;
+    expect(fill.style.width).toBe("25.00%");
+
+    await userEvent.click(screen.getByTestId("zone-right"));
+    await waitFor(() => expect(screen.getByTestId("page-indicator")).toHaveTextContent("2 / 4"));
+    expect(fill.style.width).toBe("50.00%");
+
+    await userEvent.click(screen.getByTestId("toolbar-hide"));
+    expect(screen.getByTestId("comic-reader")).toHaveAttribute("data-chrome-hidden", "true");
+    expect(screen.getByTestId("reader-toolbar")).toHaveClass("is-hidden");
+
+    await userEvent.click(screen.getByTestId("toolbar-reveal"));
+    expect(screen.getByTestId("comic-reader")).toHaveAttribute("data-chrome-hidden", "false");
+  });
+});

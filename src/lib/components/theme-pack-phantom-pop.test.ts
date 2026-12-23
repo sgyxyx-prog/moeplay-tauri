@@ -20,6 +20,20 @@ describe("phantom-pop theme pack contract", () => {
 		expect(tokenSource).toContain("--mascot-accent: #ffffff");
 	});
 
+	it("defines gallery art print 4D geometry and matte tokens", () => {
+		expect(tokenSource).toContain("--bg-deep: #111011;");
+		expect(tokenSource).toContain("--text-primary: #f5f2ed;");
+		expect(tokenSource).toContain("--v2-radius-card: 2px;");
+		expect(tokenSource).toContain("--v2-radius-control: 2px;");
+		expect(tokenSource).toContain("--v2-radius-pill: 2px;");
+		expect(tokenSource).toContain("--v2-border-hairline: 1px;");
+		expect(tokenSource).toContain("--v2-card-clip: none;");
+		expect(tokenSource).toContain("--v2-glass-blur: none;");
+		expect(tokenSource).toContain("--v2-grain-opacity: 0.02;");
+		expect(tokenSource).toContain("--v2-chroma-intensity: 0.2;");
+		expect(tokenSource).toContain("--v2-shadow-ambient: none;");
+	});
+
 	it("ships the refined art module matching the spec shape", async () => {
 		const artSource = readFileSync(resolve(root, "scripts/theme-art/phantom-pop.mjs"), "utf8");
 		expect(artSource).not.toContain("WAVE F PLACEHOLDER");

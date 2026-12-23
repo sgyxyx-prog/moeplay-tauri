@@ -2,13 +2,13 @@
   import { onMount } from "svelte";
   import Icon from "../Icon.svelte";
   import { formatPlayTime } from "../../api";
-  import { developerOf, gameCompletionStatus, gameLastPlayed, gameTotalSeconds, releaseYearOf, tagsOf as gameTagsOf } from "../../utils/game";
+  import { developerOf, gameCompletionStatus, gameTotalSeconds, releaseYearOf, tagsOf as gameTagsOf } from "../../utils/game";
   import type { Game } from "../../stores/games.svelte";
   import { attachGamepad, type GamepadAttachment } from "../switch/useGamepad.svelte";
 
   let {
     game,
-    weekHours,
+    weekHours: _weekHours,
     active = false,
     onLaunch,
     onFavorite,
@@ -37,12 +37,17 @@
   let scope: GamepadAttachment | null = null;
 
   const STATUS: Record<string, string> = {
-    not_started: "未开始", playing: "游玩中", completed: "已通关",
-    on_hold: "搁置", dropped: "已弃坑", plan_to_play: "计划中", replaying: "重温中",
+    not_started: "未开始",
+    playing: "正在游玩",
+    completed: "已通关",
+    on_hold: "搁置",
+    dropped: "已弃坑",
+    plan_to_play: "计划中",
+    replaying: "重温中",
   };
-  const completion = $derived(STATUS[gameCompletionStatus(game)] ?? "库中作品");
+  const completion = $derived(STATUS[gameCompletionStatus(game)] ?? "馆藏作品");
   const allTags = $derived(gameTagsOf(game));
-  const description = $derived(game.description?.trim() || allTags.slice(0, 4).join(" / ") || "这款游戏暂时还没有补充说明。");
+  const synopsis = $derived(game.description?.trim() ?? "");
 
   function metaLine(current: Game): string {
     const parts: string[] = [];
@@ -52,17 +57,7 @@
     if (year) parts.push(String(year));
     const seconds = gameTotalSeconds(current);
     if (seconds > 0) parts.push(formatPlayTime(seconds));
-    return parts.join(" / ");
-  }
-
-  function timeAgo(value: string | null | undefined): string {
-    if (!value) return "尚未游玩";
-    const days = Math.floor((Date.now() - new Date(value).getTime()) / 86400000);
-    if (days <= 0) return "今天";
-    if (days === 1) return "昨天";
-    if (days < 7) return `${days} 天前`;
-    if (days < 30) return `${Math.floor(days / 7)} 周前`;
-    return `${Math.floor(days / 30)} 个月前`;
+    return parts.join(" · ");
   }
 
   function focusAction(index = actionIdx) {
@@ -96,38 +91,64 @@
 </script>
 
 <div class="bp-hero" data-focus-zone="hero" data-active={active ? "true" : "false"}>
-  <div class="bp-editorial-mark" aria-hidden="true"><span>選</span><i></i><small>SELECTED WORK</small></div>
-
   <div class="bp-copy">
-    <div class="bp-state"><i></i><span>{completion}</span>{#if game.favorite}<em>收藏</em>{/if}</div>
-    {#if game.metadata?.original_name}<p class="bp-original">{game.metadata.original_name}</p>{/if}
+    <p class="bp-eyebrow">{completion}</p>
+    {#if game.metadata?.original_name}
+      <p class="bp-original">{game.metadata.original_name}</p>
+    {/if}
     <h1 class="bp-title">{game.name}</h1>
-    <p class="bp-meta">{metaLine(game)}</p>
-    <p class="bp-description">{description}</p>
+    {#if metaLine(game)}
+      <p class="bp-meta">{metaLine(game)}</p>
+    {/if}
 
     <div class="bp-actions" bind:this={actionsEl} role="toolbar" aria-label="游戏操作">
-      <button class="bp-play" class:zone-focus={active && actionIdx === 0} data-hero-index="0" tabindex={active && actionIdx === 0 ? 0 : -1} onclick={onLaunch} onfocus={() => (actionIdx = 0)} onkeydown={onActionKeydown}>
-        <span><Icon name="play" size={20} /></span><b>开始游戏</b><kbd>A</kbd>
+      <button
+        class="bp-play"
+        class:zone-focus={active && actionIdx === 0}
+        data-hero-index="0"
+        tabindex={active && actionIdx === 0 ? 0 : -1}
+        onclick={onLaunch}
+        onfocus={() => (actionIdx = 0)}
+        onkeydown={onActionKeydown}
+      >
+        <Icon name="play" size={14} />
+        <span>开始游戏</span>
       </button>
-      <button class="bp-icon-action" class:active={game.favorite} class:zone-focus={active && actionIdx === 1} data-hero-index="1" tabindex={active && actionIdx === 1 ? 0 : -1} onclick={onFavorite} onfocus={() => (actionIdx = 1)} onkeydown={onActionKeydown} aria-label={game.favorite ? "取消收藏" : "收藏"}>
-        <Icon name={game.favorite ? "heartFill" : "heart"} size={19} /><small>收藏</small>
+      <button
+        class="bp-text-action"
+        class:active={game.favorite}
+        class:zone-focus={active && actionIdx === 1}
+        data-hero-index="1"
+        tabindex={active && actionIdx === 1 ? 0 : -1}
+        onclick={onFavorite}
+        onfocus={() => (actionIdx = 1)}
+        onkeydown={onActionKeydown}
+        aria-label={game.favorite ? "取消收藏" : "收藏"}
+      >
+        <Icon name={game.favorite ? "heartFill" : "heart"} size={14} />
+        <span>{game.favorite ? "已收藏" : "收藏"}</span>
       </button>
-      <button class="bp-icon-action" class:zone-focus={active && actionIdx === 2} data-hero-index="2" tabindex={active && actionIdx === 2 ? 0 : -1} onclick={onDetail} onfocus={() => (actionIdx = 2)} onkeydown={onActionKeydown} aria-label="详情">
-        <Icon name="database" size={19} /><small>档案</small>
+      <button
+        class="bp-text-action"
+        class:zone-focus={active && actionIdx === 2}
+        data-hero-index="2"
+        tabindex={active && actionIdx === 2 ? 0 : -1}
+        onclick={onDetail}
+        onfocus={() => (actionIdx = 2)}
+        onkeydown={onActionKeydown}
+        aria-label="档案"
+      >
+        <span>档案</span>
       </button>
     </div>
 
-    <div class="bp-facts">
-      <span><small>PLAY TIME</small><b>{formatPlayTime(gameTotalSeconds(game))}</b></span>
-      <span><small>LAST SESSION</small><b>{timeAgo(gameLastPlayed(game))}</b></span>
-      <span><small>THIS WEEK</small><b>{weekHours}h</b></span>
-    </div>
-
+    {#if synopsis}
+      <p class="bp-description">{synopsis}</p>
+    {/if}
     {#if allTags.length}
-      <div class="bp-tags">{#each allTags.slice(0, 4) as tag}<span>{tag}</span>{/each}</div>
+      <p class="bp-genres">{allTags.slice(0, 4).join(" · ")}</p>
     {/if}
   </div>
-
 </div>
 
 <style>
@@ -136,102 +157,177 @@
     inset: 0 62% 0 0;
     z-index: 12;
     min-width: 0;
-    color: var(--scene-paper, #f7f3ea);
+    color: #F4F1EA;
     pointer-events: none;
   }
+
   .bp-copy {
     position: absolute;
     left: var(--bp-safe-x);
-    bottom: clamp(62px, 7.8vh, 94px);
-    width: min(32vw, 560px);
+    bottom: clamp(104px, 14vh, 168px);
+    width: min(31vw, 520px);
     pointer-events: auto;
-    text-shadow: 0 3px 32px rgba(0,0,0,.62);
   }
-  .bp-editorial-mark {
-    position: absolute;
-    left: var(--bp-safe-x);
-    top: clamp(78px, 10vh, 124px);
+
+  .bp-eyebrow {
+    margin: 0 0 clamp(10px, 1.2vh, 14px);
+    color: rgba(242, 239, 233, 0.62);
+    font: 400 clamp(11px, 0.74vw, 12px)/1.2 var(--font-ui);
+    letter-spacing: 0.18em;
+  }
+
+  .bp-original {
+    max-width: 44ch;
+    margin: 0 0 6px;
+    overflow: hidden;
+    color: rgba(242, 239, 233, 0.44);
+    font: 400 clamp(11px, 0.72vw, 12px)/1.3 var(--font-ui);
+    letter-spacing: 0.04em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .bp-title {
+    max-width: 12ch;
+    margin: 0;
+    color: #F4F1EA;
+    font-family: "Shippori Mincho", "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+    font-weight: 500;
+    font-size: clamp(38px, 4.1vw, 72px);
+    line-height: 1.08;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+    text-shadow: 0 2px 24px rgba(0, 0, 0, 0.36);
+  }
+
+  .bp-meta {
+    margin: clamp(12px, 1.4vh, 18px) 0 0;
+    color: rgba(242, 239, 233, 0.72);
+    font: 400 clamp(12px, 0.8vw, 14px)/1.4 var(--font-ui);
+    letter-spacing: 0.03em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .bp-actions {
     display: flex;
     align-items: center;
+    gap: clamp(18px, 1.6vw, 26px);
+    margin-top: clamp(22px, 2.5vh, 30px);
+  }
+
+  .bp-actions button {
+    cursor: pointer;
+    transition: background 180ms ease, color 180ms ease, opacity 180ms ease;
+  }
+
+  .bp-actions button:focus {
+    outline: none;
+  }
+
+  .bp-play {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     gap: 10px;
-    color: rgba(255,255,255,.48);
+    min-height: 44px;
+    padding: 0 28px;
+    border: 0;
+    border-radius: 2px;
+    background: #F4F1EA;
+    color: #0B0B0C;
+    font: 500 clamp(13px, 0.84vw, 14px)/1 var(--font-ui);
+    letter-spacing: 0.06em;
   }
-  .bp-editorial-mark span { display:grid; place-items:center; width:27px; height:27px; color:#0a0b0e; background:var(--scene-accent); font:900 15px serif; }
-  .bp-editorial-mark i { width:clamp(28px,3vw,58px); height:1px; background:rgba(255,255,255,.26); }
-  .bp-editorial-mark small { font:800 7px var(--font-mono); letter-spacing:.2em; }
 
-  .bp-state { display:flex; align-items:center; gap:8px; margin-bottom:clamp(8px,1vh,13px); color:rgba(255,255,255,.68); font:800 8px var(--font-mono); letter-spacing:.14em; }
-  .bp-state i { width:6px; height:6px; border-radius:50%; background:var(--scene-accent); box-shadow:0 0 14px var(--scene-accent); }
-  .bp-state em { padding-left:8px; border-left:1px solid rgba(255,255,255,.22); color:var(--scene-accent); font-style:normal; }
-  .bp-original { max-width:44ch; margin:0 0 4px; overflow:hidden; color:rgba(255,255,255,.48); font-size:clamp(9px,.62vw,11px); text-overflow:ellipsis; white-space:nowrap; }
-  .bp-title { max-width:11ch; margin:0; color:var(--scene-paper); font:900 clamp(34px,4.15vw,76px)/.91 var(--font-display); letter-spacing:-.065em; text-wrap:balance; filter:drop-shadow(0 14px 34px rgba(0,0,0,.58)); }
-  .bp-title::first-letter { color:var(--scene-accent); }
-  .bp-meta { margin:clamp(9px,1.2vh,14px) 0 0; color:rgba(255,255,255,.64); font:650 clamp(9px,.66vw,12px) var(--font-ui); letter-spacing:.04em; }
+  .bp-play:hover {
+    background: #FFFFFF;
+  }
+
+  .bp-play.zone-focus {
+    outline: 1.5px solid #F4F1EA;
+    outline-offset: 4px;
+  }
+
+  .bp-text-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 2px;
+    border: 0;
+    border-radius: 2px;
+    background: transparent;
+    color: rgba(242, 239, 233, 0.72);
+    font: 400 clamp(13px, 0.84vw, 14px)/1 var(--font-ui);
+    letter-spacing: 0.05em;
+  }
+
+  .bp-text-action:hover,
+  .bp-text-action.active {
+    color: #F4F1EA;
+  }
+
+  .bp-text-action:hover {
+    text-decoration: underline;
+    text-underline-offset: 5px;
+    text-decoration-thickness: 1px;
+  }
+
+  .bp-text-action.zone-focus {
+    color: #F4F1EA;
+    outline: 1px solid rgba(244, 241, 234, 0.85);
+    outline-offset: 5px;
+  }
+
   .bp-description {
-    display:-webkit-box;
-    max-width:52ch;
-    margin:8px 0 0;
-    overflow:hidden;
-    color:rgba(255,255,255,.62);
-    font:500 clamp(10px,.7vw,13px)/1.58 var(--font-ui);
-    text-shadow:0 2px 18px rgba(0,0,0,.82);
-    -webkit-box-orient:vertical;
-    -webkit-line-clamp:3;
-    line-clamp:3;
+    display: -webkit-box;
+    max-width: 44ch;
+    margin: clamp(20px, 2.3vh, 28px) 0 0;
+    overflow: hidden;
+    color: rgba(242, 239, 233, 0.62);
+    font: 400 clamp(12px, 0.82vw, 14px)/1.65 var(--font-ui);
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
   }
 
-  .bp-actions { display:flex; align-items:stretch; gap:7px; margin-top:clamp(13px,1.8vh,21px); }
-  .bp-actions button { border:1px solid rgba(255,255,255,.2); color:white; background:rgba(7,8,12,.46); backdrop-filter:blur(16px); cursor:pointer; transition:transform 180ms ease,border-color 180ms ease,background 180ms ease; }
-  .bp-actions button:focus { outline:none; }
-  .bp-actions button.zone-focus { box-shadow:0 0 0 2px rgba(5,6,9,.92),0 0 0 5px var(--scene-accent); }
-  .bp-play { display:flex; align-items:center; gap:9px; min-width:clamp(150px,11.5vw,218px); min-height:clamp(42px,4.8vh,54px); padding:0 11px 0 8px; background:var(--scene-accent) !important; border-color:transparent !important; color:#08090c !important; }
-  .bp-play > span { display:grid; place-items:center; width:31px; height:31px; border:1px solid rgba(0,0,0,.18); border-radius:50%; }
-  .bp-play b { font-size:clamp(11px,.76vw,14px); }
-  .bp-play kbd { margin-left:auto; padding:2px 6px; border:1px solid rgba(0,0,0,.22); font:800 8px var(--font-mono); }
-  .bp-icon-action { display:grid; grid-template-rows:1fr auto; place-items:center; width:clamp(49px,3.5vw,62px); padding:7px; }
-  .bp-icon-action small { color:rgba(255,255,255,.62); font-size:8px; }
-  .bp-icon-action.active { color:var(--scene-accent); }
-
-  .bp-facts { display:flex; align-items:stretch; margin-top:clamp(11px,1.5vh,17px); border-top:1px solid rgba(255,255,255,.16); border-bottom:1px solid rgba(255,255,255,.1); }
-  .bp-facts span { display:grid; gap:4px; min-width:clamp(82px,6.5vw,116px); padding:9px 12px 9px 0; }
-  .bp-facts span + span { padding-left:12px; border-left:1px solid rgba(255,255,255,.11); }
-  .bp-facts small { color:rgba(255,255,255,.4); font:750 6px var(--font-mono); letter-spacing:.14em; }
-  .bp-facts b { font-size:clamp(10px,.7vw,13px); }
-  .bp-tags { display:flex; flex-wrap:wrap; gap:5px; margin-top:9px; }
-  .bp-tags span { padding:3px 7px; border:1px solid rgba(255,255,255,.13); color:rgba(255,255,255,.52); font-size:8px; }
-
-  @media (max-width:1180px) {
-    .bp-hero { right:60%; }
-    .bp-copy { width:min(35vw,430px); }
-    .bp-title { font-size:clamp(31px,4.5vw,56px); }
-    .bp-facts span:nth-child(3),.bp-tags { display:none; }
+  .bp-genres {
+    margin: 10px 0 0;
+    color: rgba(242, 239, 233, 0.44);
+    font: 400 clamp(11px, 0.74vw, 12px)/1.4 var(--font-ui);
+    letter-spacing: 0.06em;
   }
-  @media (max-width:850px) {
-    .bp-hero { right:55%; }
-    .bp-copy { width:39vw; }
-    .bp-description { -webkit-line-clamp:2; line-clamp:2; }
-    .bp-facts { display:none; }
-  }
-  @media (max-height:760px) {
-    .bp-copy { bottom:52px; width:min(34vw,460px); }
-    .bp-editorial-mark { top:68px; }
-    .bp-title { font-size:clamp(30px,4vw,52px); }
-    .bp-description { -webkit-line-clamp:2; line-clamp:2; }
-    .bp-actions { margin-top:11px; }
-    .bp-facts { margin-top:9px; }
-    .bp-tags { display:none; }
-  }
-  @media (prefers-reduced-motion:reduce) { .bp-actions button { transition:none; } }
-  :global([data-motion="reduce"]) .bp-actions button { transition:none; }
 
-  /* ── 掌机适配：标题/操作按钮/事实条放大 ── */
-  :global(:root[data-handheld="true"]) .bp-copy { width: min(36vw, 500px); }
-  :global(:root[data-handheld="true"]) .bp-title { font-size: clamp(40px, 5vw, 76px); }
-  :global(:root[data-handheld="true"]) .bp-meta { font-size: clamp(11px, .8vw, 14px); }
-  :global(:root[data-handheld="true"]) .bp-state { font-size: 9px; }
-  :global(:root[data-handheld="true"]) .bp-play { min-width: clamp(170px, 13vw, 240px); min-height: 52px; }
-  :global(:root[data-handheld="true"]) .bp-play b { font-size: clamp(13px, .95vw, 16px); }
-  :global(:root[data-handheld="true"]) .bp-icon-action { width: clamp(56px, 4vw, 68px); }
-  :global(:root[data-handheld="true"]) .bp-facts b { font-size: clamp(12px, .85vw, 15px); }
-  :global(:root[data-handheld="true"]) .bp-description { -webkit-line-clamp: 2; line-clamp: 2; }
+  @media (max-width: 1180px) {
+    .bp-hero { right: 59%; }
+    .bp-copy { width: min(34vw, 420px); bottom: 88px; }
+    .bp-title { font-size: clamp(32px, 4.2vw, 54px); }
+    .bp-genres { display: none; }
+  }
+
+  @media (max-width: 850px) {
+    .bp-hero { right: 55%; }
+    .bp-copy { width: 38vw; bottom: 78px; }
+    .bp-description { display: none; }
+  }
+
+  @media (max-height: 760px) {
+    .bp-copy { bottom: 76px; width: min(33vw, 460px); }
+    .bp-title { font-size: clamp(30px, 3.8vw, 50px); }
+    .bp-actions { margin-top: 18px; }
+    .bp-description { margin-top: 16px; }
+    .bp-genres { display: none; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bp-actions button { transition: none; }
+  }
+
+  :global([data-motion="reduce"]) .bp-actions button { transition: none; }
+
+  /* ── 掌机适配 ── */
+  :global(:root[data-handheld="true"]) .bp-copy { width: min(35vw, 490px); }
+  :global(:root[data-handheld="true"]) .bp-title { font-size: clamp(40px, 4.8vw, 72px); }
+  :global(:root[data-handheld="true"]) .bp-meta { font-size: clamp(12px, 0.86vw, 15px); }
+  :global(:root[data-handheld="true"]) .bp-play { min-height: 48px; padding: 0 30px; font-size: clamp(14px, 0.95vw, 16px); }
+  :global(:root[data-handheld="true"]) .bp-text-action { font-size: clamp(14px, 0.95vw, 16px); }
 </style>

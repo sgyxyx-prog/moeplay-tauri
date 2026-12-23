@@ -15,9 +15,27 @@ describe("borderless-lumen theme pack contract", () => {
 
 	it("ships the calibrated token block", () => {
 		expect(tokenSource).toContain('[data-theme-pack="borderless-lumen"]');
-		expect(tokenSource).toContain("--accent: #63e4d4");
-		expect(tokenSource).toContain("--mascot-accent: #56e0d4");
-		expect(tokenSource).toContain("--theme-ambient: rgba(99, 228, 212, .22)");
+		expect(tokenSource).toContain("--bg-deep: #0b0b0c");
+		expect(tokenSource).toContain("--text-primary: #f0ede6");
+		expect(tokenSource).toContain("--accent: #c9b896");
+		expect(tokenSource).toContain("--mascot-accent: #c9b896");
+		expect(tokenSource).toContain("--theme-ambient: rgba(201, 184, 150, .08)");
+	});
+
+	it("defines restrained cinema geometry and matte surface tokens", () => {
+		const match = tokenSource.match(/--v2-radius-card:\s*(\d+)px;/);
+		expect(match).not.toBeNull();
+		expect(Number(match?.[1])).toBe(3);
+		expect(tokenSource).toContain("--v2-radius-card: 3px;");
+		expect(tokenSource).toContain("--v2-radius-control: 2px;");
+		expect(tokenSource).toContain("--v2-radius-pill: 2px;");
+		expect(tokenSource).toContain("--v2-border-hairline: 1px;");
+		expect(tokenSource).toContain("--v2-glass-blur: none;");
+		expect(tokenSource).toContain("--v2-glass-bg: rgba(11, 11, 12, 0.78);");
+		expect(tokenSource).toContain("--v2-grain-opacity: 0.015;");
+		expect(tokenSource).toContain("--v2-chroma-intensity: 0.25;");
+		expect(tokenSource).toContain("--v2-shadow-ambient: none;");
+		expect(tokenSource).toContain('"Shippori Mincho"');
 	});
 
 	it("ships the final theme-art composition module", () => {

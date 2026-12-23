@@ -97,3 +97,8 @@ pub use rules::*;
 
 mod handheld;
 pub use handheld::*;
+
+mod companion;
+pub use companion::*;
+mod account_sync;
+pub use account_sync::*;

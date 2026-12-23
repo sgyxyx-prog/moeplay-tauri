@@ -1,12 +1,18 @@
-// 萌游 MoeGame · 进程监控（M2 游玩计时）
+// 萌游 MoeGame · 进程监控（M2 游玩计时 + 前台焦点追踪）
 //
-// 跟踪已启动的游戏子进程，检测进程退出后自动结束游玩会话。
-// 设计：stored Child handle → tokio spawn_blocking wait → 进程退出时自动 end_session。
+// 跟踪已启动的游戏子进程，周期采样前台焦点与空闲状态，进程退出后自动结束游玩会话。
+// 设计：stored Child handle → 独立 OS 线程轮询（避免同步 Tauri 命令无 Tokio reactor panic）→ 退出时结算。
 // 通过事件 `play-session-ended` 通知前端。
 
+use crate::focus_tracker::{
+    FocusSessionTracker, SessionTimingMetrics, SystemWindowFocusProbe,
+    DEFAULT_FOCUS_SAMPLE_INTERVAL_SECS,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tauri::Emitter;
 use tauri::Manager;
 
@@ -14,7 +20,8 @@ use tauri::Manager;
 struct RunningEntry {
     session_id: String,
     game_id: String,
-    started_at: std::time::Instant,
+    started_at: Instant,
+    install_dir: Option<PathBuf>,
 }
 
 /// 进程监视器。被 Tauri `.manage()` 注入。
@@ -31,13 +38,25 @@ impl ProcessMonitor {
 
     /// 注册一个正在运行的游戏进程。
     pub fn register(&self, child_id: u32, session_id: &str, game_id: &str) {
+        self.register_with_install_dir(child_id, session_id, game_id, None);
+    }
+
+    /// 注册一个正在运行的游戏进程，并记录安装目录以支持启动器子进程交接追踪。
+    pub fn register_with_install_dir(
+        &self,
+        child_id: u32,
+        session_id: &str,
+        game_id: &str,
+        install_dir: Option<PathBuf>,
+    ) {
         let mut running = self.running.lock().unwrap();
         running.insert(
             child_id,
             RunningEntry {
                 session_id: session_id.to_string(),
                 game_id: game_id.to_string(),
-                started_at: std::time::Instant::now(),
+                started_at: Instant::now(),
+                install_dir,
             },
         );
         tracing::info!(child_id, session_id, game_id, "Registered running game");
@@ -45,32 +64,69 @@ impl ProcessMonitor {
 
     /// 进程退出回调：自动结束会话并推送事件。
     pub fn on_exit(&self, child_id: u32, app_handle: &tauri::AppHandle) {
+        self.on_exit_with_metrics(child_id, app_handle, None);
+    }
+
+    /// 进程退出回调（带前台焦点细分计时指标）：
+    /// 使用 `active_focus_seconds` 结算 `duration_seconds`（非 Windows 回退下等于墙钟时长），
+    /// 并保留 `active_focus_seconds` / `idle_paused_seconds` 可选字段。
+    pub fn on_exit_with_metrics(
+        &self,
+        child_id: u32,
+        app_handle: &tauri::AppHandle,
+        timing: Option<SessionTimingMetrics>,
+    ) {
         let entry = {
             let mut running = self.running.lock().unwrap();
             running.remove(&child_id)
         };
         if let Some(entry) = entry {
-            let elapsed = entry.started_at.elapsed().as_secs();
+            let wall_elapsed = entry.started_at.elapsed().as_secs();
+            let resolved = resolve_exit_metrics(wall_elapsed, timing);
             tracing::info!(
                 child_id,
                 session_id = %entry.session_id,
                 game_id = %entry.game_id,
-                elapsed_secs = elapsed,
+                wall_secs = resolved.wall_seconds,
+                active_focus_secs = resolved.active_focus_seconds,
+                idle_paused_secs = resolved.idle_paused_seconds,
                 "Game process exited"
             );
 
-            // 持久化
+            // 持久化：先走 end_play_session 增量累加 total_seconds（保留无会话的历史导入时长），
+            // 再通过 update_play_session 写入可选细分字段，并在需要时还原累加后的 total_seconds。
             let db = app_handle.state::<crate::db::Database>();
-            let _ = db.end_play_session(&entry.game_id, &entry.session_id, elapsed);
+            let _ = db.end_play_session(
+                &entry.game_id,
+                &entry.session_id,
+                resolved.active_focus_seconds,
+            );
+            persist_session_timing_fields(&db, &entry.game_id, &entry.session_id, resolved);
 
             // 通知前端
             let exited = ExitedGame {
                 session_id: entry.session_id,
                 game_id: entry.game_id,
-                duration_seconds: elapsed,
+                duration_seconds: resolved.active_focus_seconds,
+                active_focus_seconds: Some(resolved.active_focus_seconds),
+                idle_paused_seconds: Some(resolved.idle_paused_seconds),
             };
             let _ = app_handle.emit("play-session-ended", &exited);
         }
+    }
+
+    /// 获取已注册进程对应的安装目录。
+    pub fn install_dir_for(&self, child_id: u32) -> Option<PathBuf> {
+        self.running
+            .lock()
+            .unwrap()
+            .get(&child_id)
+            .and_then(|entry| entry.install_dir.clone())
+    }
+
+    /// 检查某个 PID 是否仍处于受监控状态。
+    pub fn is_running(&self, child_id: u32) -> bool {
+        self.running.lock().unwrap().contains_key(&child_id)
     }
 
     /// 获取当前运行中的游戏数量。
@@ -105,12 +161,57 @@ impl Default for ProcessMonitor {
     }
 }
 
+fn resolve_exit_metrics(
+    wall_elapsed: u64,
+    timing: Option<SessionTimingMetrics>,
+) -> SessionTimingMetrics {
+    match timing {
+        Some(metrics) => metrics,
+        None => SessionTimingMetrics {
+            wall_seconds: wall_elapsed,
+            active_focus_seconds: wall_elapsed,
+            idle_paused_seconds: 0,
+        },
+    }
+}
+
+fn persist_session_timing_fields(
+    db: &crate::db::Database,
+    game_id: &str,
+    session_id: &str,
+    metrics: SessionTimingMetrics,
+) {
+    let Ok(game) = db.get_game(game_id) else {
+        return;
+    };
+    let preserved_total = game.play_tracker.total_seconds;
+    let Some(mut session) = game
+        .play_tracker
+        .sessions
+        .into_iter()
+        .find(|s| s.id == session_id)
+    else {
+        return;
+    };
+    session.active_focus_seconds = Some(metrics.active_focus_seconds);
+    session.idle_paused_seconds = Some(metrics.idle_paused_seconds);
+    if let Ok(updated) = db.update_play_session(game_id, session_id, session) {
+        if updated.play_tracker.total_seconds != preserved_total {
+            let _ = db.update_total_seconds(game_id, preserved_total);
+        }
+    }
+}
+
 /// 游戏退出事件数据
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExitedGame {
     pub session_id: String,
     pub game_id: String,
     pub duration_seconds: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_focus_seconds: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_paused_seconds: Option<u64>,
 }
 
 /// 正在运行的游戏信息（供前端展示）
@@ -122,22 +223,66 @@ pub struct RunningGameInfo {
     pub pid: u32,
 }
 
-/// 后台等待子进程退出，退出时调用 monitor.on_exit()。
+/// 后台等待子进程退出并采样前台焦点，退出时调用 monitor.on_exit_with_metrics()。
 ///
 /// `launch_game` 是同步 Tauri 命令，Windows 上执行它的线程不保证位于 Tokio
 /// runtime 内。这里不能直接调用 `tokio::task::spawn_blocking`，否则会在游戏已经
 /// 启动后触发 "there is no reactor running" panic，并跨 Tauri 命令边界终止整个应用。
 pub fn spawn_exit_watcher(
-    mut child: std::process::Child,
+    child: std::process::Child,
     app_handle: tauri::AppHandle,
 ) -> Result<(), String> {
     let child_id = child.id();
+    let install_dir = app_handle
+        .state::<ProcessMonitor>()
+        .install_dir_for(child_id);
+    spawn_exit_watcher_with_install_dir(child, app_handle, install_dir)
+}
+
+/// 后台等待子进程退出并按给定安装目录采样前台焦点与启动器子进程。
+pub fn spawn_exit_watcher_with_install_dir(
+    mut child: std::process::Child,
+    app_handle: tauri::AppHandle,
+    install_dir: Option<PathBuf>,
+) -> Result<(), String> {
+    let child_id = child.id();
     spawn_wait_thread(format!("moeplay-game-wait-{child_id}"), move || {
-        if let Err(error) = child.wait() {
-            tracing::warn!(child_id, %error, "Failed to wait for game process");
+        let mut tracker = FocusSessionTracker::new(child_id, install_dir);
+        let probe = SystemWindowFocusProbe::new();
+        let sample_interval = Duration::from_secs(DEFAULT_FOCUS_SAMPLE_INTERVAL_SECS);
+        let mut last_sample_at = Instant::now();
+
+        // 首次 0 秒采样用于尽快捕获初始进程树（例如启动器拉起的子进程）。
+        tracker.sample_tick(&probe, 0);
+
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) => {
+                    std::thread::sleep(sample_interval);
+                    let elapsed = last_sample_at.elapsed().as_secs();
+                    if elapsed > 0 {
+                        tracker.sample_tick(&probe, elapsed);
+                        last_sample_at += Duration::from_secs(elapsed);
+                    }
+                    if !app_handle.state::<ProcessMonitor>().is_running(child_id) {
+                        return;
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(child_id, %error, "Failed to wait for game process");
+                    break;
+                }
+            }
         }
+
+        let remaining = last_sample_at.elapsed().as_secs();
+        if remaining > 0 {
+            tracker.sample_tick(&probe, remaining);
+        }
+
         let monitor = app_handle.state::<ProcessMonitor>();
-        monitor.on_exit(child_id, &app_handle);
+        monitor.on_exit_with_metrics(child_id, &app_handle, Some(tracker.metrics()));
     })
     .map_err(|error| format!("无法启动游戏进程监控线程: {error}"))
 }
@@ -151,7 +296,8 @@ fn spawn_wait_thread(name: String, waiter: impl FnOnce() + Send + 'static) -> st
 
 #[cfg(test)]
 mod tests {
-    use super::spawn_wait_thread;
+    use super::{resolve_exit_metrics, spawn_wait_thread, ExitedGame};
+    use crate::focus_tracker::SessionTimingMetrics;
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -170,5 +316,48 @@ mod tests {
         receiver
             .recv_timeout(Duration::from_secs(2))
             .expect("process monitor thread should run");
+    }
+
+    #[test]
+    fn resolve_exit_metrics_prefers_focus_tracker_and_falls_back_to_wall() {
+        let tracked = SessionTimingMetrics {
+            wall_seconds: 600,
+            active_focus_seconds: 240,
+            idle_paused_seconds: 300,
+        };
+        assert_eq!(resolve_exit_metrics(605, Some(tracked)), tracked);
+
+        assert_eq!(
+            resolve_exit_metrics(420, None),
+            SessionTimingMetrics {
+                wall_seconds: 420,
+                active_focus_seconds: 420,
+                idle_paused_seconds: 0,
+            }
+        );
+    }
+
+    #[test]
+    fn exited_game_deserializes_legacy_payload_without_optional_fields() {
+        let legacy: ExitedGame =
+            serde_json::from_str(r#"{"session_id":"s1","game_id":"g1","duration_seconds":123}"#)
+                .unwrap();
+        assert_eq!(legacy.duration_seconds, 123);
+        assert_eq!(legacy.active_focus_seconds, None);
+        assert_eq!(legacy.idle_paused_seconds, None);
+    }
+
+    #[test]
+    fn play_session_deserializes_legacy_json_without_optional_fields() {
+        let session: crate::models::PlaySession = serde_json::from_str(
+            r#"{"id":"s1","start_time":"2026-07-10 11:45","end_time":"2026-07-10 12:45","duration_seconds":3600}"#,
+        )
+        .unwrap();
+        assert_eq!(session.duration_seconds, 3600);
+        assert_eq!(session.active_focus_seconds, None);
+        assert_eq!(session.idle_paused_seconds, None);
+        let serialized = serde_json::to_value(&session).unwrap();
+        assert!(serialized.get("active_focus_seconds").is_none());
+        assert!(serialized.get("idle_paused_seconds").is_none());
     }
 }

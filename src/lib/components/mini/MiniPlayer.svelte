@@ -30,7 +30,7 @@
       hls = null;
     }
     if (session.isM3u8) {
-      const { default: Hls } = await import("hls.js");
+      const { default: Hls } = await import("hls.js/dist/hls.light.mjs");
       if (Hls.isSupported()) {
         const instance = new Hls({ enableWorker: true });
         hls = instance;

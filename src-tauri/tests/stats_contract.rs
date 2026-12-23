@@ -27,6 +27,8 @@ fn monthly_aggregation_accepts_legacy_and_rfc3339_without_double_counting() {
         start_time: "2026-07-10 11:45".to_string(),
         end_time: Some("2026-07-10 12:45".to_string()),
         duration_seconds: 3_600,
+        active_focus_seconds: None,
+        idle_paused_seconds: None,
         notes: None,
     };
     legacy.play_tracker.sessions = vec![duplicate.clone(), duplicate];
@@ -38,6 +40,8 @@ fn monthly_aggregation_accepts_legacy_and_rfc3339_without_double_counting() {
         start_time: "2026-06-30T23:00:00.000-02:00".to_string(),
         end_time: Some("2026-06-30T23:30:00.000-02:00".to_string()),
         duration_seconds: 1_800,
+        active_focus_seconds: None,
+        idle_paused_seconds: None,
         notes: None,
     }];
 
