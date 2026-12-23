@@ -184,8 +184,11 @@ const COMMANDS: &[&str] = &[
     "migration_run",
     "migration_status",
     "get_sync_snapshot_path",
+    "history_batch_import",
+    "history_clear_by_type",
     "history_delete",
     "history_list",
+    "history_upsert",
     "get_playtime_summary",
     "get_recent_play_sessions",
     "get_recommendations",
@@ -299,6 +302,7 @@ const COMMANDS: &[&str] = &[
     "stop_import_watcher_cmd",
     "strip_metadata_markers",
     "sync_save_snapshots_to_cloud",
+    "test_s3_save_connection",
     "sync_steam_achievements",
     "test_webdav_connection",
     "toggle_favorite",
@@ -414,6 +418,7 @@ const COMMANDS: &[&str] = &[
     "rules_probe_health",
     "rules_get_health",
     "rules_sync_kazumi",
+    "rules_import_external",
     // ---- 历史记录 WebDAV 同步（FR-09 / task-05）----
     "sync_now",
     "save_webdav_config",
@@ -424,6 +429,24 @@ const COMMANDS: &[&str] = &[
     "handheld_rom_roots",
     "handheld_scan_roms",
     "handheld_import_roms",
+    // ---- 伴生工具 ----
+    "detect_companion_tools",
+    "get_game_companion_profile",
+    "set_game_companion_profile",
+    // ---- 外部账号状态/评分同步 ----
+    "account_sync_verify_credentials",
+    "account_sync_pull_statuses",
+    "account_sync_push_game",
+    "account_sync_flush_queue",
+    // ---- Breeze 漫画插件运行时 ----
+    "breeze_catalog",
+    "breeze_installed",
+    "breeze_install",
+    "breeze_uninstall",
+    "breeze_search",
+    "breeze_detail",
+    "breeze_read",
+    "breeze_image",
 ];
 
 fn main() {
@@ -439,7 +462,9 @@ fn main() {
     ) {
         panic!("[rules-manifest] 构建期规则清单生成失败: {e}");
     }
-    println!("cargo:rerun-if-changed=resources/rules");
+    println!("cargo:rerun-if-changed=resources/rules/anime");
+    println!("cargo:rerun-if-changed=resources/rules/manga");
+    println!("cargo:rerun-if-changed=resources/rules/novel");
 
     tauri_build::try_build(
         tauri_build::Attributes::new()

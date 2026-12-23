@@ -1,22 +1,22 @@
 // 历史记录 API 封装层（FR-10 / spec §4 步骤 1）
 //
 // 统一封装 Tauri command 调用：
-//   - `queryHistory`   → `history_list`（子任务 4 已注册：分页 + 类型筛选 + 关键词，`updated_at DESC`）
-//   - `deleteHistory`  → `history_delete`（子任务 4 已注册：**单条墓碑软删除**，此处按 id 逐条调用）
-//   - `upsertHistory`  → `history_upsert`（spec §3.2 期望由子任务 4 提供；主线尚未注册，见下方说明）
-//   - `clearHistoryByType` → `history_clear_by_type`（同上）
-//
-// ⚠️ 接口偏差说明（AGENTS.md 2b：不改 spec、在 PR 描述/评论中说明）：
-// 子任务 4 当前只交付了 `history_list` / `history_delete` 两个 command，`history_upsert`
-// 与 `history_clear_by_type` 尚未注册。为避免 `verify:commands` 把未注册命令计为契约缺失，
-// 这两个调用走 `@tauri-apps/api/core` 的原始 `invoke`（不经 `invokeCmd`），运行期会以
-// “command not found”拒绝；调用方（阅读器位置上报）已做静默降级，等子任务 4 补齐命令后
-// 即可直接生效。软删除（墓碑）语义不变：所有删除路径都不物理删除记录。
+//   - `queryHistory`       → `history_list`（分页 + 类型筛选 + 关键词，`updated_at DESC`）
+//   - `upsertHistory`      → `history_upsert`（按 `content_id + source_id` + LWW upsert）
+//   - `deleteHistory`      → `history_delete`（单条墓碑软删除，按 id 逐条调用）
+//   - `clearHistoryByType` → `history_clear_by_type`（按类型墓碑软删除）
+//   - `batchImportHistory` → `history_batch_import`（事务化批量 LWW upsert）
 
-import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { writable, type Writable } from "svelte/store";
 import { invokeCmd } from "../api/core";
 import type { ContentType, HistoryItem, HistoryPage, HistoryQuery } from "./types";
+
+/** 历史记录批量导入结果统计（与 Rust `HistoryImportReport` camelCase 对齐）。 */
+export interface HistoryImportReport {
+  imported: number;
+  skipped: number;
+  total: number;
+}
 
 /** 本地 IPC 下全量拉取的页大小上限（spec §4 步骤 4：1 万条级可接受）。 */
 export const FULL_LIST_LIMIT = 100000;
@@ -24,7 +24,7 @@ export const FULL_LIST_LIMIT = 100000;
 /**
  * 为阅读器位置上报构造一条历史的 `id`。
  *
- * `history_upsert`（子任务 4 将补齐）按 `content_id + source_id` 匹配记录，
+ * `history_upsert` 按 `content_id + source_id` 匹配记录，
  * `id` 仅作主键 uuid，前端每次生成新值即可；Rust 侧命中已有记录时保留原 id。
  * 测试/旧环境无 `crypto.randomUUID` 时退化为临时随机串（客户端本地 id）。
  */
@@ -67,13 +67,10 @@ export async function queryHistory(query: HistoryQuery = {}): Promise<HistoryPag
   }
 }
 
-/**
- * 保存/更新一条历史（按 `content_id + source_id` 语义 upsert）。
- * 依赖子任务 4 的 `history_upsert` 命令；当前未注册时运行期拒绝，调用方须捕获。
- */
-export async function upsertHistory(item: HistoryItem): Promise<void> {
+/** 保存/更新一条历史（按 `content_id + source_id` + LWW 语义 upsert，返回胜出记录）。 */
+export async function upsertHistory(item: HistoryItem): Promise<HistoryItem> {
   try {
-    await tauriInvoke("history_upsert", { item });
+    return await invokeCmd<HistoryItem>("history_upsert", { item });
   } catch (error) {
     throw new Error(`历史记录保存失败：${describeError(error)}`);
   }
@@ -89,14 +86,24 @@ export async function deleteHistory(ids: string[]): Promise<void> {
   }
 }
 
-/** 按类型软删除（墓碑）。依赖子任务 4 的 `history_clear_by_type` 命令，未注册时运行期拒绝。 */
-export async function clearHistoryByType(contentType: ContentType): Promise<void> {
+/** 按类型软删除（墓碑：置 deleted=1 并刷新 updated_at，返回受影响条数）。 */
+export async function clearHistoryByType(contentType: ContentType): Promise<number> {
   try {
-    await tauriInvoke("history_clear_by_type", { contentType });
+    const affected = await invokeCmd<number>("history_clear_by_type", { contentType });
     historyCache.update((items) =>
       items ? items.filter((item) => item.contentType !== contentType) : items,
     );
+    return affected;
   } catch (error) {
     throw new Error(`清空历史记录失败：${describeError(error)}`);
+  }
+}
+
+/** 事务化批量导入历史记录（按 `content_id + source_id` + LWW 语义合并）。 */
+export async function batchImportHistory(items: HistoryItem[]): Promise<HistoryImportReport> {
+  try {
+    return await invokeCmd<HistoryImportReport>("history_batch_import", { items });
+  } catch (error) {
+    throw new Error(`批量导入历史记录失败：${describeError(error)}`);
   }
 }

@@ -31,14 +31,19 @@ pub struct AnimeRule {
     pub ad_blocker: bool,
     #[serde(default)]
     pub user_agent: String,
-    #[serde(alias = "baseURL")]
+    #[serde(default, alias = "baseURL")]
     pub base_url: String,
-    #[serde(alias = "searchURL")]
+    #[serde(default, alias = "searchURL")]
     pub search_url: String,
+    #[serde(default)]
     pub search_list: String,
+    #[serde(default)]
     pub search_name: String,
+    #[serde(default)]
     pub search_result: String,
+    #[serde(default)]
     pub chapter_roads: String,
+    #[serde(default)]
     pub chapter_result: String,
     #[serde(default)]
     pub referer: String,
@@ -80,23 +85,37 @@ pub struct AntiCrawlerConfig {
 pub struct ApiRequestConfig {
     #[serde(default = "default_get_method")]
     pub method: String,
+    #[serde(default)]
     pub url: String,
     #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    #[serde(default)]
     pub query: BTreeMap<String, serde_json::Value>,
+    #[serde(default)]
+    pub body_type: String,
+    #[serde(default)]
+    pub body: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchApiConfig {
+    #[serde(default)]
     pub request: ApiRequestConfig,
+    #[serde(default)]
     pub list_path: String,
+    #[serde(default)]
     pub name_path: String,
+    #[serde(default)]
     pub source_path: String,
+    #[serde(default)]
+    pub source_template: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct EpisodePageConfig {
+    #[serde(default)]
     pub url: String,
     #[serde(default)]
     pub query: BTreeMap<String, serde_json::Value>,
@@ -105,15 +124,30 @@ pub struct EpisodePageConfig {
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ChapterApiConfig {
+    #[serde(default)]
     pub request: ApiRequestConfig,
     #[serde(default)]
     pub format: String,
+    #[serde(default)]
     pub roads_path: String,
+    #[serde(default)]
     pub road_name_path: String,
+    #[serde(default)]
     pub episodes_path: String,
+    #[serde(default)]
     pub episode_name_path: String,
     #[serde(default)]
     pub episode_url_path: String,
+    #[serde(default)]
+    pub road_names_path: String,
+    #[serde(default)]
+    pub road_episodes_path: String,
+    #[serde(default = "default_road_separator")]
+    pub road_separator: String,
+    #[serde(default = "default_episode_separator")]
+    pub episode_separator: String,
+    #[serde(default = "default_field_separator")]
+    pub field_separator: String,
     #[serde(default)]
     pub variables: BTreeMap<String, String>,
     #[serde(default)]
@@ -125,6 +159,15 @@ fn default_type() -> String {
 }
 fn default_get_method() -> String {
     "GET".into()
+}
+fn default_road_separator() -> String {
+    "$$$".into()
+}
+fn default_episode_separator() -> String {
+    "#".into()
+}
+fn default_field_separator() -> String {
+    "$".into()
 }
 fn bool_true() -> bool {
     true
@@ -561,12 +604,25 @@ async fn search_anime_api(rule: &AnimeRule, keyword: &str) -> Result<Vec<SearchI
         .search_api_config
         .as_ref()
         .ok_or_else(|| "API search config is missing".to_string())?;
-    let substitutions = BTreeMap::from([("keyword", keyword.to_string())]);
+    let substitutions = BTreeMap::from([(
+        "keyword".to_string(),
+        serde_json::Value::String(keyword.to_string()),
+    )]);
     let body = execute_rule_api_request(rule, &config.request, &substitutions).await?;
     let mut items = Vec::new();
     for entry in select_json_path(&body, &config.list_path)? {
         let name = json_path_scalar(entry, &config.name_path).unwrap_or_default();
-        let source = json_path_scalar(entry, &config.source_path).unwrap_or_default();
+        let raw_source = json_path_scalar(entry, &config.source_path).unwrap_or_default();
+        let source = if config.source_template.trim().is_empty() {
+            raw_source
+        } else {
+            // Plain replacement is intentional: Kazumi allows templates such
+            // as `/GV@source` where the placeholder touches a letter.
+            config
+                .source_template
+                .trim()
+                .replace("@source", &urlencoding::encode(&raw_source))
+        };
         if !name.trim().is_empty() && !source.trim().is_empty() {
             items.push(SearchItem { name, url: source });
         }
@@ -579,26 +635,47 @@ async fn fetch_roads_api(rule: &AnimeRule, source: &str) -> Result<Vec<Road>, St
         .chapter_api_config
         .as_ref()
         .ok_or_else(|| "API chapter config is missing".to_string())?;
-    if !config.format.is_empty() && !config.format.eq_ignore_ascii_case("nested") {
+    let format = if config.format.trim().is_empty() {
+        "nested"
+    } else {
+        config.format.trim()
+    };
+    if !format.eq_ignore_ascii_case("nested") && !format.eq_ignore_ascii_case("delimited") {
         return Err(format!("unsupported API chapter format: {}", config.format));
     }
-    let substitutions = BTreeMap::from([("source", source.to_string())]);
-    let body = execute_rule_api_request(rule, &config.request, &substitutions).await?;
-    let mut variables = substitutions;
+    let mut variables = BTreeMap::from([(
+        "source".to_string(),
+        serde_json::Value::String(source.to_string()),
+    )]);
+    let body = execute_rule_api_request(rule, &config.request, &variables).await?;
     for (name, path) in &config.variables {
-        if let Some(value) = json_path_scalar(&body, path) {
-            variables.insert(name.as_str(), value);
-        }
+        let value = select_json_path(&body, path)?
+            .into_iter()
+            .find(|value| !value.is_null())
+            .cloned()
+            .ok_or_else(|| format!("章节响应变量 {name} 未匹配到值: {path}"))?;
+        variables.insert(name.clone(), value);
+    }
+
+    if format.eq_ignore_ascii_case("delimited") {
+        return parse_delimited_chapter_api(config, &body, &variables, &rule.base_url);
     }
 
     let mut roads = Vec::new();
-    for (road_index, road_value) in select_json_path(&body, &config.roads_path)?
-        .into_iter()
-        .enumerate()
-    {
-        let road_name = json_path_scalar(road_value, &config.road_name_path)
-            .filter(|value| !value.trim().is_empty())
-            .unwrap_or_else(|| format!("播放线路{}", road_index + 1));
+    let has_roads = !config.roads_path.trim().is_empty();
+    let road_values: Vec<&serde_json::Value> = if has_roads {
+        select_json_path(&body, &config.roads_path)?
+    } else {
+        vec![&body]
+    };
+    for (road_index, road_value) in road_values.into_iter().enumerate() {
+        let road_name = if has_roads && !config.road_name_path.trim().is_empty() {
+            json_path_scalar(road_value, &config.road_name_path)
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
         let mut episodes = Vec::new();
         for (episode_index, episode_value) in select_json_path(road_value, &config.episodes_path)?
             .into_iter()
@@ -606,20 +683,30 @@ async fn fetch_roads_api(rule: &AnimeRule, source: &str) -> Result<Vec<Road>, St
         {
             let name = json_path_scalar(episode_value, &config.episode_name_path)
                 .unwrap_or_else(|| format!("第{}集", episode_index + 1));
-            let url = if !config.episode_url_path.trim().is_empty() {
+            let raw_url = if !config.episode_url_path.trim().is_empty() {
                 json_path_scalar(episode_value, &config.episode_url_path).unwrap_or_default()
-            } else if let Some(page) = &config.episode_page {
-                build_episode_page_url(page, &variables, road_index, episode_index)?
             } else {
                 String::new()
             };
+            let url = resolve_episode_url(
+                config,
+                &variables,
+                &raw_url,
+                road_index,
+                episode_index,
+                &rule.base_url,
+            )?;
             if !name.trim().is_empty() && !url.trim().is_empty() {
                 episodes.push(Episode { name, url });
             }
         }
         if !episodes.is_empty() {
             roads.push(Road {
-                name: road_name,
+                name: if road_name.is_empty() {
+                    format!("播放线路{}", roads.len() + 1)
+                } else {
+                    road_name
+                },
                 episodes,
             });
         }
@@ -627,32 +714,209 @@ async fn fetch_roads_api(rule: &AnimeRule, source: &str) -> Result<Vec<Road>, St
     Ok(roads)
 }
 
+type RuleVariables = BTreeMap<String, serde_json::Value>;
+
+fn parse_delimited_chapter_api(
+    config: &ChapterApiConfig,
+    body: &serde_json::Value,
+    variables: &RuleVariables,
+    base_url: &str,
+) -> Result<Vec<Road>, String> {
+    if config.road_separator.is_empty()
+        || config.episode_separator.is_empty()
+        || config.field_separator.is_empty()
+    {
+        return Err("章节分隔符不能为空".into());
+    }
+    let names = json_path_scalar(body, &config.road_names_path).unwrap_or_default();
+    let episodes_text = json_path_scalar(body, &config.road_episodes_path).unwrap_or_default();
+    if episodes_text.is_empty() {
+        return Ok(Vec::new());
+    }
+    let road_names: Vec<&str> = names.split(&config.road_separator).collect();
+    let mut roads = Vec::new();
+    for (road_index, road) in episodes_text.split(&config.road_separator).enumerate() {
+        let mut episodes = Vec::new();
+        for (episode_index, raw_entry) in road.split(&config.episode_separator).enumerate() {
+            let entry = raw_entry.trim();
+            if entry.is_empty() {
+                continue;
+            }
+            let Some(separator) = entry.find(&config.field_separator) else {
+                continue;
+            };
+            let name = entry[..separator].trim();
+            let raw_url = entry[separator + config.field_separator.len()..].trim();
+            let url = resolve_episode_url(
+                config,
+                variables,
+                raw_url,
+                road_index,
+                episode_index,
+                base_url,
+            )?;
+            if url.is_empty() {
+                continue;
+            }
+            episodes.push(Episode {
+                name: if name.is_empty() {
+                    format!("第{}集", episode_index + 1)
+                } else {
+                    name.to_string()
+                },
+                url,
+            });
+        }
+        if episodes.is_empty() {
+            continue;
+        }
+        let configured = road_names.get(road_index).copied().unwrap_or("").trim();
+        roads.push(Road {
+            name: if configured.is_empty() {
+                format!("播放线路{}", roads.len() + 1)
+            } else {
+                configured.to_string()
+            },
+            episodes,
+        });
+    }
+    Ok(roads)
+}
+
+fn resolve_episode_url(
+    config: &ChapterApiConfig,
+    variables: &RuleVariables,
+    raw_url: &str,
+    road_index: usize,
+    episode_index: usize,
+    base_url: &str,
+) -> Result<String, String> {
+    let Some(page) = &config.episode_page else {
+        return Ok(normalize_episode_url(base_url, raw_url));
+    };
+    if page.url.trim().is_empty() {
+        return Err("播放页地址模板不能为空".into());
+    }
+    let mut vars = variables.clone();
+    vars.insert(
+        "episodeUrl".into(),
+        serde_json::Value::String(raw_url.to_string()),
+    );
+    vars.insert("roadIndex".into(), serde_json::json!(road_index));
+    vars.insert("roadNumber".into(), serde_json::json!(road_index + 1));
+    vars.insert("episodeIndex".into(), serde_json::json!(episode_index));
+    vars.insert("episodeNumber".into(), serde_json::json!(episode_index + 1));
+    let rendered = render_rule_template(page.url.trim(), &vars, true)?;
+    let mut url = url::Url::parse(&join_rule_url(base_url, &rendered))
+        .map_err(|error| format!("剧集页面 URL 无效: {error}"))?;
+    let mut existing: Vec<(String, String)> = url
+        .query_pairs()
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect();
+    for (raw_key, raw_value) in &page.query {
+        let key = render_rule_template(raw_key, &vars, false)?;
+        let value = json_value_text(&render_rule_value(raw_value, &vars)?);
+        existing.retain(|(candidate, _)| candidate != &key);
+        existing.push((key, value));
+    }
+    url.set_query(None);
+    if !existing.is_empty() {
+        let mut pairs = url.query_pairs_mut();
+        for (key, value) in existing {
+            pairs.append_pair(&key, &value);
+        }
+    }
+    Ok(normalize_episode_url(base_url, url.as_str()))
+}
+
+fn normalize_episode_url(base_url: &str, raw: &str) -> String {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return String::new();
+    }
+    let joined = join_rule_url(base_url, raw);
+    let Ok(mut resolved) = url::Url::parse(&joined) else {
+        return raw.to_string();
+    };
+    if let Ok(base) = url::Url::parse(base_url.trim()) {
+        if base.scheme() == "https"
+            && resolved.scheme() == "http"
+            && resolved.host_str() == base.host_str()
+            && resolved.port_or_known_default() == base.port_or_known_default()
+        {
+            let _ = resolved.set_scheme("https");
+        }
+    }
+    resolved.to_string()
+}
+
 async fn execute_rule_api_request(
     rule: &AnimeRule,
     request: &ApiRequestConfig,
-    substitutions: &BTreeMap<&str, String>,
+    substitutions: &RuleVariables,
 ) -> Result<serde_json::Value, String> {
-    let url = substitute_rule_variables(&request.url, substitutions);
-    let mut builder = match request.method.to_ascii_uppercase().as_str() {
-        "GET" => shared_client().get(url),
-        "POST" => shared_client().post(url),
-        method => return Err(format!("unsupported API request method: {method}")),
+    let method = request.method.trim().to_ascii_uppercase();
+    if method != "GET" && method != "POST" {
+        return Err(format!("unsupported API request method: {method}"));
+    }
+    if request.url.trim().is_empty() {
+        return Err("API 请求 URL 不能为空".into());
+    }
+    let url = render_rule_template(request.url.trim(), substitutions, true)?;
+    let parsed = url::Url::parse(&url).map_err(|error| format!("API 请求 URL 无效: {error}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return Err(format!("API 请求 URL 无效: {url}"));
+    }
+    let mut headers = reqwest::header::HeaderMap::new();
+    for (name, value) in &request.headers {
+        let name = render_rule_template(name, substitutions, false)?;
+        let value = render_rule_template(value, substitutions, false)?;
+        let name = reqwest::header::HeaderName::from_bytes(name.as_bytes())
+            .map_err(|error| format!("无效的 API 请求头 {name}: {error}"))?;
+        let value = reqwest::header::HeaderValue::from_str(&value)
+            .map_err(|error| format!("无效的 API 请求头值 {name}: {error}"))?;
+        headers.insert(name, value);
+    }
+    if !rule.user_agent.is_empty() && !headers.contains_key(reqwest::header::USER_AGENT) {
+        let value = reqwest::header::HeaderValue::from_str(&rule.user_agent)
+            .map_err(|error| format!("无效的 User-Agent: {error}"))?;
+        headers.insert(reqwest::header::USER_AGENT, value);
+    }
+    if !rule.referer.is_empty() && !headers.contains_key(reqwest::header::REFERER) {
+        let value = reqwest::header::HeaderValue::from_str(&rule.referer)
+            .map_err(|error| format!("无效的 Referer: {error}"))?;
+        headers.insert(reqwest::header::REFERER, value);
+    }
+    let mut builder = match method.as_str() {
+        "GET" => shared_client().get(&url),
+        _ => shared_client().post(&url),
     };
+    builder = builder.headers(headers);
     let mut query = Vec::<(String, String)>::new();
     for (name, value) in &request.query {
-        query.push((
-            name.clone(),
-            substitute_rule_variables(&json_value_text(value), substitutions),
-        ));
+        let name = render_rule_template(name, substitutions, false)?;
+        let value = render_rule_value(value, substitutions)?;
+        query.push((name, json_value_text(&value)));
     }
     if !query.is_empty() {
-        builder = query_or_form(builder, &request.method, &query);
+        builder = builder.query(&query);
     }
-    if !rule.referer.is_empty() {
-        builder = builder.header(reqwest::header::REFERER, &rule.referer);
-    }
-    if !rule.user_agent.is_empty() {
-        builder = builder.header(reqwest::header::USER_AGENT, &rule.user_agent);
+    let body_type = request.body_type.trim().to_ascii_lowercase();
+    if method == "POST" && !body_type.is_empty() && body_type != "none" {
+        let raw_body = request.body.as_ref().ok_or("API POST 请求缺少 body")?;
+        let body = render_rule_value(raw_body, substitutions)?;
+        match body_type.as_str() {
+            "json" => builder = builder.json(&body),
+            "form" => {
+                let object = body.as_object().ok_or("API form 请求的 body 必须是对象")?;
+                let pairs: Vec<(String, String)> = object
+                    .iter()
+                    .map(|(key, value)| (key.clone(), json_value_text(value)))
+                    .collect();
+                builder = builder.form(&pairs);
+            }
+            other => return Err(format!("unsupported API body type: {other}")),
+        }
     }
     let response = builder
         .send()
@@ -667,49 +931,6 @@ async fn execute_rule_api_request(
         .map_err(|error| format!("API source JSON is invalid: {error}"))
 }
 
-fn query_or_form(
-    builder: reqwest::RequestBuilder,
-    method: &str,
-    values: &[(String, String)],
-) -> reqwest::RequestBuilder {
-    if method.eq_ignore_ascii_case("POST") {
-        builder.form(values)
-    } else {
-        builder.query(values)
-    }
-}
-
-fn build_episode_page_url(
-    page: &EpisodePageConfig,
-    variables: &BTreeMap<&str, String>,
-    road_index: usize,
-    episode_index: usize,
-) -> Result<String, String> {
-    let mut substitutions = variables.clone();
-    substitutions.insert("roadIndex", road_index.to_string());
-    substitutions.insert("episodeIndex", episode_index.to_string());
-    let base = substitute_rule_variables(&page.url, &substitutions);
-    let mut url = url::Url::parse(&base).map_err(|error| error.to_string())?;
-    {
-        let mut pairs = url.query_pairs_mut();
-        for (name, value) in &page.query {
-            pairs.append_pair(
-                name,
-                &substitute_rule_variables(&json_value_text(value), &substitutions),
-            );
-        }
-    }
-    Ok(url.to_string())
-}
-
-fn substitute_rule_variables(input: &str, variables: &BTreeMap<&str, String>) -> String {
-    variables
-        .iter()
-        .fold(input.to_string(), |value, (name, replacement)| {
-            value.replace(&format!("@{name}"), replacement)
-        })
-}
-
 fn json_value_text(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::String(value) => value.clone(),
@@ -718,51 +939,231 @@ fn json_value_text(value: &serde_json::Value) -> String {
     }
 }
 
+fn render_rule_template(
+    input: &str,
+    variables: &RuleVariables,
+    encode: bool,
+) -> Result<String, String> {
+    let mut rendered = String::with_capacity(input.len());
+    let mut index = 0;
+    while index < input.len() {
+        let ch = input[index..].chars().next().unwrap_or_default();
+        if ch == '@' {
+            let previous = input[..index].chars().next_back();
+            let blocked =
+                previous.is_some_and(|value| value.is_ascii_alphanumeric() || value == '_');
+            let mut end = index + ch.len_utf8();
+            if !blocked {
+                if let Some(next) = input[end..].chars().next() {
+                    if next.is_ascii_alphabetic() || next == '_' {
+                        end += next.len_utf8();
+                        while let Some(next) = input[end..].chars().next() {
+                            if next.is_ascii_alphanumeric() || next == '_' {
+                                end += next.len_utf8();
+                            } else {
+                                break;
+                            }
+                        }
+                        let name = &input[index + 1..end];
+                        let value = variables
+                            .get(name)
+                            .ok_or_else(|| format!("缺少模板变量 @{name}"))?;
+                        let value = json_value_text(value);
+                        if encode {
+                            rendered.push_str(&urlencoding::encode(&value));
+                        } else {
+                            rendered.push_str(&value);
+                        }
+                        index = end;
+                        continue;
+                    }
+                }
+            }
+        }
+        rendered.push(ch);
+        index += ch.len_utf8();
+    }
+    Ok(rendered)
+}
+
+fn render_rule_value(
+    value: &serde_json::Value,
+    variables: &RuleVariables,
+) -> Result<serde_json::Value, String> {
+    match value {
+        serde_json::Value::String(text) => {
+            if let Some(name) = text.strip_prefix('@') {
+                let mut chars = name.chars();
+                if chars
+                    .next()
+                    .is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_')
+                    && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+                {
+                    return variables
+                        .get(name)
+                        .cloned()
+                        .ok_or_else(|| format!("缺少模板变量 @{name}"));
+                }
+            }
+            Ok(serde_json::Value::String(render_rule_template(
+                text, variables, false,
+            )?))
+        }
+        serde_json::Value::Array(items) => Ok(serde_json::Value::Array(
+            items
+                .iter()
+                .map(|item| render_rule_value(item, variables))
+                .collect::<Result<Vec<_>, _>>()?,
+        )),
+        serde_json::Value::Object(object) => {
+            let mut rendered = serde_json::Map::new();
+            for (key, item) in object {
+                rendered.insert(key.clone(), render_rule_value(item, variables)?);
+            }
+            Ok(serde_json::Value::Object(rendered))
+        }
+        other => Ok(other.clone()),
+    }
+}
+
 fn json_path_scalar(value: &serde_json::Value, path: &str) -> Option<String> {
     select_json_path(value, path)
         .ok()?
         .first()
-        .map(|value| json_value_text(value))
+        .map(|value| json_value_text(value).trim().to_string())
 }
 
 fn select_json_path<'a>(
     value: &'a serde_json::Value,
     path: &str,
 ) -> Result<Vec<&'a serde_json::Value>, String> {
-    let path = path.trim();
-    if path.is_empty() || path == "$" {
-        return Ok(vec![value]);
-    }
+    let tokens = parse_json_path(path)?;
     let mut current = vec![value];
-    for raw_segment in path
-        .strip_prefix("$.")
-        .or_else(|| path.strip_prefix('.'))
-        .unwrap_or(path)
-        .split('.')
-    {
-        let (name, expand_array) = raw_segment
-            .strip_suffix("[*]")
-            .map(|name| (name, true))
-            .unwrap_or((raw_segment, false));
-        if name.is_empty() {
-            return Err(format!("invalid JSON path: {path}"));
-        }
+    for token in tokens {
         let mut next = Vec::new();
         for candidate in current {
-            let Some(child) = candidate.get(name) else {
-                continue;
-            };
-            if expand_array {
-                if let Some(values) = child.as_array() {
-                    next.extend(values);
+            match &token {
+                JsonPathToken::Key(name) => {
+                    if let Some(child) = candidate.as_object().and_then(|object| object.get(name)) {
+                        next.push(child);
+                    }
                 }
-            } else {
-                next.push(child);
+                JsonPathToken::Index(index) => {
+                    if let Some(child) = candidate.as_array().and_then(|items| items.get(*index)) {
+                        next.push(child);
+                    }
+                }
+                JsonPathToken::Wildcard => match candidate {
+                    serde_json::Value::Array(items) => next.extend(items),
+                    serde_json::Value::Object(object) => next.extend(object.values()),
+                    _ => {}
+                },
             }
         }
         current = next;
     }
     Ok(current)
+}
+
+enum JsonPathToken {
+    Key(String),
+    Index(usize),
+    Wildcard,
+}
+
+fn parse_json_path(path: &str) -> Result<Vec<JsonPathToken>, String> {
+    let path = path.trim();
+    if path.is_empty() || path == "$" {
+        return Ok(Vec::new());
+    }
+    let invalid = || format!("invalid JSON path: {path}");
+    let bytes = path.as_bytes();
+    if bytes.first() != Some(&b'$') {
+        return Err(invalid());
+    }
+    let mut index = 1;
+    let mut tokens = Vec::new();
+    while index < bytes.len() {
+        match bytes[index] {
+            b'.' => {
+                index += 1;
+                if bytes.get(index) == Some(&b'*') {
+                    tokens.push(JsonPathToken::Wildcard);
+                    index += 1;
+                    continue;
+                }
+                let start = index;
+                while index < bytes.len() && bytes[index] != b'.' && bytes[index] != b'[' {
+                    index += 1;
+                }
+                if start == index {
+                    return Err(invalid());
+                }
+                tokens.push(JsonPathToken::Key(path[start..index].trim().to_string()));
+                if matches!(tokens.last(), Some(JsonPathToken::Key(name)) if name.is_empty()) {
+                    return Err(invalid());
+                }
+            }
+            b'[' => {
+                index += 1;
+                let start = index;
+                let mut quote = None;
+                let mut escaped = false;
+                while index < bytes.len() {
+                    let byte = bytes[index];
+                    if escaped {
+                        escaped = false;
+                    } else if byte == b'\\' && quote.is_some() {
+                        escaped = true;
+                    } else if let Some(active) = quote {
+                        if byte == active {
+                            quote = None;
+                        }
+                    } else if byte == b'\'' || byte == b'"' {
+                        quote = Some(byte);
+                    } else if byte == b']' {
+                        break;
+                    }
+                    index += 1;
+                }
+                if index >= bytes.len() {
+                    return Err(invalid());
+                }
+                let content = path[start..index].trim();
+                index += 1;
+                if content == "*" {
+                    tokens.push(JsonPathToken::Wildcard);
+                    continue;
+                }
+                if content.len() >= 2
+                    && (content.starts_with('\'') || content.starts_with('"'))
+                    && content.ends_with(content.chars().next().unwrap_or_default())
+                {
+                    let quote = content.chars().next().unwrap_or_default();
+                    let inner = &content[quote.len_utf8()..content.len() - quote.len_utf8()];
+                    if inner.contains(quote) {
+                        return Err(invalid());
+                    }
+                    let mut key = String::new();
+                    let mut chars = inner.chars();
+                    while let Some(ch) = chars.next() {
+                        if ch == '\\' {
+                            let escaped = chars.next().ok_or_else(invalid)?;
+                            key.push(escaped);
+                        } else {
+                            key.push(ch);
+                        }
+                    }
+                    tokens.push(JsonPathToken::Key(key));
+                    continue;
+                }
+                let number = content.parse::<usize>().map_err(|_| invalid())?;
+                tokens.push(JsonPathToken::Index(number));
+            }
+            _ => return Err(invalid()),
+        }
+    }
+    Ok(tokens)
 }
 
 pub fn build_full_url(rule: &AnimeRule, url: &str) -> String {
@@ -1099,18 +1500,71 @@ mod tests {
         );
         assert_eq!(json_path_scalar(values[0], "$.id").as_deref(), Some("7"));
 
-        let page = rule
-            .chapter_api_config
-            .as_ref()
-            .and_then(|config| config.episode_page.as_ref())
-            .unwrap();
-        let variables = BTreeMap::from([("slug", "fixture-slug".to_string())]);
-        let url = build_episode_page_url(page, &variables, 1, 3).unwrap();
+        let config = rule.chapter_api_config.as_ref().unwrap();
+        let variables = BTreeMap::from([(
+            "slug".to_string(),
+            serde_json::Value::String("fixture slug".to_string()),
+        )]);
+        let url = resolve_episode_url(config, &variables, "", 1, 3, &rule.base_url).unwrap();
         let parsed = url::Url::parse(&url).unwrap();
-        assert_eq!(parsed.path(), "/video/fixture-slug/play");
+        assert_eq!(parsed.path(), "/video/fixture%20slug/play");
         let query = parsed.query_pairs().collect::<BTreeMap<_, _>>();
         assert_eq!(query.get("source").map(|value| value.as_ref()), Some("1"));
         assert_eq!(query.get("episode").map(|value| value.as_ref()), Some("3"));
+    }
+
+    #[test]
+    fn api_rule_json_paths_support_indexes_wildcards_and_quoted_keys() {
+        let body = serde_json::json!({
+            "data": {
+                "items": [{"title": "A", "weird.key": "quoted"}, {"title": "B"}],
+                "map": {"x": 1, "y": 2}
+            }
+        });
+        let titles = select_json_path(&body, "$.data.items[*].title").unwrap();
+        assert_eq!(
+            titles
+                .iter()
+                .map(|value| json_value_text(value))
+                .collect::<Vec<_>>(),
+            vec!["A", "B"]
+        );
+        assert_eq!(
+            json_path_scalar(&body, "$['data'].items[0]['weird.key']").as_deref(),
+            Some("quoted")
+        );
+        assert_eq!(json_path_scalar(&body, "$.data.items[1].missing"), None);
+        assert_eq!(select_json_path(&body, "$.data.map.*").unwrap().len(), 2);
+        assert!(select_json_path(&body, "data.items").is_err());
+    }
+
+    #[test]
+    fn api_rule_templates_preserve_json_types_and_encode_where_required() {
+        let variables = BTreeMap::from([
+            ("keyword".to_string(), serde_json::Value::from("海贼 王")),
+            ("page".to_string(), serde_json::Value::from(2)),
+            ("raw".to_string(), serde_json::Value::from("a/b&c")),
+        ]);
+        assert_eq!(
+            render_rule_template("search?q=@keyword&page=@page", &variables, true).unwrap(),
+            "search?q=%E6%B5%B7%E8%B4%BC%20%E7%8E%8B&page=2"
+        );
+        assert_eq!(
+            render_rule_template("mail a@keyword and @unknown_ok", &variables, false).unwrap_err(),
+            "缺少模板变量 @unknown_ok"
+        );
+        assert_eq!(
+            render_rule_template("x=a@keyword", &variables, false).unwrap(),
+            "x=a@keyword"
+        );
+        assert_eq!(
+            render_rule_value(
+                &serde_json::json!({"page": "@page", "text": "q=@raw"}),
+                &variables
+            )
+            .unwrap(),
+            serde_json::json!({"page": 2, "text": "q=a/b&c"})
+        );
     }
 
     #[test]

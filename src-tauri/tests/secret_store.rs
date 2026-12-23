@@ -93,6 +93,9 @@ fn whitelist_accepts_only_fixed_secret_kinds() {
         ("steam_api_key", SecretKind::SteamApiKey),
         ("bangumi_token", SecretKind::BangumiToken),
         ("picacg_token", SecretKind::PicacgToken),
+        ("webdav_password", SecretKind::WebdavPassword),
+        ("vndb_token", SecretKind::VndbToken),
+        ("s3_secret_key", SecretKind::S3SecretKey),
         ("runtime_connector_token", SecretKind::RuntimeConnectorToken),
     ];
 
@@ -164,6 +167,49 @@ fn ai_secrets_require_origin_and_do_not_cross_origins() {
             .get(kind, Some("https://other.example.com/v1/chat"))
             .expect("other origin get"),
         None
+    );
+}
+
+#[test]
+fn s3_secret_key_requires_origin_and_vndb_token_is_global() {
+    let (store, backend) = memory_store();
+
+    assert_eq!(
+        store
+            .set(SecretKind::S3SecretKey, None, "s3-secret")
+            .unwrap_err(),
+        SecretStoreError::InvalidOrigin
+    );
+    store
+        .set(
+            SecretKind::S3SecretKey,
+            Some("https://r2.example.com/bucket/prefix"),
+            "r2-secret",
+        )
+        .expect("set s3 origin");
+    assert_eq!(
+        store
+            .get(
+                SecretKind::S3SecretKey,
+                Some("https://r2.example.com/other")
+            )
+            .expect("get normalized s3 origin"),
+        Some("r2-secret".to_owned())
+    );
+    assert_eq!(
+        store
+            .get(SecretKind::S3SecretKey, Some("https://minio.example.com"))
+            .expect("get distinct s3 origin"),
+        None
+    );
+
+    store
+        .set(SecretKind::VndbToken, None, "vndb-secret")
+        .expect("set global vndb token");
+    assert_eq!(backend.last_key().1, "v1:vndb_token:global");
+    assert_eq!(
+        store.get(SecretKind::VndbToken, None).expect("get vndb"),
+        Some("vndb-secret".to_owned())
     );
 }
 

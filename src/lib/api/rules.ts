@@ -300,3 +300,42 @@ export interface KazumiImportResult {
 export function importKazumiRules(force = false): Promise<KazumiImportResult> {
   return invokeCmd<KazumiImportResult>("anime_import_kazumi_rules", { force });
 }
+
+// ── 外部规则统一导入（MoePlay 原生 JSON / Legado-Lite JSON / Mangayomi JS）──
+
+export type ExternalRuleFormat = "native" | "legado" | "mangayomi";
+
+export interface ExternalRuleImportedItem {
+  id: string;
+  name: string;
+  contentType: ContentType;
+  baseUrl: string;
+}
+
+export interface ExternalRuleSkippedItem {
+  index: number;
+  name?: string | null;
+  reason: string;
+}
+
+export interface ExternalRuleImportReport {
+  detectedFormat: ExternalRuleFormat;
+  imported: ExternalRuleImportedItem[];
+  skipped: ExternalRuleSkippedItem[];
+  probeResults: HealthProbeResult[];
+}
+
+export function importExternalRules(
+  payload: string,
+  filenameHint?: string,
+): Promise<ExternalRuleImportReport> {
+  return invokeCmd<ExternalRuleImportReport>("rules_import_external", {
+    payload,
+    filenameHint: filenameHint ?? null,
+  }).then((report) => {
+    if (report.imported.length > 0) {
+      void refreshLoadedRules().catch(() => {});
+    }
+    return report;
+  });
+}

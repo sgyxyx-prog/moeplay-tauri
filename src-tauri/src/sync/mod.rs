@@ -16,7 +16,9 @@
 //! - 凭据只存 keyring，配置表/日志绝不出现密码。
 
 pub mod keyring_store;
+pub mod ludusavi;
 pub mod merge;
+pub mod s3_provider;
 pub mod saves;
 pub mod webdav;
 

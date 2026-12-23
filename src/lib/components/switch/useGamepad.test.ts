@@ -5,6 +5,13 @@ import {
   type GamepadLike,
 } from "../../actions/a11y/gamepadFocus";
 import { attachGamepad } from "./useGamepad.svelte";
+import {
+  SCENE_PALETTES,
+  contrastRatio,
+  ensureReadableAccent,
+  fallbackScenePalette,
+  paletteToScenePalette,
+} from "../BigPicturePage.svelte";
 
 class IdleClock implements GamepadClock {
   now() { return 0; }
@@ -95,5 +102,64 @@ describe("attachGamepad compatibility", () => {
     runtime.poll(4);
     expect(background).toHaveBeenCalledOnce();
     detachBackground();
+  });
+});
+
+function hexToRgb(hex: string) {
+  const clean = hex.replace("#", "");
+  return {
+    r: parseInt(clean.slice(0, 2), 16),
+    g: parseInt(clean.slice(2, 4), 16),
+    b: parseInt(clean.slice(4, 6), 16),
+  };
+}
+
+describe("Big Picture dynamic palette helpers", () => {
+  it("wraps safely into curated fallback SCENE_PALETTES", () => {
+    expect(fallbackScenePalette(0)).toEqual(SCENE_PALETTES[0]);
+    expect(fallbackScenePalette(SCENE_PALETTES.length + 2)).toEqual(SCENE_PALETTES[2]);
+    expect(fallbackScenePalette(-1)).toEqual(SCENE_PALETTES[SCENE_PALETTES.length - 1]);
+    expect(fallbackScenePalette(Number.NaN).source).toBe("fallback");
+  });
+
+  it("falls back to curated palettes when extracted palette is missing or not from media", () => {
+    expect(paletteToScenePalette(null, 1)).toEqual(SCENE_PALETTES[1]);
+    expect(
+      paletteToScenePalette(
+        {
+          primary: { r: 20, g: 30, b: 40 },
+          secondary: { r: 50, g: 60, b: 70 },
+          accent: { r: 10, g: 20, b: 30 },
+          surface: { r: 8, g: 9, b: 12 },
+          foreground: { r: 245, g: 245, b: 245 },
+          isDark: true,
+          source: "fallback",
+        },
+        3,
+      ),
+    ).toEqual(SCENE_PALETTES[3]);
+  });
+
+  it("lifts dark extracted accents to maintain readable contrast on stage and action pills", () => {
+    const stageBg = { r: 8, g: 9, b: 12 };
+    const lifted = ensureReadableAccent({ r: 18, g: 24, b: 56 }, stageBg);
+    expect(contrastRatio(lifted, stageBg)).toBeGreaterThanOrEqual(4.5);
+
+    const resolved = paletteToScenePalette(
+      {
+        primary: { r: 18, g: 24, b: 56 },
+        secondary: { r: 44, g: 52, b: 92 },
+        accent: { r: 18, g: 24, b: 56 },
+        surface: stageBg,
+        foreground: { r: 248, g: 246, b: 240 },
+        isDark: true,
+        source: "media",
+      },
+      0,
+    );
+
+    expect(resolved.source).toBe("media");
+    expect(contrastRatio(hexToRgb(resolved.accent), stageBg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(hexToRgb(resolved.accent), hexToRgb(resolved.onAccent))).toBeGreaterThanOrEqual(4.5);
   });
 });

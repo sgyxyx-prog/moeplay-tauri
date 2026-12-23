@@ -24,6 +24,8 @@ pub enum SecretKind {
     BangumiToken,
     PicacgToken,
     WebdavPassword,
+    VndbToken,
+    S3SecretKey,
     RuntimeConnectorToken,
 }
 
@@ -35,12 +37,14 @@ impl SecretKind {
             Self::BangumiToken => "bangumi_token",
             Self::PicacgToken => "picacg_token",
             Self::WebdavPassword => "webdav_password",
+            Self::VndbToken => "vndb_token",
+            Self::S3SecretKey => "s3_secret_key",
             Self::RuntimeConnectorToken => "runtime_connector_token",
         }
     }
 
     fn requires_origin(self) -> bool {
-        matches!(self, Self::AiApiKey)
+        matches!(self, Self::AiApiKey | Self::S3SecretKey)
     }
 }
 

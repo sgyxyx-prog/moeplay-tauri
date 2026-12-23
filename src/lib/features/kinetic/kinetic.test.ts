@@ -203,18 +203,19 @@ describe("质量分级", () => {
   });
 });
 
-describe("three 懒加载与设置页接线（源码契约）", () => {
+describe("KineticScene 懒加载与轻量 Canvas 2D 契约（源码契约）", () => {
   const readSource = (relative: string) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
-  it("three 仅经动态 import 进入独立 chunk", () => {
+  it("KineticScene 仅经动态 import 进入独立 chunk 且不引入 three", () => {
     const stageSource = readSource("./KineticStage.svelte");
     expect(stageSource).toMatch(/import\(\s*["']\.\/webgl\/KineticScene["']\s*\)/);
     expect(stageSource).not.toMatch(/from\s+["']three["']/);
 
     const sceneSource = readSource("./webgl/KineticScene.ts");
-    expect(sceneSource).toMatch(/from\s+["']three["']/);
+    expect(sceneSource).not.toMatch(/from\s+["']three["']/);
+    expect(sceneSource).toContain("getContext(\"2d\"");
 
-    // 静态入口（barrel）不得触达 WebGL 场景，避免 three 进入主 chunk。
+    // 静态入口（barrel）不得触达场景实现，避免进入主 chunk。
     const indexSource = readSource("./index.ts");
     expect(indexSource).not.toContain("KineticScene");
   });

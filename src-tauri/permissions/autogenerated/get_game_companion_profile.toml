@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-game-companion-profile"
+description = "Enables the get_game_companion_profile command without any pre-configured scope."
+commands.allow = ["get_game_companion_profile"]
+
+[[permission]]
+identifier = "deny-get-game-companion-profile"
+description = "Denies the get_game_companion_profile command without any pre-configured scope."
+commands.deny = ["get_game_companion_profile"]

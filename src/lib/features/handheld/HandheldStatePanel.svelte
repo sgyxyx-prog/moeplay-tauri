@@ -1,5 +1,5 @@
 <script lang="ts">
-  import mascot from "../../assets/handheld/mascot-anime.png";
+  import mascot from "../../assets/handheld/mascot-anime.webp";
   import type { HandheldStateModel } from "./mediaTypes";
 
   interface Props extends HandheldStateModel {

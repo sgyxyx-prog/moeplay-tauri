@@ -1,32 +1,13 @@
-mod ai {
-    pub mod change_set {
-        pub use moeplay_lib::ai::change_set::*;
-    }
-    pub mod contracts {
-        pub use moeplay_lib::ai::contracts::*;
-    }
-}
-mod db {
-    pub use moeplay_lib::db::*;
-}
-mod models {
-    pub use moeplay_lib::models::*;
-}
-
-#[allow(unused_imports)]
-#[path = "../src/services/ai_changes/mod.rs"]
-mod ai_changes;
-
-use ai_changes::{
-    AiChangeProvenance, AiChangesApplyStatus, AiChangesErrorCode, AiChangesService,
-    AiChangesUndoStatus, ApplyAiChangesRequest, PreviewAiChangesRequest, UndoAiChangesRequest,
-};
 use moeplay_lib::ai::{
     build_library_change_set_preview, validate_library_cleanup, LibraryCleanupInput,
     LibraryGameContext,
 };
 use moeplay_lib::db::Database;
 use moeplay_lib::models::Game;
+use moeplay_lib::services::ai_changes::{
+    AiChangeProvenance, AiChangesApplyStatus, AiChangesErrorCode, AiChangesService,
+    AiChangesUndoStatus, ApplyAiChangesRequest, PreviewAiChangesRequest, UndoAiChangesRequest,
+};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

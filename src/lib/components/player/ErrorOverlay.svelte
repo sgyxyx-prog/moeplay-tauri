@@ -17,6 +17,13 @@
   let { error, retryCount, onRetry, onSwitchSource, onCopyLog, onClose }: Props = $props();
 
   let switchBtn = $state<HTMLButtonElement | null>(null);
+  // A rule may return an entire JSON document when parsing fails. Keep the
+  // readable part in the compact dialog and leave the full payload in the log.
+  const detailPreview = $derived.by(() => {
+    const detail = error.detail?.trim() ?? "";
+    if (detail.length <= 280) return detail;
+    return `${detail.slice(0, 279).trimEnd()}…`;
+  });
 
   // PARSE_EMPTY / HTTP_FORBIDDEN 这类「建议切换源」的错误，默认聚焦「切换源」主按钮
   onMount(() => {
@@ -45,8 +52,11 @@
       {error.kind}
       {#if error.httpStatus !== undefined} · HTTP {error.httpStatus}{/if}
     </p>
-    {#if error.detail}
-      <p class="player-error-overlay__detail">{error.detail}</p>
+    {#if detailPreview}
+      <p class="player-error-overlay__detail" data-testid="player-error-detail">{detailPreview}</p>
+      {#if detailPreview.length < (error.detail?.trim().length ?? 0)}
+        <p class="player-error-overlay__truncated">错误详情较长，已截断；可点击“复制日志”查看完整内容。</p>
+      {/if}
     {/if}
     <div class="player-error-overlay__actions">
       <button type="button" class="player-error-overlay__btn" onclick={onRetry}>
@@ -132,6 +142,14 @@
     font-size: 12px;
     line-height: 1.5;
     word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+  .player-error-overlay__truncated {
+    max-width: 34rem;
+    margin: -2px 0 0;
+    color: var(--text-muted, #9aa3b2);
+    font-size: 11px;
+    line-height: 1.45;
   }
   .player-error-overlay__actions {
     display: flex;

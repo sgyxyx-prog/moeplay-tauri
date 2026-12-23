@@ -520,6 +520,10 @@ pub async fn check_and_update_with(
     check_and_update_with_key(client, base, app_data, force, &key).await
 }
 
+fn is_http_404(err: &UpdateError) -> bool {
+    matches!(err, UpdateError::Network(msg) if msg.contains(" -> 404 ") || msg.ends_with(" -> 404"))
+}
+
 /// 校验密钥可注入的检查链路核心（测试注入测试密钥，私钥不进入仓库，spec §8）。
 /// 生产路径经 [`check_and_update_with`] 传入内嵌公钥；其余逻辑完全一致。
 async fn check_and_update_with_key(
@@ -549,7 +553,11 @@ async fn check_and_update_with_key(
     let remote = match fetch_remote_package(client, base).await {
         Ok(p) => p,
         Err(e) => {
-            tracing::warn!("规则包拉取失败，继续使用本地规则: {e}");
+            if is_http_404(&e) {
+                tracing::debug!("远端规则包未托管（404），继续使用本地规则: {e}");
+            } else {
+                tracing::warn!("规则包拉取失败，继续使用本地规则: {e}");
+            }
             let _ = save_last_check_at(app_data, now);
             return Ok(UpdateOutcome::fallback(
                 meta.package_version,
@@ -705,11 +713,10 @@ pub fn rules_meta_info(app: &AppHandle) -> Result<RulesMetaInfo, String> {
 // ── 工具函数 ──────────────────────────────────────────────────────────────
 
 fn build_client() -> Result<reqwest::Client, UpdateError> {
-    reqwest::Client::builder()
-        .user_agent(concat!("moeplay/", env!("CARGO_PKG_VERSION")))
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|e| UpdateError::Network(e.to_string()))
+    Ok(crate::http_client::build_reqwest_client(
+        30,
+        crate::http_client::app_user_agent(),
+    ))
 }
 
 fn load_rules_meta(app_data: &Path) -> RulesMetaFile {
@@ -1098,6 +1105,45 @@ mod tests {
             outcome.status,
             UpdateStatus::FallbackCached { .. }
         ));
+    }
+
+    #[tokio::test]
+    async fn network_404_falls_back_and_saves_last_check_at() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/rules-package.json"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+        let key = test_key();
+        let app_data = tempfile::tempdir().unwrap();
+        let outcome = check_and_update_with_key(
+            &http_client(),
+            &server.uri(),
+            app_data.path(),
+            true,
+            &key.verifying_key(),
+        )
+        .await
+        .expect("404 应静默回退本地规则");
+        match outcome.status {
+            UpdateStatus::FallbackCached { reason } => {
+                assert!(reason.contains("404"), "回退原因应包含 404: {reason}");
+            }
+            other => panic!("期望 FallbackCached，得到 {other:?}"),
+        }
+        let meta = load_rules_meta(app_data.path());
+        assert!(
+            meta.last_check_at.is_some(),
+            "404 也应记录 lastCheckAt 节流时间戳"
+        );
+        assert!(is_http_404(&UpdateError::Network(
+            "GET https://example.com/rules-package.json -> 404 Not Found".into()
+        )));
+        assert!(!is_http_404(&UpdateError::Network(
+            "GET https://example.com/404/rules-package.json -> 500 Internal Server Error".into()
+        )));
+        assert!(!is_http_404(&UpdateError::InvalidSignature));
     }
 
     // ── 测试 7：24h 节流内 force=false → 不发起任何 HTTP 请求 ─────────────────

@@ -111,18 +111,18 @@
 
   const lanes = $derived.by<HubLane[]>(() => {
     const result: HubLane[] = [];
-    if (history.length) result.push({ id: "continue", kicker: "CONTINUE", title: "继续观看", hint: "A 打开 · ← → 浏览", items: history.map(historyItem) });
+    if (history.length) result.push({ id: "continue", kicker: "继续", title: "继续观看", hint: "A 打开 · ← → 浏览", items: history.map(historyItem) });
     if (currentTab === "calendar") {
       const calendarItems = (animeStore.calendar ?? []).flatMap((day) => day.items.map((item) => subjectItem(item, `calendar:${day.weekday}`))).slice(0, 24);
-      if (calendarItems.length) result.push({ id: "calendar", kicker: "SCHEDULE", title: "一周放送", hint: "选择节目查看详情", items: calendarItems });
+      if (calendarItems.length) result.push({ id: "calendar", kicker: "排期", title: "一周放送", hint: "选择节目查看详情", items: calendarItems });
     } else {
-      if (today.length) result.push({ id: "today", kicker: "TODAY", title: "今日放送", hint: "本地时间表", items: today.slice(0, 12).map((item) => subjectItem(item, "today")) });
-      if (animeStore.recTrending.length) result.push({ id: "trending", kicker: "HOT", title: "热门节目", hint: "Bangumi 热度", items: animeStore.recTrending.slice(0, 12).map((item) => subjectItem(item, "hot")) });
-      if (animeStore.recSeasonal.length) result.push({ id: "seasonal", kicker: "SEASON", title: "本季新番", hint: "正在播出", items: animeStore.recSeasonal.slice(0, 12).map((item) => subjectItem(item, "season")) });
-      if (animeStore.recTopRated.length) result.push({ id: "top-rated", kicker: "RANK", title: "高分节目", hint: "评分优先", items: animeStore.recTopRated.slice(0, 12).map((item) => subjectItem(item, "rank")) });
+      if (today.length) result.push({ id: "today", kicker: "今日", title: "今日放送", hint: "本地时间表", items: today.slice(0, 12).map((item) => subjectItem(item, "today")) });
+      if (animeStore.recTrending.length) result.push({ id: "trending", kicker: "热度", title: "热门节目", hint: "Bangumi 热度", items: animeStore.recTrending.slice(0, 12).map((item) => subjectItem(item, "hot")) });
+      if (animeStore.recSeasonal.length) result.push({ id: "seasonal", kicker: "新番", title: "本季新番", hint: "正在播出", items: animeStore.recSeasonal.slice(0, 12).map((item) => subjectItem(item, "season")) });
+      if (animeStore.recTopRated.length) result.push({ id: "top-rated", kicker: "高分", title: "高分节目", hint: "评分优先", items: animeStore.recTopRated.slice(0, 12).map((item) => subjectItem(item, "rank")) });
     }
-    if (currentTab === "my" && following.length) result.push({ id: "following", kicker: "FOLLOWING", title: "追番更新", hint: `${followingStore.pendingCount} 条待处理`, items: following.map(followingItem) });
-    if (currentTab === "my" && collection.length) result.push({ id: "collection", kicker: "LIBRARY", title: "我的收藏", hint: "追番档案", items: collection.map(collectionItem) });
+    if (currentTab === "my" && following.length) result.push({ id: "following", kicker: "追番", title: "追番更新", hint: `${followingStore.pendingCount} 条待处理`, items: following.map(followingItem) });
+    if (currentTab === "my" && collection.length) result.push({ id: "collection", kicker: "收藏", title: "我的收藏", hint: "追番档案", items: collection.map(collectionItem) });
     return result;
   });
 
@@ -305,7 +305,7 @@
 
   {#if animeStore.view === "search"}
     <section class="hah-search-view" aria-label="番剧搜索结果">
-      <div class="hah-view-heading"><span>SEARCH / {animeStore.searchKeyword}</span><button type="button" onclick={() => animeStore.goHome()}>返回推荐</button></div>
+      <div class="hah-view-heading"><span>搜索 · {animeStore.searchKeyword}</span><button type="button" onclick={() => animeStore.goHome()}>返回推荐</button></div>
       {#if animeStore.loading && searchResults.length === 0}
         <HandheldStatePanel state="loading" compact title="正在寻找节目" description="逐个检查可用来源，先返回的结果会优先显示。" />
       {:else if searchResults.length === 0}
@@ -335,12 +335,12 @@
     {/if}
     <section class="hah-lead" aria-labelledby="hah-lead-title">
       <div class="hah-lead-art" class:empty={!leadCover}>
-        {#if leadCover}<img src={leadCover} alt="" loading="eager" />{:else}<div><span>ANIME</span><b>PLAY<br />NEXT</b></div>{/if}
+        {#if leadCover}<img src={leadCover} alt="" loading="eager" />{:else}<div><span>番剧</span><b>即将<br />开播</b></div>{/if}
         <span class="hah-lead-art-shade"></span>
-        <span class="hah-lead-art-tag">MOEPLAY / ANIME</span>
+        <span class="hah-lead-art-tag">萌游番剧</span>
       </div>
       <div class="hah-lead-copy">
-        <span class="hah-eyebrow"><b>{lead?.kind === "history" ? "CONTINUE WATCHING" : "HANDHELD ANIME CENTER"}</b><i></i><small>横屏影院</small></span>
+        <span class="hah-eyebrow"><b>{lead?.kind === "history" ? "最近观看" : "番剧中心"}</b><i></i><small>横屏影院</small></span>
         <h1 id="hah-lead-title">{leadTitle}</h1>
         <p>{lead?.kind === "subject" ? (lead.subject.summary || "从节目详情、播放来源与剧集列表进入观看。") : "搜索、收藏和播放记录集中在同一个横屏入口，手柄和触控都能直接继续。"}</p>
         <div class="hah-lead-meta"><span>{leadMeta}</span>{#if history.length}<span>历史 {history.length} 条</span>{/if}{#if animeStore.rules.length}<span>来源 {animeStore.rules.length}</span>{/if}</div>
@@ -350,7 +350,7 @@
           <button type="button" onclick={onOpenProvider}><Icon name="layers" size={15} />多源工作台</button>
         </div>
       </div>
-      <aside class="hah-lead-status"><span>NOW / READY</span><strong>{String(history.length).padStart(2, "0")}</strong><small>WATCH RECORDS</small><i></i><small>↑ ↓ 切换轨道</small></aside>
+      <aside class="hah-lead-status"><span>观看记录</span><strong>{history.length}</strong><small>已记录条目</small><i></i><small>↑ ↓ 切换轨道</small></aside>
     </section>
 
     {#if lanes.length}
@@ -361,7 +361,7 @@
             <div class="hah-lane-track" bind:this={laneHosts[laneIndex]} role="listbox" aria-label={lane.title}>
               {#each lane.items as item, itemIndex (item.id)}
                 <button class="hah-card" class:focused={activeLane === laneIndex && activeIndex === itemIndex} type="button" role="option" aria-selected={activeLane === laneIndex && activeIndex === itemIndex} data-lane-index={itemIndex} onclick={(event) => activateItem(item, event.currentTarget)}>
-                  <span class="hah-card-art">{#if item.cover}<img src={item.cover} alt="" loading="lazy" />{:else}<span>{item.title.slice(0, 1)}</span>{/if}<i></i></span>
+                  <span class="hah-card-art">{#if item.cover}<img src={item.cover} alt="" loading="lazy" />{:else}<span>{item.title.slice(0, 1)}</span>{/if}</span>
                   <strong>{item.title}</strong>
                   <small>{item.meta || "番剧节目"}</small>
                 </button>
@@ -379,77 +379,79 @@
 </div>
 
 <style>
-  .handheld-anime-hub { --hah-accent: #ef6d86; --hah-line: rgba(255,255,255,.13); position: relative; display: flex; flex-direction: column; gap: 8px; height: 100%; min-height: 0; padding: 8px max(14px, env(safe-area-inset-left)) 8px max(14px, env(safe-area-inset-right)); overflow: hidden; color: #f6f1f2; background: linear-gradient(125deg, rgba(13, 12, 20, .84), rgba(25, 13, 23, .64)); }
+  .handheld-anime-hub { --hah-accent: var(--v2-color-accent, #c9b896); --hah-ink: var(--v2-color-text, #f0ede6); --hah-muted: var(--v2-color-text-secondary, #aba59b); --hah-dim: var(--v2-color-text-muted, #78736a); --hah-line: var(--v2-color-border, rgba(240,237,230,.12)); --hah-surface: var(--v2-color-surface, #121214); --hah-raised: var(--v2-color-surface-raised, #161619); position: relative; display: flex; flex-direction: column; gap: 10px; height: 100%; min-height: 0; padding: 8px max(14px, env(safe-area-inset-left)) 8px max(14px, env(safe-area-inset-right)); overflow: hidden; color: var(--hah-ink); background: var(--v2-color-canvas, #101012); }
   .hah-toolbar { display: flex; align-items: center; gap: 6px; min-height: 40px; flex: 0 0 auto; }
   .hah-tabs { display: flex; min-width: 0; gap: 4px; }
-  .hah-tabs button, .hah-tool, .hah-search button, .hah-view-heading button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; border: 1px solid var(--hah-line); background: rgba(255,255,255,.045); color: rgba(255,255,255,.65); font: 700 11px/1 var(--font-ui, system-ui); cursor: pointer; }
+  .hah-tabs button, .hah-tool, .hah-search button, .hah-view-heading button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; border: 1px solid var(--hah-line); border-radius: 2px; background: var(--hah-surface); color: var(--hah-muted); font: 600 11px/1 var(--v2-font-body, var(--font-ui, system-ui)); cursor: pointer; }
   .hah-tabs button { min-width: 72px; padding: 0 9px; }
-  .hah-tabs button.active { border-color: var(--hah-accent); background: rgba(239,109,134,.18); color: #fff; box-shadow: inset 0 -2px var(--hah-accent); }
-  .hah-tabs button b { min-width: 16px; padding: 3px 4px; border-radius: 4px; background: rgba(255,255,255,.1); color: #fff; font: 800 9px/1 var(--font-mono, monospace); }
-  .hah-search { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1; height: 38px; padding-left: 10px; border: 1px solid var(--hah-line); background: rgba(5,6,10,.55); color: rgba(255,255,255,.5); }
-  .hah-search input { min-width: 0; flex: 1; height: 100%; border: 0; outline: 0; background: transparent; color: #fff; font: 600 11px/1 var(--font-ui, system-ui); }
-  .hah-search input::placeholder { color: rgba(255,255,255,.4); }
-  .hah-search button { min-width: 54px; align-self: stretch; border-width: 0 0 0 1px; border-color: var(--hah-line); background: var(--hah-accent); color: #16090d; }
+  .hah-tabs button.active { border-color: var(--v2-color-border-strong, rgba(240,237,230,.26)); border-bottom: 2px solid var(--hah-accent); background: var(--hah-raised); color: var(--hah-ink); box-shadow: none; }
+  .hah-tabs button b { min-width: 16px; padding: 2px 5px; border-radius: 2px; background: rgba(240,237,230,.08); color: var(--hah-ink); font: 600 10px/1 var(--v2-font-body, var(--font-ui, system-ui)); font-variant-numeric: tabular-nums; }
+  .hah-search { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1; height: 38px; padding-left: 10px; border: 1px solid var(--hah-line); border-radius: 2px; background: #0b0b0c; color: var(--hah-dim); }
+  .hah-search input { min-width: 0; flex: 1; height: 100%; border: 0; outline: 0; background: transparent; color: var(--hah-ink); font: 500 11px/1 var(--v2-font-body, var(--font-ui, system-ui)); }
+  .hah-search input::placeholder { color: var(--hah-dim); }
+  .hah-search button { min-width: 54px; align-self: stretch; border-width: 0 0 0 1px; border-color: var(--hah-line); border-radius: 0; background: var(--hah-ink); color: #0b0b0c; font-weight: 700; }
   .hah-search button:disabled { opacity: .45; }
   .hah-tool { padding: 0 10px; white-space: nowrap; }
-  .hah-tool:hover, .hah-tabs button:hover, .hah-view-heading button:hover { border-color: var(--hah-accent); color: #fff; }
-  .hah-lead { display: grid; grid-template-columns: minmax(150px, 24%) minmax(0, 1fr) 112px; gap: 16px; min-height: 150px; flex: 0 0 min(42%, 178px); overflow: hidden; border: 1px solid var(--hah-line); background: linear-gradient(110deg, rgba(10,10,17,.88), rgba(68,25,42,.35)); box-shadow: 0 18px 40px rgba(0,0,0,.22); }
-  .hah-lead-art { position: relative; min-width: 0; overflow: hidden; background: linear-gradient(140deg, #3c1c2c, #0c0e15); }
-  .hah-lead-art img { width: 100%; height: 100%; display: block; object-fit: cover; object-position: center 25%; filter: saturate(.86) contrast(1.06); }
-  .hah-lead-art.empty div { display: grid; align-content: space-between; height: 100%; padding: 20px; color: rgba(255,255,255,.48); font: 700 9px/1 var(--font-mono, monospace); letter-spacing: .16em; }
-  .hah-lead-art.empty b { color: rgba(255,255,255,.2); font: 900 3.2rem/.8 var(--font-display, system-ui); letter-spacing: -.08em; }
-  .hah-lead-art-shade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(5,6,10,.06), rgba(5,6,10,.72)), linear-gradient(0deg, rgba(5,6,10,.65), transparent 64%); pointer-events: none; }
-  .hah-lead-art-tag { position: absolute; right: 10px; bottom: 9px; color: rgba(255,255,255,.72); font: 700 8px/1 var(--font-mono, monospace); letter-spacing: .11em; }
+  .hah-tool:hover, .hah-tabs button:hover, .hah-view-heading button:hover { border-color: var(--v2-color-border-strong, rgba(240,237,230,.26)); color: var(--hah-ink); }
+  .hah-lead { display: grid; grid-template-columns: minmax(150px, 24%) minmax(0, 1fr) 112px; gap: 16px; min-height: 150px; flex: 0 0 min(42%, 178px); overflow: hidden; border: 1px solid var(--hah-line); border-radius: 3px; background: var(--hah-surface); box-shadow: none; }
+  .hah-lead-art { position: relative; min-width: 0; overflow: hidden; background: var(--hah-raised); }
+  .hah-lead-art img { width: 100%; height: 100%; display: block; object-fit: cover; object-position: center 25%; filter: saturate(.92) contrast(1.04); }
+  .hah-lead-art.empty div { display: grid; align-content: space-between; height: 100%; padding: 20px; color: var(--hah-dim); font: 600 10px/1 var(--v2-font-body, var(--font-ui, system-ui)); letter-spacing: .04em; }
+  .hah-lead-art.empty b { color: rgba(240,237,230,.24); font: 700 2.6rem/.92 var(--v2-font-heading, var(--font-display, serif)); letter-spacing: -.02em; }
+  .hah-lead-art-shade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(11,11,12,.06), rgba(11,11,12,.68)), linear-gradient(0deg, rgba(11,11,12,.6), transparent 64%); pointer-events: none; }
+  .hah-lead-art-tag { position: absolute; right: 10px; bottom: 9px; color: var(--hah-muted); font: 500 10px/1 var(--v2-font-body, var(--font-ui, system-ui)); letter-spacing: .04em; }
   .hah-lead-copy { display: flex; min-width: 0; flex-direction: column; justify-content: center; gap: 8px; padding: 12px 0; }
-  .hah-eyebrow { display: flex; align-items: center; gap: 8px; color: var(--hah-accent); font: 800 9px/1 var(--font-mono, monospace); letter-spacing: .12em; }
-  .hah-eyebrow i { width: 22px; height: 1px; background: var(--hah-accent); }
-  .hah-eyebrow small { color: rgba(255,255,255,.45); letter-spacing: .05em; }
-  .hah-lead-copy h1 { max-width: 18ch; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 850 clamp(1.35rem, 3vw, 2.5rem)/1 var(--font-display, system-ui); letter-spacing: -.06em; }
-  .hah-lead-copy p { max-width: 56ch; margin: 0; overflow: hidden; color: rgba(255,255,255,.58); font-size: 11px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
-  .hah-lead-meta { display: flex; flex-wrap: wrap; gap: 6px; color: rgba(255,255,255,.55); font: 700 9px/1.25 var(--font-mono, monospace); }
+  .hah-eyebrow { display: flex; align-items: center; gap: 8px; color: var(--hah-accent); font: 600 10px/1 var(--v2-font-body, var(--font-ui, system-ui)); letter-spacing: .04em; }
+  .hah-eyebrow i { width: 20px; height: 1px; background: var(--hah-line); }
+  .hah-eyebrow small { color: var(--hah-dim); letter-spacing: .04em; }
+  .hah-lead-copy h1 { max-width: 22ch; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 700 clamp(1.35rem, 3vw, 2.3rem)/1.08 var(--v2-font-heading, var(--font-display, serif)); letter-spacing: -.02em; }
+  .hah-lead-copy p { max-width: 56ch; margin: 0; overflow: hidden; color: var(--hah-muted); font-size: 11px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
+  .hah-lead-meta { display: flex; flex-wrap: wrap; gap: 6px; color: var(--hah-dim); font: 500 10px/1.25 var(--v2-font-body, var(--font-ui, system-ui)); font-variant-numeric: tabular-nums; }
   .hah-lead-meta span + span { padding-left: 7px; border-left: 1px solid var(--hah-line); }
   .hah-lead-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-  .hah-lead-actions button { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 10px; border: 1px solid var(--hah-line); background: rgba(255,255,255,.055); color: rgba(255,255,255,.78); font: 750 10px/1 var(--font-ui, system-ui); cursor: pointer; }
-  .hah-lead-actions button:hover, .hah-lead-actions button:focus-visible { border-color: var(--hah-accent); color: #fff; }
-  .hah-lead-actions .hah-primary { border-color: var(--hah-accent); background: var(--hah-accent); color: #19090e; }
-  .hah-lead-actions button b { display: grid; place-items: center; min-width: 17px; height: 17px; margin-left: 3px; border: 1px solid currentColor; border-radius: 50%; font: 800 8px/1 var(--font-mono, monospace); }
+  .hah-lead-actions button { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 11px; border: 1px solid var(--hah-line); border-radius: 2px; background: var(--hah-raised); color: var(--hah-ink); font: 600 11px/1 var(--v2-font-body, var(--font-ui, system-ui)); cursor: pointer; }
+  .hah-lead-actions button:hover, .hah-lead-actions button:focus-visible { border-color: var(--v2-color-border-strong, rgba(240,237,230,.26)); color: var(--hah-ink); }
+  .hah-lead-actions .hah-primary { border-color: var(--hah-ink); background: var(--hah-ink); color: #0b0b0c; font-weight: 700; }
+  .hah-lead-actions .hah-primary:hover { border-color: var(--hah-accent); background: var(--hah-accent); color: #0b0b0c; }
+  .hah-lead-actions button b { display: grid; place-items: center; min-width: 17px; height: 17px; margin-left: 3px; border: 1px solid currentColor; border-radius: 2px; font: 700 9px/1 var(--v2-font-mono, monospace); opacity: .82; }
   .hah-lead-status { display: grid; align-content: center; justify-items: end; gap: 5px; padding: 12px; border-left: 1px solid var(--hah-line); text-align: right; }
-  .hah-lead-status span, .hah-lead-status small { color: rgba(255,255,255,.44); font: 700 8px/1.25 var(--font-mono, monospace); letter-spacing: .1em; }
-  .hah-lead-status strong { color: var(--hah-accent); font: 900 2.5rem/.8 var(--font-display, system-ui); }
-  .hah-lead-status i { width: 30px; height: 2px; background: var(--hah-accent); }
-  .hah-lanes { display: flex; flex-direction: column; gap: 8px; min-height: 0; flex: 1; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(239,109,134,.5) transparent; }
-  .hah-lane { min-height: 84px; flex: 0 0 clamp(84px, 17dvh, 118px); overflow: hidden; }
-  .hah-lane header { display: flex; align-items: baseline; gap: 8px; min-height: 22px; border-bottom: 1px solid var(--hah-line); }
-  .hah-lane header span { color: var(--hah-accent); font: 800 8px/1 var(--font-mono, monospace); letter-spacing: .14em; }
-  .hah-lane header h2 { margin: 0; font: 800 13px/1 var(--font-display, system-ui); }
-  .hah-lane header small { margin-left: auto; color: rgba(255,255,255,.38); font: 700 8px/1 var(--font-mono, monospace); }
-  .hah-lane-track { display: flex; gap: 9px; height: calc(100% - 22px); padding: 7px 2px 2px; overflow-x: auto; scrollbar-width: none; }
+  .hah-lead-status span, .hah-lead-status small { color: var(--hah-dim); font: 500 10px/1.25 var(--v2-font-body, var(--font-ui, system-ui)); letter-spacing: .04em; }
+  .hah-lead-status strong { color: var(--hah-ink); font: 700 2.4rem/.9 var(--v2-font-heading, var(--font-display, serif)); font-variant-numeric: tabular-nums; }
+  .hah-lead-status i { width: 28px; height: 1px; background: var(--hah-accent); }
+  .hah-lanes { display: flex; flex-direction: column; gap: 8px; min-height: 0; flex: 1; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(240,237,230,.24) transparent; }
+  .hah-lane { min-height: 92px; flex: 0 0 clamp(92px, 18dvh, 126px); overflow: hidden; }
+  .hah-lane header { display: flex; align-items: baseline; gap: 8px; min-height: 24px; border-bottom: 1px solid var(--hah-line); }
+  .hah-lane header span { color: var(--hah-accent); font: 600 10px/1 var(--v2-font-body, var(--font-ui, system-ui)); letter-spacing: .04em; }
+  .hah-lane header h2 { margin: 0; color: var(--hah-ink); font: 700 13px/1 var(--v2-font-heading, var(--font-display, serif)); }
+  .hah-lane header small { margin-left: auto; color: var(--hah-dim); font: 500 10px/1 var(--v2-font-body, var(--font-ui, system-ui)); }
+  .hah-lane-track { display: flex; gap: 11px; height: calc(100% - 24px); padding: 8px 6px 6px; overflow-x: auto; scrollbar-width: none; }
   .hah-lane-track::-webkit-scrollbar { display: none; }
-  .hah-card { display: grid; flex: 0 0 clamp(78px, 10vw, 108px); align-content: start; gap: 4px; min-width: 0; padding: 0; border: 0; background: transparent; color: rgba(255,255,255,.65); text-align: left; cursor: pointer; }
-  .hah-card-art { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 10; overflow: hidden; border: 1px solid transparent; background: linear-gradient(140deg, rgba(255,255,255,.1), rgba(0,0,0,.35)); color: rgba(255,255,255,.28); font: 900 1.5rem/1 var(--font-display, system-ui); }
+  .hah-card { display: grid; flex: 0 0 clamp(82px, 10vw, 112px); align-content: start; gap: 5px; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--hah-muted); text-align: left; cursor: pointer; }
+  .hah-card:focus-visible { outline: none; }
+  .hah-card-art { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 10; overflow: hidden; border: 0; border-radius: 3px; background: var(--hah-raised); color: var(--hah-dim); font: 700 1.4rem/1 var(--v2-font-heading, var(--font-display, serif)); }
   .hah-card-art img { width: 100%; height: 100%; display: block; object-fit: cover; }
-  .hah-card-art i { position: absolute; right: 4px; bottom: 4px; left: 4px; height: 2px; background: var(--hah-accent); opacity: .9; }
   .hah-card strong, .hah-card small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .hah-card strong { font-size: 10px; line-height: 1.2; }
-  .hah-card small { color: rgba(255,255,255,.4); font: 700 8px/1.2 var(--font-mono, monospace); }
-  .hah-card:hover .hah-card-art, .hah-card:focus-visible .hah-card-art, .hah-card.focused .hah-card-art { border-color: var(--hah-accent); box-shadow: 0 0 0 2px rgba(239,109,134,.2), 0 8px 18px rgba(0,0,0,.28); }
-  .hah-card.focused { color: #fff; transform: translateY(-2px); }
-  .hah-alert { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 9px; border: 1px solid rgba(244,161,91,.35); background: rgba(111,61,36,.3); color: rgba(255,236,217,.8); font-size: 10px; }
+  .hah-card strong { font-size: 11px; font-weight: 600; line-height: 1.25; }
+  .hah-card small { color: var(--hah-dim); font: 500 9px/1.2 var(--v2-font-body, var(--font-ui, system-ui)); font-variant-numeric: tabular-nums; }
+  .hah-card:hover .hah-card-art { outline: 1px solid var(--v2-color-border-strong, rgba(240,237,230,.28)); outline-offset: 2px; box-shadow: none; }
+  .hah-card:focus-visible .hah-card-art, .hah-card.focused .hah-card-art { outline: 2px solid var(--hah-ink); outline-offset: 3px; box-shadow: none; }
+  .hah-card.focused { color: var(--hah-ink); }
+  .hah-alert { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 10px; border: 1px solid var(--hah-line); border-radius: 2px; background: var(--hah-raised); color: var(--hah-ink); font-size: 11px; }
   .hah-alert span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .hah-alert button { min-height: 24px; padding: 0 8px; border: 1px solid rgba(255,255,255,.25); background: transparent; color: #fff; cursor: pointer; font-size: 9px; }
+  .hah-alert button { min-height: 24px; padding: 0 8px; border: 1px solid var(--hah-line); border-radius: 2px; background: transparent; color: var(--hah-ink); cursor: pointer; font-size: 10px; }
   .hah-search-view, .hah-rules-view { min-height: 0; flex: 1; overflow: auto; }
-  .hah-view-heading { display: flex; align-items: center; justify-content: space-between; min-height: 28px; margin-bottom: 8px; border-bottom: 1px solid var(--hah-line); color: var(--hah-accent); font: 800 9px/1 var(--font-mono, monospace); letter-spacing: .1em; }
-  .hah-view-heading button { min-height: 26px; padding: 0 8px; font-size: 9px; }
-  .hah-search-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(82px, 1fr)); gap: 12px 8px; }
+  .hah-view-heading { display: flex; align-items: center; justify-content: space-between; min-height: 28px; margin-bottom: 10px; border-bottom: 1px solid var(--hah-line); color: var(--hah-accent); font: 600 11px/1 var(--v2-font-body, var(--font-ui, system-ui)); letter-spacing: .04em; }
+  .hah-view-heading button { min-height: 26px; padding: 0 9px; font-size: 10px; }
+  .hah-search-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 14px 10px; padding: 6px; }
   .hah-search-grid .hah-card { width: 100%; }
   .hah-search-grid .hah-card-art { aspect-ratio: 3 / 4; }
   .hah-rules-view { display: grid; align-content: center; gap: 12px; }
   .hah-rule-strip { display: flex; flex-wrap: wrap; gap: 7px; }
-  .hah-rule-strip span { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 8px; border: 1px solid var(--hah-line); color: rgba(255,255,255,.62); font: 700 9px/1 var(--font-mono, monospace); }
-  .hah-rule-strip i { width: 6px; height: 6px; border-radius: 50%; background: #62d99b; box-shadow: 0 0 9px rgba(98,217,155,.6); }
-  :global(.handheld-anime-hub .hh-state-panel) { min-height: 130px; border-color: var(--hah-line); background: linear-gradient(110deg, rgba(12,13,19,.9), rgba(72,27,43,.32)); }
+  .hah-rule-strip span { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 9px; border: 1px solid var(--hah-line); border-radius: 2px; background: var(--hah-surface); color: var(--hah-muted); font: 500 10px/1 var(--v2-font-body, var(--font-ui, system-ui)); }
+  .hah-rule-strip i { width: 5px; height: 5px; border-radius: 50%; background: var(--hah-accent); box-shadow: none; }
+  :global(.handheld-anime-hub .hh-state-panel) { min-height: 130px; border-color: var(--hah-line); border-radius: 3px; background: var(--hah-surface); box-shadow: none; }
   :global(.handheld-anime-hub .hh-state-panel__art img) { max-height: 98px; }
-  button:focus-visible { outline: 2px solid var(--hah-accent); outline-offset: 2px; }
+  button:focus-visible { outline: 2px solid var(--hah-ink); outline-offset: 2px; }
   @media (max-height: 560px) and (orientation: landscape) {
     .handheld-anime-hub { gap: 5px; padding-block: 5px; }
     .hah-toolbar { min-height: 34px; }

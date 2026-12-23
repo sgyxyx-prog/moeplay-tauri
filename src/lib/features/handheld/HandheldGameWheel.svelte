@@ -127,12 +127,12 @@
 <section class="hh-game-wheel" bind:this={wheelEl} data-testid="handheld-game-wheel" aria-label={`${platformLabel}游戏转盘`}>
   <header class="hh-game-wheel__head">
     <div>
-      <span class="hh-game-wheel__kicker">BIG SCREEN / GAME SELECT</span>
+      <span class="hh-game-wheel__kicker">大屏选游</span>
       <h1>{currentGame?.name ?? "游戏库"}</h1>
     </div>
     <div class="hh-game-wheel__stats">
-      <strong>{games.length ? String(focusIdx + 1).padStart(2, "0") : "--"}</strong>
-      <span>/ {String(games.length).padStart(2, "0")}</span>
+      <strong>{games.length ? focusIdx + 1 : "—"}</strong>
+      <span>/ {games.length}</span>
       <small>{platformLabel}</small>
     </div>
   </header>
@@ -171,8 +171,7 @@
               <span class="hh-game-wheel__monogram">{monogram(item.game)}</span>
             {/if}
             <span class="hh-game-wheel__wash"></span>
-            <span class="hh-game-wheel__number">{String(item.index + 1).padStart(2, "0")}</span>
-            {#if isInstalled(item.game)}<span class="hh-game-wheel__ready"><i></i>READY</span>{/if}
+            {#if isInstalled(item.game)}<span class="hh-game-wheel__ready">已就绪</span>{/if}
             {#if item.game.favorite}<span class="hh-game-wheel__favorite"><Icon name="heartFill" size={12} /></span>{/if}
           </span>
           <strong>{item.game.name}</strong>
@@ -200,48 +199,50 @@
 
 <style>
   .hh-game-wheel {
-    --wheel-accent: var(--accent-hi, #ff769a);
+    --wheel-accent: var(--v2-color-accent, #c9b896);
+    --wheel-ink: var(--v2-color-text, #f0ede6);
+    --wheel-line: var(--v2-color-border, rgba(240, 237, 230, .12));
     position: relative;
     display: flex;
     min-height: 0;
     height: 100%;
     flex-direction: column;
     overflow: hidden;
-    border-top: 1px solid color-mix(in srgb, var(--text-primary, #fff) 16%, transparent);
-    border-bottom: 1px solid color-mix(in srgb, var(--text-primary, #fff) 16%, transparent);
-    background: linear-gradient(110deg, rgb(5 7 12 / .78), color-mix(in srgb, var(--accent, #e8557f) 8%, transparent) 58%, rgb(6 8 13 / .48));
+    border-top: 1px solid var(--wheel-line);
+    border-bottom: 1px solid var(--wheel-line);
+    background: rgba(16, 16, 18, .88);
   }
   .hh-game-wheel__head { z-index: 5; display: flex; align-items: end; justify-content: space-between; gap: 12px; padding: 8px 12px 5px; }
-  .hh-game-wheel__kicker { color: var(--wheel-accent); font: 800 8px/1 var(--font-mono, monospace); letter-spacing: .16em; }
-  .hh-game-wheel__head h1 { max-width: min(48vw, 440px); margin: 5px 0 0; overflow: hidden; color: var(--text-primary, #fff); font: 850 clamp(1.05rem, 2.3vw, 1.8rem)/1 var(--font-display, system-ui); letter-spacing: -.045em; text-overflow: ellipsis; white-space: nowrap; }
-  .hh-game-wheel__stats { display: grid; grid-template-columns: auto auto; align-items: baseline; gap: 0 4px; color: var(--text-muted, #89909d); font-family: var(--font-mono, monospace); text-align: right; }
-  .hh-game-wheel__stats strong { color: var(--text-primary, #fff); font-size: 1.25rem; }
-  .hh-game-wheel__stats span { font-size: .65rem; }
-  .hh-game-wheel__stats small { grid-column: 1 / -1; color: var(--wheel-accent); font-size: .55rem; letter-spacing: .1em; }
+  .hh-game-wheel__kicker { color: var(--wheel-accent); font: 600 10px/1 var(--v2-font-body, var(--font-ui, system-ui)); letter-spacing: .04em; }
+  .hh-game-wheel__head h1 { max-width: min(48vw, 440px); margin: 5px 0 0; overflow: hidden; color: var(--wheel-ink); font: 700 clamp(1.05rem, 2.3vw, 1.8rem)/1.05 var(--v2-font-heading, var(--font-display, serif)); letter-spacing: -.02em; text-overflow: ellipsis; white-space: nowrap; }
+  .hh-game-wheel__stats { display: grid; grid-template-columns: auto auto; align-items: baseline; gap: 0 4px; color: var(--v2-color-text-muted, #78736a); font-family: var(--v2-font-body, var(--font-ui, system-ui)); font-variant-numeric: tabular-nums; text-align: right; }
+  .hh-game-wheel__stats strong { color: var(--wheel-ink); font-size: 1.25rem; }
+  .hh-game-wheel__stats span { font-size: .72rem; }
+  .hh-game-wheel__stats small { grid-column: 1 / -1; color: var(--wheel-accent); font-size: .62rem; letter-spacing: .04em; }
   .hh-game-wheel__reel { position: relative; flex: 1; min-height: 0; overflow: hidden; perspective: 900px; touch-action: pan-y; }
-  .hh-game-wheel__line { position: absolute; right: 4%; bottom: 18px; left: 4%; height: 1px; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--wheel-accent) 80%, white) 50%, transparent); box-shadow: 0 0 22px color-mix(in srgb, var(--wheel-accent) 34%, transparent); }
-  .hh-game-wheel__card { --offset: 0; --abs: 0; position: absolute; bottom: 24px; left: 50%; z-index: calc(20 - var(--abs)); width: clamp(102px, 13vw, 162px); aspect-ratio: 2 / 3; padding: 0; border: 0; background: transparent; color: var(--text-secondary, #b7bbc5); cursor: pointer; opacity: calc(1 - var(--abs) * .18); transform: translateX(calc(-50% + var(--offset) * clamp(76px, 9.6vw, 124px))) translateY(calc(var(--abs) * 10px)) rotateY(calc(var(--offset) * -7deg)) rotateZ(calc(var(--offset) * 1.1deg)) scale(calc(1 - var(--abs) * .12)); transform-origin: center bottom; filter: saturate(calc(1 - var(--abs) * .2)) brightness(calc(1 - var(--abs) * .12)); transition: transform 220ms ease, opacity 180ms ease, filter 180ms ease; }
-  .hh-game-wheel__card.focused { z-index: 30; color: var(--text-primary, #fff); opacity: 1; filter: saturate(1.05) brightness(1); transform: translateX(-50%) translateY(-7px) rotateY(0) rotateZ(0) scale(1); }
+  .hh-game-wheel__line { position: absolute; right: 4%; bottom: 18px; left: 4%; height: 1px; background: var(--wheel-line); box-shadow: none; }
+  .hh-game-wheel__card { --offset: 0; --abs: 0; position: absolute; bottom: 26px; left: 50%; z-index: calc(20 - var(--abs)); width: clamp(102px, 13vw, 162px); aspect-ratio: 2 / 3; padding: 0; border: 0; background: transparent; color: var(--v2-color-text-secondary, #aba59b); cursor: pointer; opacity: calc(1 - var(--abs) * .18); transform: translateX(calc(-50% + var(--offset) * clamp(76px, 9.6vw, 124px))) translateY(calc(var(--abs) * 10px)) rotateY(calc(var(--offset) * -7deg)) rotateZ(calc(var(--offset) * 1.1deg)) scale(calc(1 - var(--abs) * .12)); transform-origin: center bottom; filter: saturate(calc(1 - var(--abs) * .18)) brightness(calc(1 - var(--abs) * .14)); transition: transform 200ms ease, opacity 180ms ease, filter 180ms ease; }
+  .hh-game-wheel__card.focused { z-index: 30; color: var(--wheel-ink); opacity: 1; filter: saturate(1) brightness(1); transform: translateX(-50%) translateY(-6px) rotateY(0) rotateZ(0) scale(1); }
   .hh-game-wheel__card:focus-visible { outline: none; }
-  .hh-game-wheel__poster { position: absolute; inset: 0; display: block; overflow: hidden; border: 1px solid rgb(255 255 255 / .18); background: linear-gradient(145deg, color-mix(in srgb, var(--wheel-accent) 34%, #161820), #080910 72%); box-shadow: 0 20px 42px -22px rgb(0 0 0 / .95); }
-  .hh-game-wheel__card.focused .hh-game-wheel__poster { border-color: color-mix(in srgb, var(--wheel-accent) 72%, white 20%); box-shadow: 0 0 0 2px rgb(4 6 10 / .82), 0 0 0 4px color-mix(in srgb, var(--wheel-accent) 80%, white 18%), 0 26px 58px -20px rgb(0 0 0 / .98), 0 0 44px -24px var(--wheel-accent); }
+  .hh-game-wheel__poster { position: absolute; inset: 0; display: block; overflow: hidden; border: 0; border-radius: 3px; background: var(--v2-color-surface-raised, #161619); box-shadow: none; }
+  .hh-game-wheel__card.focused .hh-game-wheel__poster,
+  .hh-game-wheel__card:focus-visible .hh-game-wheel__poster { border: 0; outline: 2px solid var(--wheel-ink); outline-offset: 3px; box-shadow: none; }
   .hh-game-wheel__poster img { display: block; width: 100%; height: 100%; object-fit: cover; }
-  .hh-game-wheel__wash { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 48%, rgb(4 5 9 / .83)); }
-  .hh-game-wheel__number { position: absolute; top: 7px; left: 8px; color: #fff; font: 850 9px/1 var(--font-mono, monospace); text-shadow: 0 2px 9px rgb(0 0 0 / .7); }
-  .hh-game-wheel__ready { position: absolute; bottom: 7px; left: 8px; display: flex; align-items: center; gap: 4px; color: #b4f4cf; font: 800 7px/1 var(--font-mono, monospace); letter-spacing: .12em; }
-  .hh-game-wheel__ready i { width: 4px; height: 4px; border-radius: 50%; background: #74e5ad; box-shadow: 0 0 8px #74e5ad; }
-  .hh-game-wheel__favorite { position: absolute; top: 6px; right: 6px; display: grid; width: 21px; height: 21px; place-items: center; border-radius: 50%; background: var(--accent, #e8557f); color: #fff; }
-  .hh-game-wheel__monogram { position: absolute; inset: 0; display: grid; place-items: center; color: rgb(255 255 255 / .75); font: 850 4rem/1 var(--font-display, system-ui); }
-  .hh-game-wheel__card > strong { position: absolute; right: -16%; bottom: -19px; left: -16%; overflow: hidden; color: inherit; font: 750 9px/1 var(--font-ui, system-ui); text-align: center; text-overflow: ellipsis; white-space: nowrap; }
+  .hh-game-wheel__wash { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 58%, rgba(11, 11, 12, .78)); }
+  .hh-game-wheel__ready { position: absolute; bottom: 7px; left: 8px; display: flex; align-items: center; padding: 2px 5px; border-radius: 2px; background: rgba(11, 11, 12, .78); color: var(--wheel-accent); font: 600 9px/1 var(--v2-font-body, var(--font-ui, system-ui)); letter-spacing: .03em; }
+  .hh-game-wheel__favorite { position: absolute; top: 6px; right: 6px; display: grid; width: 21px; height: 21px; place-items: center; border-radius: 2px; background: rgba(11, 11, 12, .82); color: var(--wheel-accent); }
+  .hh-game-wheel__monogram { position: absolute; inset: 0; display: grid; place-items: center; color: var(--v2-color-text-muted, #78736a); font: 700 3.6rem/1 var(--v2-font-heading, var(--font-display, serif)); }
+  .hh-game-wheel__card > strong { position: absolute; right: -16%; bottom: -21px; left: -16%; overflow: hidden; color: inherit; font: 600 10px/1.1 var(--v2-font-body, var(--font-ui, system-ui)); text-align: center; text-overflow: ellipsis; white-space: nowrap; }
   .hh-game-wheel__empty { display: flex; flex: 1; min-height: 0; align-items: center; justify-content: center; gap: 14px; padding: 20px; }
-  .hh-game-wheel__empty > span { display: grid; width: 54px; height: 54px; place-items: center; border: 1px solid color-mix(in srgb, var(--wheel-accent) 55%, transparent); border-radius: 50%; color: var(--wheel-accent); }
+  .hh-game-wheel__empty > span { display: grid; width: 52px; height: 52px; place-items: center; border: 1px solid var(--wheel-line); border-radius: 2px; color: var(--wheel-accent); }
   .hh-game-wheel__empty > div:not(.hh-game-wheel__empty-actions) { display: grid; gap: 5px; min-width: 0; }
-  .hh-game-wheel__empty strong { color: var(--text-primary, #fff); font-size: .88rem; }
-  .hh-game-wheel__empty small { color: var(--text-muted, #89909d); font-size: .66rem; }
+  .hh-game-wheel__empty strong { color: var(--wheel-ink); font-size: .88rem; }
+  .hh-game-wheel__empty small { color: var(--v2-color-text-muted, #78736a); font-size: .68rem; }
   .hh-game-wheel__empty-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-  .hh-game-wheel__empty-actions button { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 0 9px; border: 1px solid color-mix(in srgb, var(--wheel-accent) 42%, transparent); background: color-mix(in srgb, var(--wheel-accent) 15%, transparent); color: var(--text-primary, #fff); cursor: pointer; }
-  .hh-game-wheel__foot { display: flex; justify-content: flex-end; gap: 12px; padding: 5px 12px 6px; color: var(--text-muted, #89909d); font: 650 8px/1 var(--font-mono, monospace); }
-  .hh-game-wheel__foot b { margin-right: 4px; color: var(--wheel-accent); }
+  .hh-game-wheel__empty-actions button { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 0 11px; border: 1px solid var(--wheel-line); border-radius: 2px; background: var(--v2-color-surface-raised, #161619); color: var(--wheel-ink); cursor: pointer; }
+  .hh-game-wheel__empty-actions button:focus-visible { outline: 2px solid var(--wheel-ink); outline-offset: 2px; }
+  .hh-game-wheel__foot { display: flex; justify-content: flex-end; gap: 12px; padding: 6px 12px 6px; color: var(--v2-color-text-muted, #78736a); font: 500 9px/1 var(--v2-font-body, var(--font-ui, system-ui)); font-variant-numeric: tabular-nums; }
+  .hh-game-wheel__foot b { margin-right: 4px; color: var(--wheel-accent); font-family: var(--v2-font-mono, monospace); }
   @media (max-width: 900px), (max-height: 620px) {
     .hh-game-wheel__head { padding: 6px 9px 3px; }
     .hh-game-wheel__head h1 { font-size: 1rem; }

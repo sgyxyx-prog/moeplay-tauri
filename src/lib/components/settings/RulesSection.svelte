@@ -6,8 +6,12 @@
   import {
     checkAndUpdateRules,
     getRulesMeta,
+    importExternalRules,
     importKazumiRules,
     probeHealth,
+    type ExternalRuleFormat,
+    type ExternalRuleImportReport,
+    type HealthProbeResult,
     type RulesMetaInfo,
   } from "../../api/rules";
   import Card from "../ui/Card.svelte";
@@ -16,9 +20,95 @@
   import "./settings-shared.css";
 
   let meta: RulesMetaInfo | null = $state(null);
-    let checking = $state(false);
-    let probing = $state(false);
-    let syncingKazumi = $state(false);
+  let checking = $state(false);
+  let probing = $state(false);
+  let syncingKazumi = $state(false);
+
+  const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
+  let importOpen = $state(false);
+  let importPayload = $state("");
+  let importFilename = $state<string | null>(null);
+  let importing = $state(false);
+  let importError = $state<string | null>(null);
+  let importReport = $state<ExternalRuleImportReport | null>(null);
+  let fileInputEl = $state<HTMLInputElement | null>(null);
+
+  const formatLabels: Record<ExternalRuleFormat, string> = {
+    native: "MoePlay 原生 JSON",
+    legado: "Legado 书源 JSON",
+    mangayomi: "Mangayomi JS 插件",
+  };
+
+  const payloadBytes = $derived(new TextEncoder().encode(importPayload).length);
+
+  function probeFor(sourceId: string): HealthProbeResult | undefined {
+    return importReport?.probeResults.find((p) => p.sourceId === sourceId);
+  }
+
+  function formatLatency(probe: HealthProbeResult | undefined): string {
+    if (!probe) return "未探测";
+    if (probe.ok) return `${probe.latencyMs} ms`;
+    return `${probe.latencyMs} ms · 失败`;
+  }
+
+  async function onPickFile(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    importError = null;
+    if (file.size > MAX_IMPORT_BYTES) {
+      importError = `文件超过 2 MiB 上限（当前 ${file.size.toLocaleString()} 字节）`;
+      input.value = "";
+      return;
+    }
+    try {
+      importPayload = await file.text();
+      importFilename = file.name;
+      importReport = null;
+    } catch (e) {
+      importError = `读取文件失败：${String(e)}`;
+    } finally {
+      input.value = "";
+    }
+  }
+
+  function onClearImport() {
+    importPayload = "";
+    importFilename = null;
+    importError = null;
+    importReport = null;
+  }
+
+  async function onSubmitImport() {
+    if (!importPayload.trim()) {
+      importError = "请先选择文件或粘贴规则内容";
+      return;
+    }
+    if (payloadBytes > MAX_IMPORT_BYTES) {
+      importError = `内容超过 2 MiB 上限（当前 ${payloadBytes.toLocaleString()} 字节）`;
+      return;
+    }
+    importing = true;
+    importError = null;
+    try {
+      const report = await importExternalRules(importPayload, importFilename ?? undefined);
+      importReport = report;
+      const summary = `已导入 ${report.imported.length} 条${report.skipped.length > 0 ? `，跳过 ${report.skipped.length} 条` : ""}`;
+      uiStore.notify(
+        `${formatLabels[report.detectedFormat]} · ${summary}`,
+        report.imported.length > 0 ? "success" : "error",
+      );
+      if (report.imported.length > 0) {
+        meta = await getRulesMeta().catch(() => meta);
+      }
+    } catch (e) {
+      importReport = null;
+      importError = String(e);
+      uiStore.notify(`导入失败：${String(e)}`, "error");
+    } finally {
+      importing = false;
+    }
+  }
 
     async function onSyncKazumi() {
       syncingKazumi = true;
@@ -172,4 +262,311 @@
       同步 Kazumi 源
     </Button>
   </div>
+
+  <div class="src-item">
+    <div class="src-info">
+      <span class="src-name">导入外部规则</span>
+      <span class="src-desc">自动识别 MoePlay 原生 JSON、Legado 书源 JSON（单条或数组）与 Mangayomi JS 插件，导入后自动快速探测</span>
+    </div>
+    <span data-testid="rules-import-toggle">
+      <Button
+        size="sm"
+        variant="secondary"
+        press={() => { importOpen = !importOpen; }}
+      >
+        {importOpen ? "收起面板" : "导入规则"}
+      </Button>
+    </span>
+  </div>
+
+  {#if importOpen}
+    <div class="import-panel" data-testid="rules-import-panel">
+      <div class="import-toolbar">
+        <input
+          bind:this={fileInputEl}
+          type="file"
+          accept=".json,.js,.mjs"
+          class="import-file-input"
+          onchange={onPickFile}
+        />
+        <Button
+          size="sm"
+          variant="secondary"
+          press={() => fileInputEl?.click()}
+          disabled={importing}
+        >
+          选择文件（.json / .js）
+        </Button>
+        {#if importFilename}
+          <span class="import-filename">{importFilename}</span>
+        {:else}
+          <span class="import-hint">或直接在下方粘贴内容（上限 2 MiB）</span>
+        {/if}
+      </div>
+
+      <textarea
+        class="import-textarea"
+        bind:value={importPayload}
+        placeholder="粘贴 MoePlay JSON、Legado 书源 JSON（单条/数组）或 Mangayomi JS 源码…"
+        spellcheck="false"
+        aria-label="外部规则源码"
+      ></textarea>
+
+      <div class="import-actions">
+        <span class="import-bytes" class:is-over={payloadBytes > MAX_IMPORT_BYTES}>
+          {payloadBytes.toLocaleString()} / {MAX_IMPORT_BYTES.toLocaleString()} 字节
+        </span>
+        <div class="import-btns">
+          <Button
+            size="sm"
+            variant="ghost"
+            press={onClearImport}
+            disabled={importing || (!importPayload && !importReport && !importError)}
+          >
+            清空
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            press={onSubmitImport}
+            loading={importing}
+            disabled={!importPayload.trim() || payloadBytes > MAX_IMPORT_BYTES}
+          >
+            导入并检测
+          </Button>
+        </div>
+      </div>
+
+      {#if importError}
+        <p class="import-error" role="alert">{importError}</p>
+      {/if}
+
+      {#if importReport}
+        <div class="import-report" data-testid="external-import-report">
+          <div class="import-report-head">
+            <span>{formatLabels[importReport.detectedFormat]}</span>
+            <span class="import-report-summary">
+              成功 {importReport.imported.length} 条 · 跳过 {importReport.skipped.length} 条
+            </span>
+          </div>
+
+          {#if importReport.imported.length > 0}
+            <ul class="import-list">
+              {#each importReport.imported as item (item.id)}
+                {@const probe = probeFor(item.id)}
+                <li class="import-row">
+                  <div class="import-row-main">
+                    <span class="import-row-name">{item.name}</span>
+                    <span class="import-row-meta">{item.contentType} · {item.id} · {item.baseUrl}</span>
+                  </div>
+                  <span
+                    class="import-latency"
+                    class:is-ok={probe?.ok === true}
+                    class:is-fail={probe?.ok === false}
+                    title={probe?.error ?? undefined}
+                  >
+                    {formatLatency(probe)}
+                  </span>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+
+          {#if importReport.skipped.length > 0}
+            <ul class="import-list import-list--skipped">
+              {#each importReport.skipped as item (`${item.index}-${item.name ?? ""}`)}
+                <li class="import-row">
+                  <div class="import-row-main">
+                    <span class="import-row-name">跳过项 #{item.index + 1}{item.name ? ` · ${item.name}` : ""}</span>
+                    <span class="import-row-reason">{item.reason}</span>
+                  </div>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </div>
+      {/if}
+    </div>
+  {/if}
 </Card>
+
+<style>
+  .import-panel {
+    margin-top: 8px;
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .import-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .import-file-input {
+    display: none;
+  }
+
+  .import-filename {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-primary);
+  }
+
+  .import-hint {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  :global(:root .s-section) textarea.import-textarea {
+    width: 100%;
+    min-height: 148px;
+    resize: vertical;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--text-primary);
+    background: transparent;
+    box-sizing: border-box;
+  }
+
+  :global(:root .s-section) textarea.import-textarea:focus-visible {
+    border-color: var(--text-primary);
+    outline: none;
+  }
+
+  .import-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .import-bytes {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-dim);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .import-bytes.is-over {
+    color: var(--color-error);
+  }
+
+  .import-btns {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .import-error {
+    margin: 0;
+    padding: 8px 12px;
+    border-left: 2px solid var(--color-error);
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--color-error);
+  }
+
+  .import-report {
+    border-top: 1px solid var(--border);
+    padding-top: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .import-report-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--text-primary);
+  }
+
+  .import-report-summary {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 400;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .import-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .import-list--skipped {
+    border-top-style: dashed;
+  }
+
+  .import-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .import-row:last-child {
+    border-bottom: none;
+  }
+
+  .import-row-main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .import-row-name {
+    font-size: 12.5px;
+    color: var(--text-primary);
+  }
+
+  .import-row-meta {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-dim);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .import-row-reason {
+    font-size: 11.5px;
+    color: var(--color-error);
+    line-height: 1.45;
+  }
+
+  .import-latency {
+    flex-shrink: 0;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-dim);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .import-latency.is-ok {
+    color: var(--text-primary);
+  }
+
+  .import-latency.is-fail {
+    color: var(--color-error);
+  }
+</style>

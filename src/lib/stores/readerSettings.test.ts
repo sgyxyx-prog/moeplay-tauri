@@ -1,11 +1,17 @@
 // readerSettings.ts 单测（spec §6.1 U10~U13）
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  clampReaderPreferences,
   createReaderSettingsStore,
+  DEFAULT_READER_PREFERENCES,
   DEFAULT_SETTINGS,
+  getReaderPaperTokens,
   GLOBAL_SETTINGS_KEY,
   loadSettings,
   mangaSettingsKey,
+  READER_PREFERENCES_KEY,
+  readReaderPreferences,
+  saveReaderPreferences,
   saveSettings,
 } from "./readerSettings";
 
@@ -92,5 +98,100 @@ describe("createReaderSettingsStore", () => {
     let value: { pageMode: string } | undefined;
     store.subscribe((v) => (value = v))();
     expect(value?.pageMode).toBe("dual");
+  });
+});
+
+describe("Bunkobon ReaderPreferences & paper presets", () => {
+  it("映射 4 套纸张预设的主背景/文字色与辅色令牌", () => {
+    expect(getReaderPaperTokens("kinari-washi")).toMatchObject({
+      bg: "#F4EFE6",
+      text: "#27231E",
+      isLight: true,
+    });
+    expect(getReaderPaperTokens("warm-ink")).toMatchObject({
+      bg: "#181716",
+      text: "#EAE3D6",
+      isLight: false,
+    });
+    expect(getReaderPaperTokens("matcha-mist")).toMatchObject({
+      bg: "#131A16",
+      text: "#DCE5DC",
+      isLight: false,
+    });
+    expect(getReaderPaperTokens("oled-noir")).toMatchObject({
+      bg: "#050505",
+      text: "#D6D1C8",
+      isLight: false,
+    });
+
+    for (const preset of ["kinari-washi", "warm-ink", "matcha-mist", "oled-noir"] as const) {
+      const tokens = getReaderPaperTokens(preset);
+      expect(tokens.muted).toBeTruthy();
+      expect(tokens.border).toBeTruthy();
+      expect(tokens.accent).toBeTruthy();
+      expect(tokens.hairline).toBeTruthy();
+    }
+  });
+
+  it("clampReaderPreferences 严格钳制排版边界并回退非法值", () => {
+    expect(
+      clampReaderPreferences({
+        fontSizePx: 8,
+        lineHeight: 0.9,
+        maxMeasureCh: 20,
+        paragraphSpacingEm: 0.1,
+      }),
+    ).toMatchObject({
+      fontSizePx: 15,
+      lineHeight: 1.6,
+      maxMeasureCh: 52,
+      paragraphSpacingEm: 0.6,
+    });
+
+    expect(
+      clampReaderPreferences({
+        fontSizePx: 42,
+        lineHeight: 3.1,
+        maxMeasureCh: 120,
+        paragraphSpacingEm: 2.5,
+      }),
+    ).toMatchObject({
+      fontSizePx: 28,
+      lineHeight: 2.2,
+      maxMeasureCh: 80,
+      paragraphSpacingEm: 1.4,
+    });
+
+    expect(
+      clampReaderPreferences({
+        paper: "unknown" as never,
+        fontFamily: "comic" as never,
+        layoutMode: "grid" as never,
+        fontSizePx: Number.NaN,
+        lineHeight: Number.POSITIVE_INFINITY,
+        firstLineIndent: "yes" as never,
+        autoHideChrome: 1 as never,
+      }),
+    ).toEqual(DEFAULT_READER_PREFERENCES);
+  });
+
+  it("readReaderPreferences / saveReaderPreferences 支持增量合并持久化与损坏回退", () => {
+    expect(readReaderPreferences()).toEqual(DEFAULT_READER_PREFERENCES);
+
+    const saved = saveReaderPreferences({
+      paper: "kinari-washi",
+      fontSizePx: 22,
+      layoutMode: "paged-two-column",
+    });
+    expect(saved.paper).toBe("kinari-washi");
+    expect(saved.fontSizePx).toBe(22);
+    expect(saved.layoutMode).toBe("paged-two-column");
+    expect(saved.lineHeight).toBe(DEFAULT_READER_PREFERENCES.lineHeight);
+    expect(readReaderPreferences()).toEqual(saved);
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    localStorage.setItem(READER_PREFERENCES_KEY, "{broken json");
+    expect(readReaderPreferences()).toEqual(DEFAULT_READER_PREFERENCES);
+    expect(warn).toHaveBeenCalled();
   });
 });

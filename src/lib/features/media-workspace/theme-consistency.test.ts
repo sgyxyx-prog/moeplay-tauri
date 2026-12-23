@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { cleanup, render, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { applyGfxTierToDocument, resolveGfxTier } from "../kinetic/quality";
 import { parseCssColorToRgb } from "./model/adaptiveChroma";
 
 const { loadPalette } = vi.hoisted(() => ({
@@ -181,6 +182,68 @@ describe("media-workspace theme consistency", () => {
       expect(stage.style.getPropertyValue("--media-accent-rgb")).toBe("1 2 3");
     });
   });
+
+  describe("4D theme differentiation and gfx tier contract", () => {
+    it("scheme-c.css drops global html[data-theme-pack] 0px !important overrides and scopes editorial rules", () => {
+      const schemeC = readSource("src/lib/styles/scheme-c.css");
+      expect(schemeC).not.toContain("html[data-theme-pack], html[data-theme], :root");
+      expect(schemeC).not.toContain("border-radius: 0 !important");
+      expect(schemeC).not.toContain("box-shadow: none !important");
+      expect(schemeC).not.toMatch(/^\s*--radius-sm:\s*0px;/m);
+      expect(schemeC).toContain('html[data-theme-pack="shift-editorial"]');
+      expect(schemeC).toContain("var(--v2-radius-card");
+      expect(schemeC).toContain("var(--v2-glass-blur");
+    });
+
+    it("visual-system.css consumes v2 4D tokens and scopes editorial overrides", () => {
+      const visualSystem = readSource("src/lib/styles/visual-system.css");
+      expect(visualSystem).toContain("--ui-control-radius: var(--v2-radius-control");
+      expect(visualSystem).toContain("--ui-panel-radius: var(--v2-radius-card");
+      expect(visualSystem).toContain("var(--v2-glass-blur");
+      expect(visualSystem).toContain('html[data-theme-pack="shift-editorial"]');
+    });
+
+    it("tokens-v2.css defines 4D defaults and [data-gfx-tier=\"low\"] blur/grain disable rules", () => {
+      const tokensV2 = readSource("src/lib/styles/tokens-v2.css");
+      for (const token of [
+        "--v2-radius-card:",
+        "--v2-radius-control:",
+        "--v2-radius-pill:",
+        "--v2-border-hairline:",
+        "--v2-card-clip:",
+        "--v2-font-heading:",
+        "--v2-font-body:",
+        "--v2-font-serif-reading:",
+        "--v2-tracking-eyebrow:",
+        "--v2-tracking-heading:",
+        "--v2-glass-bg:",
+        "--v2-glass-blur:",
+        "--v2-grain-opacity:",
+        "--v2-chroma-intensity:",
+        "--v2-shadow-ambient:",
+      ]) {
+        expect(tokensV2).toContain(token);
+      }
+      expect(tokensV2).toMatch(/\[data-gfx-tier="low"\]\s*\{[^}]*--v2-glass-blur:\s*none;/);
+      expect(tokensV2).toMatch(/\[data-gfx-tier="low"\]\s+\.v2-grain\s*\{[^}]*display:\s*none;/);
+    });
+
+    it("resolveGfxTier maps kinetic quality and reduced-motion into gfx tiers", () => {
+      expect(resolveGfxTier("high")).toBe("high");
+      expect(resolveGfxTier("medium")).toBe("balanced");
+      expect(resolveGfxTier("low")).toBe("low");
+      expect(resolveGfxTier("high", true)).toBe("low");
+      expect(resolveGfxTier("medium", true)).toBe("low");
+    });
+
+    it("applyGfxTierToDocument writes data-gfx-tier on documentElement", () => {
+      applyGfxTierToDocument("low");
+      expect(document.documentElement.getAttribute("data-gfx-tier")).toBe("low");
+      const mockEl = { setAttribute: vi.fn() };
+      applyGfxTierToDocument("balanced", { documentElement: mockEl as unknown as HTMLElement });
+      expect(mockEl.setAttribute).toHaveBeenCalledWith("data-gfx-tier", "balanced");
+    });
+  });
 });
 
 beforeEach(() => {
@@ -191,4 +254,5 @@ afterEach(() => {
   cleanup();
   document.documentElement.style.removeProperty("--accent");
   document.documentElement.removeAttribute("data-theme-pack");
+  document.documentElement.removeAttribute("data-gfx-tier");
 });

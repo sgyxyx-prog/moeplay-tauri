@@ -175,7 +175,13 @@ pub fn generate_rules_manifest(
     });
     let pretty = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
     let out_path = rules_root.join("manifest.json");
-    std::fs::write(&out_path, format!("{pretty}\n")).map_err(|e| e.to_string())?;
+    let next_content = format!("{pretty}\n");
+    if let Ok(existing) = std::fs::read(&out_path) {
+        if existing == next_content.as_bytes() {
+            return Ok(out_path);
+        }
+    }
+    std::fs::write(&out_path, next_content).map_err(|e| e.to_string())?;
     Ok(out_path)
 }
 
@@ -279,5 +285,22 @@ mod tests {
         assert!(count("anime") >= 6, "anime ≥6");
         assert!(count("manga") >= 4, "manga ≥4");
         assert!(count("novel") >= 3, "novel ≥3");
+    }
+
+    #[test]
+    fn does_not_touch_mtime_when_content_unchanged() {
+        let tmp = tempfile::tempdir().unwrap();
+        let v = rule_json(&[]);
+        write_rule(tmp.path(), "anime", "same.json", &v);
+        let out = generate_rules_manifest(tmp.path(), PACKAGE_VERSION, PUBLISHED_AT).unwrap();
+        let first_mtime = std::fs::metadata(&out).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        let out_again = generate_rules_manifest(tmp.path(), PACKAGE_VERSION, PUBLISHED_AT).unwrap();
+        assert_eq!(out_again, out);
+        let second_mtime = std::fs::metadata(&out_again).unwrap().modified().unwrap();
+        assert_eq!(
+            second_mtime, first_mtime,
+            "内容未变化时不应重写 manifest.json"
+        );
     }
 }

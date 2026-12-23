@@ -16,7 +16,23 @@ describe("astral-rail theme pack contract", () => {
 
 	it("ships the calibrated token block", () => {
 		expect(tokenSource).toContain('[data-theme-pack="astral-rail"]');
-		expect(tokenSource).toContain("--accent: #d8b45a");
+		expect(tokenSource).toContain("--bg-deep: #0d1017");
+		expect(tokenSource).toContain("--text-primary: #eef0f4");
+		expect(tokenSource).toContain("--accent: #c9b896");
+		expect(tokenSource).toContain("--mascot-accent: #c9b896");
+	});
+
+	it("defines matte indigo geometry and hairline material tokens", () => {
+		const match = tokenSource.match(/--v2-radius-card:\s*(\d+)px;/);
+		expect(match).not.toBeNull();
+		expect(Number(match?.[1])).toBe(3);
+		expect(tokenSource).toContain("--v2-radius-card: 3px;");
+		expect(tokenSource).toContain("--v2-radius-control: 2px;");
+		expect(tokenSource).toContain("--v2-radius-pill: 2px;");
+		expect(tokenSource).toContain("--v2-tracking-eyebrow: 0.12em;");
+		expect(tokenSource).toContain("--v2-glass-blur: none;");
+		expect(tokenSource).toContain("--v2-chroma-intensity: 0.22;");
+		expect(tokenSource).toContain("--v2-shadow-ambient: none;");
 	});
 
 	it("bundles all eight generated assets", () => {

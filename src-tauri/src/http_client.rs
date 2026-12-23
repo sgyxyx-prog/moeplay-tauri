@@ -2,8 +2,62 @@
 //
 // 默认强制启用 TLS 证书校验，仅在显式设置 MOEGAME_INSECURE_TLS=1 时关闭。
 
-use std::sync::OnceLock;
+use std::collections::HashSet;
+use std::sync::{Mutex, OnceLock, RwLock};
 use std::time::Duration;
+
+static GLOBAL_PROXY: RwLock<Option<String>> = RwLock::new(None);
+static WARNED_INVALID_PROXIES: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+fn validate_proxy_url(raw: &str) -> Result<(String, reqwest::Proxy), String> {
+    let trimmed = raw.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let valid_scheme = lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("socks5://")
+        || lower.starts_with("socks5h://");
+    if !valid_scheme {
+        return Err(format!(
+            "不支持的代理协议（仅支持 http/https/socks5/socks5h）: {trimmed}"
+        ));
+    }
+    let proxy =
+        reqwest::Proxy::all(trimmed).map_err(|e| format!("无效的代理地址 `{trimmed}`: {e}"))?;
+    Ok((trimmed.to_string(), proxy))
+}
+
+fn warn_invalid_proxy_once(raw: &str, err: &str) {
+    let cache = WARNED_INVALID_PROXIES.get_or_init(|| Mutex::new(HashSet::new()));
+    let mut warned = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if warned.insert(raw.to_string()) {
+        tracing::warn!("[http_client] 代理配置无效，回退直连: {err}");
+    }
+}
+
+/// 设置全局 HTTP 代理（传 `None` 或空串则清除代理）。
+///
+/// 校验协议必须为 `http://`、`https://`、`socks5://` 或 `socks5h://`，
+/// 并通过 `reqwest::Proxy::all` 验证 URL 合法性。
+pub fn set_global_proxy(proxy: Option<&str>) -> Result<(), String> {
+    let next = match proxy.map(str::trim).filter(|s| !s.is_empty()) {
+        None => None,
+        Some(raw) => {
+            let (normalized, _proxy) = validate_proxy_url(raw)?;
+            Some(normalized)
+        }
+    };
+    let mut guard = GLOBAL_PROXY.write().unwrap_or_else(|e| e.into_inner());
+    *guard = next;
+    Ok(())
+}
+
+/// 读取当前全局 HTTP 代理配置。
+pub fn get_global_proxy() -> Option<String> {
+    GLOBAL_PROXY
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
 
 /// Canonical application User-Agent, derived from the package version.
 pub fn app_user_agent() -> String {
@@ -47,17 +101,38 @@ pub fn insecure_tls_enabled() -> bool {
     })
 }
 
-/// 构造一个默认启用 TLS 校验的 reqwest 客户端。
+/// 构造一个默认启用 TLS 校验的 reqwest 客户端，并应用全局代理配置。
 ///
 /// `timeout_secs` 为整体请求超时，`user_agent` 为 User-Agent 头。
 /// 当 `MOEGAME_INSECURE_TLS=1` 时，会调用 `.danger_accept_invalid_certs(true)`。
 pub fn build_reqwest_client(timeout_secs: u64, user_agent: impl AsRef<str>) -> reqwest::Client {
-    reqwest::Client::builder()
+    let proxy = get_global_proxy();
+    build_reqwest_client_with_proxy(timeout_secs, user_agent, proxy.as_deref())
+}
+
+/// 构造一个显式指定可选代理的 reqwest 客户端。
+///
+/// 若 `proxy_url` 无效则仅打印一次警告并回退为直连，不会返回错误或 panic。
+pub fn build_reqwest_client_with_proxy(
+    timeout_secs: u64,
+    user_agent: impl AsRef<str>,
+    proxy_url: Option<&str>,
+) -> reqwest::Client {
+    let mut builder = reqwest::Client::builder()
         .timeout(Duration::from_secs(timeout_secs))
         .user_agent(user_agent.as_ref())
-        .danger_accept_invalid_certs(insecure_tls_enabled())
-        .build()
-        .unwrap_or_default()
+        .danger_accept_invalid_certs(insecure_tls_enabled());
+    if let Some(raw) = proxy_url.map(str::trim).filter(|s| !s.is_empty()) {
+        match validate_proxy_url(raw) {
+            Ok((_normalized, proxy)) => {
+                builder = builder.proxy(proxy);
+            }
+            Err(err) => {
+                warn_invalid_proxy_once(raw, &err);
+            }
+        }
+    }
+    builder.build().unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -73,5 +148,56 @@ mod tests {
             format!("{expected} manga")
         );
         assert!(browser_user_agent().ends_with(&expected));
+    }
+
+    fn proxy_test_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+        LOCK.get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[test]
+    fn valid_http_and_socks5_proxies_succeed_and_clear() {
+        let _guard = proxy_test_lock();
+        set_global_proxy(Some("http://127.0.0.1:7890")).unwrap();
+        assert_eq!(get_global_proxy().as_deref(), Some("http://127.0.0.1:7890"));
+        let _ = build_reqwest_client(10, app_user_agent());
+
+        set_global_proxy(Some("https://127.0.0.1:8443")).unwrap();
+        assert_eq!(
+            get_global_proxy().as_deref(),
+            Some("https://127.0.0.1:8443")
+        );
+
+        set_global_proxy(Some("socks5://127.0.0.1:1080")).unwrap();
+        assert_eq!(
+            get_global_proxy().as_deref(),
+            Some("socks5://127.0.0.1:1080")
+        );
+        let _ =
+            build_reqwest_client_with_proxy(10, app_user_agent(), Some("socks5h://127.0.0.1:1080"));
+
+        set_global_proxy(Some("   ")).unwrap();
+        assert_eq!(get_global_proxy(), None);
+
+        set_global_proxy(None).unwrap();
+        assert_eq!(get_global_proxy(), None);
+    }
+
+    #[test]
+    fn invalid_proxy_returns_err_without_overwriting_existing() {
+        let _guard = proxy_test_lock();
+        set_global_proxy(Some("http://127.0.0.1:7890")).unwrap();
+
+        assert!(set_global_proxy(Some("ftp://127.0.0.1:21")).is_err());
+        assert!(set_global_proxy(Some("127.0.0.1:7890")).is_err());
+        assert!(set_global_proxy(Some("http://[::1")).is_err());
+        assert_eq!(get_global_proxy().as_deref(), Some("http://127.0.0.1:7890"));
+
+        // Direct fallback for invalid proxy URL does not panic.
+        let _ = build_reqwest_client_with_proxy(5, app_user_agent(), Some("invalid://proxy"));
+
+        set_global_proxy(None).unwrap();
     }
 }

@@ -1,3 +1,4 @@
+use crate::companion_tools::{self, CompanionLocaleRunner, GameCompanionProfile};
 use crate::db::Database;
 use crate::locale::{self, LaunchResult, LocaleEmulatorManager};
 use crate::models::{
@@ -6,7 +7,7 @@ use crate::models::{
 };
 use crate::process_monitor::{self, ProcessMonitor};
 use std::path::{Path, PathBuf};
-use tauri::State;
+use tauri::{Manager, State};
 
 // ===== Play tracking =====
 
@@ -37,19 +38,25 @@ pub fn end_play_session(
 #[tauri::command]
 pub fn update_completion_status(
     db: State<'_, Database>,
+    app: tauri::AppHandle,
     id: String,
     status: CompletionStatus,
 ) -> Result<Game, String> {
-    db.update_completion_status(&id, status)
+    let updated = db.update_completion_status(&id, status)?;
+    crate::account_sync::enqueue_game_update_best_effort(&app, &updated);
+    Ok(updated)
 }
 
 #[tauri::command]
 pub fn update_user_rating(
     db: State<'_, Database>,
+    app: tauri::AppHandle,
     id: String,
     rating: Option<f64>,
 ) -> Result<Game, String> {
-    db.update_user_rating(&id, rating)
+    let updated = db.update_user_rating(&id, rating)?;
+    crate::account_sync::enqueue_game_update_best_effort(&app, &updated);
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -397,7 +404,52 @@ pub fn launch_game(
         "Using persisted game launch path and engine directory"
     );
 
+    let companion_profile = app_handle
+        .path()
+        .app_data_dir()
+        .ok()
+        .and_then(|dir| match companion_tools::load_game_profile(&dir, &id) {
+            Ok(profile) => Some(profile),
+            Err(error) => {
+                tracing::warn!(game_id = %id, error = %error, "Failed to load companion profile; using defaults");
+                None
+            }
+        })
+        .unwrap_or_else(GameCompanionProfile::default);
+
+    let mut detected_tools = companion_tools::detect_companion_tools();
+    if let Some(le) = lem.le_path() {
+        detected_tools.locale_emulator = Some(le.to_string_lossy().into_owned());
+    }
+    if let Some(nt) = lem.ntleas_path() {
+        detected_tools.ntleas = Some(nt.to_string_lossy().into_owned());
+    }
+
+    let engine_needs_jp = engine_config.as_ref().is_some_and(|config| {
+        config.engine != locale::GameEngine::Other
+            && config.locale_methods.iter().any(|method| {
+                matches!(
+                    method,
+                    locale::LocaleMethod::LocaleEmulator | locale::LocaleMethod::Ntleas
+                )
+            })
+    });
     let force_jp = force_locale_jp.unwrap_or(false);
+    let is_likely_jp = force_jp
+        || companion_tools::is_likely_japanese_game(
+            &game.name,
+            game.metadata.original_name.as_deref(),
+            engine_needs_jp,
+        );
+    let companion_plan = companion_tools::build_companion_launch_plan(
+        &companion_profile,
+        &detected_tools,
+        is_likely_jp,
+    );
+    for note in &companion_plan.notes {
+        tracing::warn!(game_id = %id, note = %note, "Companion launch plan note");
+    }
+
     let locale_method = if force_jp {
         if lem.is_le_available() {
             locale::LocaleMethod::LocaleEmulator
@@ -406,22 +458,91 @@ pub fn launch_game(
         } else {
             return Err("需要日区启动但未安装 Locale Emulator 或 NTLEAS".into());
         }
-    } else if let Some(ref config) = engine_config {
-        lem.get_best_method(config)
     } else {
-        locale::LocaleMethod::DirectLaunch
+        match companion_plan.locale_runner {
+            CompanionLocaleRunner::LocaleEmulator => {
+                if lem.le_path().is_none() {
+                    if let Some(ref le) = companion_plan.locale_tool_path {
+                        lem.set_custom_le_path(Some(PathBuf::from(le)));
+                    }
+                }
+                if lem.is_le_available() {
+                    locale::LocaleMethod::LocaleEmulator
+                } else {
+                    locale::LocaleMethod::DirectLaunch
+                }
+            }
+            CompanionLocaleRunner::Ntleas => {
+                if lem.ntleas_path().is_none() {
+                    if let Some(ref nt) = companion_plan.locale_tool_path {
+                        lem.set_custom_ntleas_path(Some(PathBuf::from(nt)));
+                    }
+                }
+                if lem.is_ntleas_available() {
+                    locale::LocaleMethod::Ntleas
+                } else {
+                    locale::LocaleMethod::DirectLaunch
+                }
+            }
+            CompanionLocaleRunner::Direct => locale::LocaleMethod::DirectLaunch,
+        }
     };
 
-    let locale_str = if force_jp { "ja-JP" } else { "zh-CN" };
-    let session_id = db.start_play_session(&id)?;
-    let child = lem.launch_with_locale(&exe_path, &locale_method, locale_str)?;
+    let locale_str = if force_jp
+        || matches!(
+            locale_method,
+            locale::LocaleMethod::LocaleEmulator | locale::LocaleMethod::Ntleas
+        ) {
+        "ja-JP"
+    } else {
+        "zh-CN"
+    };
+    let spawned_companions = if companion_plan.companions.is_empty() {
+        Vec::new()
+    } else {
+        companion_tools::spawn_companion_tools(&companion_plan)
+    };
+
+    let db_ref = db.inner();
+    let (session_id, child, spawned_companions) = launch_game_with_companion_rollback(
+        spawned_companions,
+        || db_ref.start_play_session(&id),
+        || {
+            lem.launch_with_locale_and_args(
+                &exe_path,
+                &locale_method,
+                locale_str,
+                &companion_plan.pre_launch_args,
+            )
+        },
+        |started_session_id, companions| {
+            if let Some(session_id) = started_session_id {
+                let _ = db_ref.end_play_session(&id, session_id, 0);
+            }
+            if !companions.is_empty() {
+                companion_tools::terminate_spawned_companions(companions);
+            }
+        },
+    )?;
     let child_id = child.id();
 
-    monitor.register(child_id, &session_id, &id);
-    if let Err(error) = process_monitor::spawn_exit_watcher(child, app_handle.clone()) {
+    let focus_install_dir = resolve_focus_install_dir(&exe_path, game.install_dir.as_deref());
+    monitor.register_with_install_dir(child_id, &session_id, &id, focus_install_dir.clone());
+    if let Err(error) = process_monitor::spawn_exit_watcher_with_install_dir(
+        child,
+        app_handle.clone(),
+        focus_install_dir,
+    ) {
         monitor.unregister_by_session(&session_id);
-        let _ = db.end_play_session(&id, &session_id, 0);
+        let _ = db_ref.end_play_session(&id, &session_id, 0);
+        if !spawned_companions.is_empty() {
+            companion_tools::terminate_spawned_companions(spawned_companions);
+        }
         return Err(error);
+    }
+
+    if companion_plan.close_companions_on_exit && !spawned_companions.is_empty() {
+        companion_tools::spawn_companion_exit_cleanup(child_id, spawned_companions);
     }
 
     if game.metadata.engine.is_none() {
@@ -446,6 +567,34 @@ pub fn launch_game(
     );
 
     Ok(result)
+}
+
+fn launch_game_with_companion_rollback<C, S, P, FStart, FSpawn, FRollback>(
+    companions: C,
+    start_session: FStart,
+    spawn_game: FSpawn,
+    on_rollback: FRollback,
+) -> Result<(S, P, C), String>
+where
+    FStart: FnOnce() -> Result<S, String>,
+    FSpawn: FnOnce() -> Result<P, String>,
+    FRollback: FnOnce(Option<&S>, C),
+{
+    let session_id = match start_session() {
+        Ok(session_id) => session_id,
+        Err(err) => {
+            on_rollback(None, companions);
+            return Err(err);
+        }
+    };
+    let child = match spawn_game() {
+        Ok(child) => child,
+        Err(err) => {
+            on_rollback(Some(&session_id), companions);
+            return Err(err);
+        }
+    };
+    Ok((session_id, child, companions))
 }
 
 fn resolve_platform_launch_uri<'a>(
@@ -487,6 +636,19 @@ fn resolve_engine_detection_dir(
     }
 
     std::env::current_dir().map_err(|error| format!("无法确定游戏引擎检测目录: {error}"))
+}
+fn resolve_focus_install_dir(exe_path: &Path, stored_install_dir: Option<&str>) -> Option<PathBuf> {
+    stored_install_dir
+        .map(str::trim)
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_dir())
+        .or_else(|| {
+            exe_path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .map(Path::to_path_buf)
+        })
 }
 fn resolve_launch_executable(value: &str) -> Result<PathBuf, String> {
     let value = value.trim();
@@ -576,5 +738,40 @@ mod launch_path_tests {
     fn empty_or_missing_selected_path_is_rejected() {
         assert!(resolve_launch_executable("  ").is_err());
         assert!(resolve_launch_executable("this-file-does-not-exist.exe").is_err());
+    }
+
+    #[test]
+    fn companion_rollback_fires_on_session_and_spawn_errors_only() {
+        use super::launch_game_with_companion_rollback;
+
+        let mut rolled_back: Option<(Option<String>, Vec<u32>)> = None;
+        let session_err = launch_game_with_companion_rollback(
+            vec![101u32, 102u32],
+            || Err::<String, _>("session failed".to_string()),
+            || Ok::<u32, _>(999),
+            |sid, comps| rolled_back = Some((sid.cloned(), comps)),
+        );
+        assert_eq!(session_err, Err("session failed".to_string()));
+        assert_eq!(rolled_back, Some((None, vec![101, 102])));
+
+        let mut rolled_back = None;
+        let spawn_err = launch_game_with_companion_rollback(
+            vec![201u32],
+            || Ok::<String, _>("sess-1".to_string()),
+            || Err::<u32, _>("spawn failed".to_string()),
+            |sid, comps| rolled_back = Some((sid.cloned(), comps)),
+        );
+        assert_eq!(spawn_err, Err("spawn failed".to_string()));
+        assert_eq!(rolled_back, Some((Some("sess-1".to_string()), vec![201])));
+
+        let mut rollback_called = false;
+        let ok = launch_game_with_companion_rollback(
+            vec![301u32],
+            || Ok::<String, _>("sess-2".to_string()),
+            || Ok::<u32, _>(4242),
+            |_sid, _comps| rollback_called = true,
+        );
+        assert_eq!(ok, Ok(("sess-2".to_string(), 4242, vec![301])));
+        assert!(!rollback_called);
     }
 }

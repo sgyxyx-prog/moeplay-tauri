@@ -68,14 +68,17 @@ pub struct CloudSyncConfig {
     pub sync_directory: String,
     pub auto_sync: bool,
     pub sync_interval_seconds: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub s3: Option<crate::sync::s3_provider::S3Config>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum CloudProvider {
     None,
     WebDAV,
     AliyunOSS,
     LocalFolder,
+    S3Compatible,
 }
 
 const SAVE_KEYWORDS: &[&str] = &[
@@ -128,6 +131,7 @@ impl Default for CloudSyncConfig {
                 .to_string(),
             auto_sync: false,
             sync_interval_seconds: 3600,
+            s3: None,
         }
     }
 }
@@ -149,8 +153,74 @@ pub fn detect_save_candidates(
     developer: Option<&str>,
     engine: Option<&str>,
 ) -> Vec<SaveCandidateDir> {
-    let mut candidates = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    detect_save_candidates_with_manifest(game_dir, game_name, developer, engine, None, &[], None)
+}
+
+/// 高级存档目录探测（含 Ludusavi 规则匹配）。
+///
+/// Manifest 命中会以最高置信度（`score = 100`）参与合并去重，若与启发式
+/// 候选指向同一目录，保留更高的分数。
+pub fn detect_save_candidates_with_manifest(
+    game_dir: &Path,
+    game_name: &str,
+    developer: Option<&str>,
+    engine: Option<&str>,
+    original_name: Option<&str>,
+    aliases: &[String],
+    steam_app_id: Option<&str>,
+) -> Vec<SaveCandidateDir> {
+    let query = crate::sync::ludusavi::ManifestLookupQuery {
+        game_name: game_name.to_string(),
+        original_name: original_name.map(ToString::to_string),
+        aliases: aliases.to_vec(),
+        steam_app_id: steam_app_id.map(ToString::to_string),
+        install_dir: Some(game_dir.to_path_buf()),
+        developer: developer.map(ToString::to_string),
+    };
+    let manifest_hits = crate::sync::ludusavi::resolve_manifest_candidates(
+        crate::sync::ludusavi::builtin_index(),
+        &query,
+    );
+    detect_save_candidates_merging_manifest(game_dir, game_name, developer, engine, manifest_hits)
+}
+
+fn detect_save_candidates_merging_manifest(
+    game_dir: &Path,
+    game_name: &str,
+    developer: Option<&str>,
+    engine: Option<&str>,
+    manifest_hits: Vec<SaveCandidateDir>,
+) -> Vec<SaveCandidateDir> {
+    let mut by_key: HashMap<String, SaveCandidateDir> = HashMap::new();
+
+    for hit in manifest_hits {
+        let path = PathBuf::from(&hit.path);
+        if !path.is_dir() {
+            continue;
+        }
+        let canonical = path.canonicalize().unwrap_or(path);
+        let key = canonical.to_string_lossy().to_lowercase();
+        let (file_count, total_size, last_write_time) = dir_stats(&canonical, true);
+        if file_count == 0 {
+            continue;
+        }
+        let candidate = SaveCandidateDir {
+            path: canonical.to_string_lossy().to_string(),
+            category: hit.category,
+            score: hit.score.clamp(0, 100),
+            write_count: hit.write_count,
+            last_write_time: last_write_time.map(format_datetime),
+            file_count,
+            total_size_bytes: total_size,
+            matched_rule: hit.matched_rule,
+        };
+        match by_key.get(&key) {
+            Some(existing) if existing.score >= candidate.score => {}
+            _ => {
+                by_key.insert(key, candidate);
+            }
+        }
+    }
 
     for (path, category, base_score, rule) in
         candidate_paths(game_dir, game_name, developer, engine)
@@ -161,10 +231,6 @@ pub fn detect_save_candidates(
 
         let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
         let key = canonical.to_string_lossy().to_lowercase();
-        if !seen.insert(key) {
-            continue;
-        }
-
         let (file_count, total_size, last_write_time) = dir_stats(&canonical, true);
         if file_count == 0 {
             continue;
@@ -176,7 +242,7 @@ pub fn detect_save_candidates(
         }
         score = score.clamp(0, 100);
 
-        candidates.push(SaveCandidateDir {
+        let candidate = SaveCandidateDir {
             path: canonical.to_string_lossy().to_string(),
             category,
             score,
@@ -185,12 +251,21 @@ pub fn detect_save_candidates(
             file_count,
             total_size_bytes: total_size,
             matched_rule: rule,
-        });
+        };
+
+        match by_key.get(&key) {
+            Some(existing) if existing.score >= candidate.score => {}
+            _ => {
+                by_key.insert(key, candidate);
+            }
+        }
     }
 
+    let mut candidates: Vec<SaveCandidateDir> = by_key.into_values().collect();
     candidates.sort_by(|a, b| {
         b.score
             .cmp(&a.score)
+            .then_with(|| (b.category == "Manifest").cmp(&(a.category == "Manifest")))
             .then_with(|| b.file_count.cmp(&a.file_count))
     });
     candidates.truncate(16);
@@ -749,6 +824,23 @@ pub async fn sync_snapshots_to_cloud(
                 synced += 1;
             }
         }
+        CloudProvider::S3Compatible => {
+            let (s3_cfg, access_key_id, secret_access_key) = s3_params(config)?;
+            for snapshot in snapshots {
+                let rel_key = format!("{game_id}/{}", snapshot.file_name);
+                let key = crate::sync::s3_provider::join_object_key(&s3_cfg.prefix, &rel_key)?;
+                let content = fs::read(&snapshot.file_path).map_err(|e| e.to_string())?;
+                crate::sync::s3_provider::put_object(
+                    s3_cfg,
+                    access_key_id,
+                    secret_access_key,
+                    &key,
+                    content,
+                )
+                .await?;
+                synced += 1;
+            }
+        }
         CloudProvider::AliyunOSS => return Err("阿里云 OSS 尚未实现".to_string()),
         CloudProvider::None => {}
     }
@@ -813,6 +905,23 @@ pub async fn sync_to_cloud(
                 .join(local_path.file_name().unwrap_or_default());
             std::fs::copy(local_path, &target).map_err(|e| e.to_string())?;
         }
+        CloudProvider::S3Compatible => {
+            let (s3_cfg, access_key_id, secret_access_key) = s3_params(config)?;
+            let file_name = local_path
+                .file_name()
+                .ok_or_else(|| "无效的本地存档文件路径".to_string())?
+                .to_string_lossy();
+            let key = crate::sync::s3_provider::join_object_key(&s3_cfg.prefix, &file_name)?;
+            let content = std::fs::read(local_path).map_err(|e| e.to_string())?;
+            crate::sync::s3_provider::put_object(
+                s3_cfg,
+                access_key_id,
+                secret_access_key,
+                &key,
+                content,
+            )
+            .await?;
+        }
         CloudProvider::AliyunOSS => {
             // TODO: 阿里云 OSS 集成
             return Err("阿里云 OSS 尚未实现".to_string());
@@ -850,12 +959,89 @@ pub async fn sync_from_cloud(
             let source = PathBuf::from(&config.sync_directory).join(remote_name);
             std::fs::copy(&source, local_path).map_err(|e| e.to_string())?;
         }
+        CloudProvider::S3Compatible => {
+            let (s3_cfg, access_key_id, secret_access_key) = s3_params(config)?;
+            let key = crate::sync::s3_provider::join_object_key(&s3_cfg.prefix, remote_name)?;
+            let content = crate::sync::s3_provider::get_object(
+                s3_cfg,
+                access_key_id,
+                secret_access_key,
+                &key,
+            )
+            .await?;
+            std::fs::write(local_path, &content).map_err(|e| e.to_string())?;
+        }
         CloudProvider::AliyunOSS => {
             return Err("阿里云 OSS 尚未实现".to_string());
         }
         CloudProvider::None => {}
     }
     Ok(())
+}
+
+/// Inject the S3 secret key from [`crate::secret_store::SecretStore`] into an
+/// in-memory clone of `config` without mutating or persisting plaintext secrets.
+pub fn apply_s3_secret_from_store(
+    config: &CloudSyncConfig,
+    store: &crate::secret_store::SecretStore,
+) -> Result<CloudSyncConfig, String> {
+    if config.provider != CloudProvider::S3Compatible {
+        return Ok(config.clone());
+    }
+    if config.password.as_deref().is_some_and(|s| !s.is_empty()) {
+        return Ok(config.clone());
+    }
+    let s3_cfg = config
+        .s3
+        .as_ref()
+        .ok_or_else(|| "S3 配置缺失（需要 endpoint / bucket / region）".to_string())?;
+    let secret = store
+        .get(
+            crate::secret_store::SecretKind::S3SecretKey,
+            Some(&s3_cfg.endpoint),
+        )
+        .map_err(|e| e.to_string())?;
+    let mut resolved = config.clone();
+    resolved.password = secret;
+    Ok(resolved)
+}
+
+/// Probe S3-compatible bucket reachability using `ListObjectsV2`.
+pub async fn test_s3_connection(
+    config: &crate::sync::s3_provider::S3Config,
+    access_key_id: &str,
+    secret_access_key: &str,
+) -> Result<(), String> {
+    let access_key_id = access_key_id.trim();
+    if access_key_id.is_empty() {
+        return Err("S3 凭据缺失（access_key_id）".to_string());
+    }
+    if secret_access_key.is_empty() {
+        return Err("S3 凭据缺失（secret_access_key）".to_string());
+    }
+    crate::sync::s3_provider::list_objects(config, access_key_id, secret_access_key, None).await?;
+    Ok(())
+}
+
+fn s3_params(
+    config: &CloudSyncConfig,
+) -> Result<(&crate::sync::s3_provider::S3Config, &str, &str), String> {
+    let s3_cfg = config
+        .s3
+        .as_ref()
+        .ok_or_else(|| "S3 配置缺失（需要 endpoint / bucket / region）".to_string())?;
+    let access_key_id = config
+        .username
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "S3 凭据缺失（access_key_id）".to_string())?;
+    let secret_access_key = config
+        .password
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "S3 凭据缺失（secret_access_key）".to_string())?;
+    Ok((s3_cfg, access_key_id, secret_access_key))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -990,6 +1176,11 @@ fn is_user_dir(path: &Path) -> bool {
     .into_iter()
     .flatten()
     .any(|root| path.starts_with(root))
+}
+
+pub(crate) fn dir_stats_snapshot(path: &Path) -> (u32, u64, Option<String>) {
+    let (file_count, total_size, last_write) = dir_stats(path, true);
+    (file_count, total_size, last_write.map(format_datetime))
 }
 
 fn dir_stats(path: &Path, recursive: bool) -> (u32, u64, Option<DateTime<Utc>>) {
@@ -1240,4 +1431,210 @@ fn add_dir_to_zip(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sync::s3_provider::S3Config;
+    use tempfile::tempdir;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[test]
+    fn merges_manifest_hit_with_highest_score_and_deduplicates() {
+        let temp = tempdir().unwrap();
+        let save_dir = temp.path().join("save");
+        fs::create_dir_all(&save_dir).unwrap();
+        fs::write(save_dir.join("slot1.sav"), b"data").unwrap();
+
+        let manifest_hits = vec![SaveCandidateDir {
+            path: save_dir.to_string_lossy().to_string(),
+            category: "Manifest".to_string(),
+            score: 100,
+            write_count: 0,
+            last_write_time: None,
+            file_count: 0,
+            total_size_bytes: 0,
+            matched_rule: "ludusavi:steam:12345".to_string(),
+        }];
+
+        let merged =
+            detect_save_candidates_merging_manifest(temp.path(), "Demo", None, None, manifest_hits);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].score, 100);
+        assert_eq!(merged[0].category, "Manifest");
+        assert_eq!(merged[0].matched_rule, "ludusavi:steam:12345");
+        assert_eq!(merged[0].file_count, 1);
+    }
+
+    #[test]
+    fn cloud_sync_config_serde_backward_compat_and_s3_variant() {
+        let legacy_json = r#"{
+            "enabled": true,
+            "provider": "WebDAV",
+            "server_url": "https://dav.example.test",
+            "username": "u",
+            "password": null,
+            "sync_directory": "/tmp",
+            "auto_sync": false,
+            "sync_interval_seconds": 3600
+        }"#;
+        let legacy: CloudSyncConfig = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(legacy.provider, CloudProvider::WebDAV);
+        assert!(legacy.s3.is_none());
+
+        let provider_json = serde_json::to_string(&CloudProvider::S3Compatible).unwrap();
+        assert_eq!(provider_json, "\"S3Compatible\"");
+    }
+
+    #[tokio::test]
+    async fn s3_compatible_sync_to_and_from_cloud_round_trips() {
+        let server = MockServer::start().await;
+        let temp = tempdir().unwrap();
+        let src = temp.path().join("snap1.zip");
+        let dst = temp.path().join("downloaded.zip");
+        fs::write(&src, b"zip-content").unwrap();
+
+        Mock::given(method("PUT"))
+            .and(path("/bucket/saves/snap1.zip"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+
+        Mock::given(method("GET"))
+            .and(path("/bucket/saves/snap1.zip"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"zip-content".to_vec()))
+            .mount(&server)
+            .await;
+
+        let config = CloudSyncConfig {
+            enabled: true,
+            provider: CloudProvider::S3Compatible,
+            server_url: None,
+            username: Some("ak".to_string()),
+            password: Some("sk".to_string()),
+            sync_directory: String::new(),
+            auto_sync: false,
+            sync_interval_seconds: 3600,
+            s3: Some(S3Config {
+                endpoint: server.uri(),
+                bucket: "bucket".to_string(),
+                region: "us-east-1".to_string(),
+                prefix: "saves".to_string(),
+            }),
+        };
+
+        sync_to_cloud(&config, &src).await.unwrap();
+        sync_from_cloud(&config, "snap1.zip", &dst).await.unwrap();
+        assert_eq!(fs::read(&dst).unwrap(), b"zip-content");
+
+        let mut missing_cfg = config.clone();
+        missing_cfg.s3 = None;
+        assert!(sync_to_cloud(&missing_cfg, &src).await.is_err());
+
+        let mut missing_cred = config;
+        missing_cred.password = None;
+        assert!(sync_from_cloud(&missing_cred, "snap1.zip", &dst)
+            .await
+            .is_err());
+    }
+
+    #[test]
+    fn apply_s3_secret_from_store_uses_endpoint_origin_without_mutating_input() {
+        use crate::secret_store::{BackendError, SecretBackend, SecretKind, SecretStore};
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Default)]
+        struct MemBackend(Mutex<HashMap<(String, String), String>>);
+
+        impl SecretBackend for MemBackend {
+            fn set(&self, service: &str, account: &str, secret: &str) -> Result<(), BackendError> {
+                self.0.lock().unwrap().insert(
+                    (service.to_string(), account.to_string()),
+                    secret.to_string(),
+                );
+                Ok(())
+            }
+
+            fn get(&self, service: &str, account: &str) -> Result<String, BackendError> {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .get(&(service.to_string(), account.to_string()))
+                    .cloned()
+                    .ok_or(BackendError::Missing)
+            }
+
+            fn delete(&self, service: &str, account: &str) -> Result<(), BackendError> {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .remove(&(service.to_string(), account.to_string()))
+                    .map(|_| ())
+                    .ok_or(BackendError::Missing)
+            }
+        }
+
+        let store = SecretStore::with_backend(Arc::new(MemBackend::default()));
+        store
+            .set(
+                SecretKind::S3SecretKey,
+                Some("https://r2.example.test/custom"),
+                "secret-from-store",
+            )
+            .unwrap();
+
+        let config = CloudSyncConfig {
+            enabled: true,
+            provider: CloudProvider::S3Compatible,
+            server_url: None,
+            username: Some("ak".to_string()),
+            password: None,
+            sync_directory: String::new(),
+            auto_sync: false,
+            sync_interval_seconds: 3600,
+            s3: Some(S3Config {
+                endpoint: "https://r2.example.test".to_string(),
+                bucket: "saves".to_string(),
+                region: "auto".to_string(),
+                prefix: "moeplay".to_string(),
+            }),
+        };
+
+        let resolved = apply_s3_secret_from_store(&config, &store).unwrap();
+        assert_eq!(resolved.password.as_deref(), Some("secret-from-store"));
+        assert!(config.password.is_none());
+
+        let mut missing_s3 = config.clone();
+        missing_s3.s3 = None;
+        assert!(apply_s3_secret_from_store(&missing_s3, &store).is_err());
+
+        let mut other_origin = config;
+        other_origin.s3.as_mut().unwrap().endpoint = "https://other.example.test".to_string();
+        let unresolved = apply_s3_secret_from_store(&other_origin, &store).unwrap();
+        assert!(unresolved.password.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_s3_connection_lists_bucket_objects() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/bucket"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_string("<ListBucketResult></ListBucketResult>"),
+            )
+            .mount(&server)
+            .await;
+
+        let cfg = S3Config {
+            endpoint: server.uri(),
+            bucket: "bucket".to_string(),
+            region: "auto".to_string(),
+            prefix: "saves".to_string(),
+        };
+        test_s3_connection(&cfg, "ak", "sk").await.unwrap();
+        assert!(test_s3_connection(&cfg, "", "sk").await.is_err());
+        assert!(test_s3_connection(&cfg, "ak", "").await.is_err());
+    }
 }

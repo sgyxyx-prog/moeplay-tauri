@@ -77,9 +77,10 @@ describe("first-run wizard ui-v2 migration contract", () => {
 		expect(wizardSource).toContain("saveAndFinish");
 	});
 
-	it("keeps the fadeInScale entry animation and the clipped corner card", () => {
+	it("keeps the fadeInScale entry animation and matte flat card geometry", () => {
 		expect(wizardSource).toContain("fadeInScale");
-		expect(wizardSource).toContain("clip-path: polygon");
+		expect(wizardSource).toContain("border-radius: 3px;");
+		expect(wizardSource).not.toContain("clip-path: polygon");
 	});
 
 	it("gates every animation and transition behind both reduced-motion signals", () => {

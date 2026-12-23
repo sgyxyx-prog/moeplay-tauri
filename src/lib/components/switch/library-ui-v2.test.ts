@@ -92,6 +92,51 @@ describe("library UI-v2 migration contract", () => {
     await fireEvent.keyDown(second, { key: "Enter" });
     expect(onactivate).toHaveBeenCalledWith("game-b");
   });
+
+  it("uses an editorial full-bleed cinema stage and borderless browse chrome", () => {
+    const nav = readFileSync(resolve("src/lib/shell/GlobalTopNavigation.svelte"), "utf8");
+    const shell = readFileSync(resolve("src/lib/features/media-workspace/shell/MediaWorkspaceShell.svelte"), "utf8");
+    const switcher = readFileSync(resolve("src/lib/features/media-workspace/components/MediaModeSwitcher.svelte"), "utf8");
+    const visualSvelte = readFileSync(resolve("src/lib/features/media-workspace/v2/GameVisualV2.svelte"), "utf8");
+    const sceneSvelte = readFileSync(resolve("src/lib/features/media-workspace/v2/GameSceneV2.svelte"), "utf8");
+    const visualCss = readFileSync(resolve("src/lib/features/media-workspace/styles/game-visual.css"), "utf8");
+    const sceneCss = readFileSync(resolve("src/lib/features/media-workspace/styles/game-scene.css"), "utf8");
+    const workspaceCss = readFileSync(resolve("src/lib/features/media-workspace/styles/media-workspace.css"), "utf8");
+
+    // Calm borderless top navigation bar (no glass capsule, no neon/hardcoded colors)
+    expect(nav).toContain("height: 60px;");
+    expect(nav).toContain("border: 0;");
+    expect(nav).toContain("box-shadow: none;");
+    expect(nav).not.toContain("#c7472f");
+    expect(nav).not.toContain("#050505");
+
+    // Redundant chrome, English uppercase monospace labels, and fake 01/02/03 numbering are removed
+    expect(visualSvelte).not.toContain('class="nd-register"');
+    expect(visualSvelte).not.toContain('class="nd-cover-window"');
+    expect(visualSvelte).not.toContain("MOEPLAY / GAME CUBE");
+    expect(visualSvelte).not.toContain("PLAYTIME");
+    expect(visualSvelte).not.toContain("LIBRARY");
+    expect(visualSvelte).not.toContain("nd-chroma-glow");
+    expect(sceneSvelte).not.toContain('class="fs-header"');
+    expect(sceneSvelte).not.toContain("CURRENT FRAME");
+    expect(sceneSvelte).not.toContain("fs-frame-number");
+    expect(switcher).not.toContain("mw-mode-switcher__number");
+    expect(switcher).not.toContain("mw-mode-switcher__rail");
+    expect(shell).toContain("mw-shell--browse");
+    expect(shell).toContain("compact label=");
+    expect(shell).not.toContain("电影档案");
+
+    // Editorial flat buttons, serif headlines, and quiet hairline directory
+    expect(visualCss).toContain("Shippori Mincho");
+    expect(visualCss).toContain("border-radius: 2px");
+    expect(visualCss).toContain("width: 1px;");
+    expect(visualCss).toContain("#F0EDE6");
+    expect(visualCss).toContain("#1A1816");
+    expect(sceneCss).toContain("Shippori Mincho");
+    expect(sceneCss).toContain("border-radius: 2px");
+    expect(workspaceCss).toContain("border-radius: 0;");
+    expect(workspaceCss).toContain("mw-mode-switcher button.active::after");
+  });
 });
 
 

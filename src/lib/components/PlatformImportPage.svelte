@@ -740,17 +740,17 @@
 
     <nav class="step-strip" aria-label={i18n.t("platform_import.steps_aria")}>
       <div class="step-item active">
-        <span class="step-num">01</span>
+        <span class="step-num">1</span>
         <strong>{i18n.t("platform_import.step_connect")}</strong>
         <small>{i18n.t("platform_import.step_connect_hint")}</small>
       </div>
       <div class="step-item">
-        <span class="step-num">02</span>
+        <span class="step-num">2</span>
         <strong>{i18n.t("platform_import.step_preview")}</strong>
         <small>{i18n.t("platform_import.step_preview_hint")}</small>
       </div>
       <div class="step-item">
-        <span class="step-num">03</span>
+        <span class="step-num">3</span>
         <strong>{i18n.t("platform_import.step_import")}</strong>
         <small>{libraryV2Enabled ? i18n.t("platform_import.step_import_hint_v2") : i18n.t("platform_import.step_import_hint_legacy")}</small>
       </div>
@@ -802,7 +802,7 @@
         <Card class="panel account-panel steam-card" padding="lg">
           <div class="panel-head">
             <div>
-              <p class="eyebrow">Steam Account</p>
+              <p class="eyebrow">Steam 账号</p>
               <h2>{i18n.t("platform_import.steam_account_title")}</h2>
             </div>
             <span class="state">{steamLoginMessage}</span>
@@ -899,7 +899,7 @@
         <Card class="panel steam-local-card" padding="lg">
           <div class="panel-head">
             <div>
-              <p class="eyebrow">Steam Local</p>
+              <p class="eyebrow">Steam 本地库</p>
               <h2>{i18n.t("platform_import.local_installed")}</h2>
             </div>
             <Button variant="secondary" press={scanSteamLocal} disabled={scanningSteamLocal}>
@@ -924,7 +924,7 @@
         <Card class="panel epic-card" padding="lg">
           <div class="panel-head">
             <div>
-              <p class="eyebrow">Epic Local</p>
+              <p class="eyebrow">Epic 本地库</p>
               <h2>{i18n.t("platform_import.local_installed")}</h2>
             </div>
             <Button variant="secondary" press={scanEpicLocal} disabled={scanningEpic}>
@@ -1045,13 +1045,14 @@
   }
 
   /* Halftone grain background layer (utility class lives in tokens-v2.css). */
-  .pi-grain { position: absolute; inset: 0; z-index: 0; }
+  .pi-grain { position: absolute; inset: 0; z-index: 0; opacity: 0.015; }
 
   :global(.pi-header) {
     position: relative;
     z-index: 1;
     flex-shrink: 0;
-    padding: 22px 28px 12px;
+    padding: 24px 28px 16px;
+    border-bottom: 1px solid rgba(240, 237, 230, 0.09);
   }
   .pi-header-actions {
     display: flex;
@@ -1067,17 +1068,17 @@
   }
   .eyebrow {
     display: block;
-    font-family: var(--font-mono);
     font-size: 11px;
-    color: var(--accent);
-    letter-spacing: 0;
-    text-transform: uppercase;
+    color: var(--text-muted);
+    letter-spacing: 0.08em;
     margin-bottom: 5px;
   }
   h2 {
     margin: 0;
-    color: #fff;
-    letter-spacing: 0;
+    color: var(--text-primary);
+    font-family: var(--font-display, "Shippori Mincho", "Noto Serif SC", Georgia, serif);
+    font-weight: 600;
+    letter-spacing: -0.01em;
     font-size: 18px;
   }
   :global(.ui-card.connection) {
@@ -1086,18 +1087,22 @@
     flex-direction: column;
     gap: 3px;
     align-items: flex-start;
+    border-radius: 2px;
+    border-color: rgba(240, 237, 230, 0.09);
+    background: var(--bg-surface);
+    box-shadow: none;
   }
   :global(.ui-card.connection) span {
-    color: rgba(255,255,255,0.52);
+    color: var(--text-muted);
     font-size: 11px;
   }
   :global(.ui-card.connection) strong {
-    color: #fff;
+    color: var(--text-primary);
     font-size: 13px;
   }
-  :global(.ui-card.connection.ok) strong { color: var(--color-success); }
-  :global(.ui-card.connection.warn) strong { color: #fbbf24; }
-  :global(.ui-card.connection.busy) strong { color: #93c5fd; }
+  :global(.ui-card.connection.ok) strong { color: var(--color-success, #81c784); }
+  :global(.ui-card.connection.warn) strong { color: var(--accent); }
+  :global(.ui-card.connection.busy) strong { color: var(--text-secondary); }
 
   .step-strip,
   :global(.ui-card.aggregate-bar),
@@ -1110,38 +1115,40 @@
   }
   .step-strip {
     margin: 14px 28px 0;
-    padding: 10px;
+    padding: 0;
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--bg-deep);
+    gap: 0;
+    border: 1px solid rgba(240, 237, 230, 0.09);
+    border-radius: 3px;
+    background: var(--bg-surface);
+    overflow: hidden;
   }
   .step-item {
     min-width: 0;
-    min-height: 58px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 10px 12px;
+    min-height: 54px;
+    border: 0;
+    border-right: 1px solid rgba(240, 237, 230, 0.09);
+    padding: 10px 14px;
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     gap: 2px 10px;
     align-items: center;
-    background: var(--bg-void);
+    background: transparent;
   }
+  .step-item:last-child { border-right: 0; }
   .step-item.active {
-    border-color: rgba(232,85,127,0.34);
-    background: rgba(232,85,127,0.1);
+    background: var(--accent-lo);
+    box-shadow: inset 0 -2px 0 var(--accent);
   }
   .step-num {
     grid-row: span 2;
-    color: var(--accent);
-    font-family: var(--font-mono);
-    font-size: 13px;
-    font-weight: 800;
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 500;
     font-variant-numeric: tabular-nums;
   }
+  .step-item.active .step-num { color: var(--accent); }
   .step-item strong,
   .step-item small {
     min-width: 0;
@@ -1150,11 +1157,12 @@
     white-space: nowrap;
   }
   .step-item strong {
-    color: #fff;
+    color: var(--text-primary);
     font-size: 13px;
+    font-weight: 500;
   }
   .step-item small {
-    color: rgba(255,255,255,0.56);
+    color: var(--text-muted);
     font-size: 11px;
   }
 
@@ -1164,16 +1172,21 @@
     align-items: center;
     justify-content: space-between;
     gap: 16px;
+    border-radius: 3px;
+    border-color: rgba(240, 237, 230, 0.09);
+    background: var(--bg-surface);
+    box-shadow: none;
   }
   :global(.ui-card.aggregate-bar) strong {
     display: block;
-    color: #fff;
+    color: var(--text-primary);
     font-size: 14px;
+    font-weight: 500;
     margin-bottom: 4px;
   }
   :global(.ui-card.aggregate-bar) span {
     display: block;
-    color: rgba(255,255,255,0.58);
+    color: var(--text-muted);
     font-size: 12px;
     line-height: 1.5;
   }
@@ -1210,6 +1223,10 @@
     display: flex;
     flex-direction: column;
     gap: 14px;
+    border-radius: 3px;
+    border-color: rgba(240, 237, 230, 0.09);
+    background: var(--bg-surface);
+    box-shadow: none;
   }
   :global(.ui-card.account-panel) {
     grid-row: span 2;
@@ -1219,22 +1236,25 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid rgba(240, 237, 230, 0.09);
   }
   .state,
   .path-line {
-    color: rgba(255,255,255,0.58);
+    color: var(--text-muted);
     font-size: 12px;
   }
   .status-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 10px;
+    font-variant-numeric: tabular-nums;
   }
   label span {
     display: block;
-    color: rgba(255,255,255,0.52);
+    color: var(--text-muted);
     font-size: 11px;
-    font-weight: 700;
+    font-weight: 500;
     margin-bottom: 7px;
   }
   .field-row {
@@ -1245,18 +1265,18 @@
   }
   .achievement-sync-row {
     align-items: center;
-    border-top: 1px solid var(--border);
+    border-top: 1px solid rgba(240, 237, 230, 0.09);
     padding-top: 14px;
   }
   .achievement-copy span {
     display: block;
-    color: rgba(255,255,255,0.52);
+    color: var(--text-muted);
     font-size: 11px;
-    font-weight: 700;
+    font-weight: 500;
     margin-bottom: 7px;
   }
   .achievement-copy small {
-    color: rgba(255,255,255,0.58);
+    color: var(--text-muted);
     font-size: 12px;
     line-height: 1.5;
   }
@@ -1282,34 +1302,35 @@
     justify-content: flex-start;
   }
   .banner {
-    border-radius: 8px;
+    border-radius: 2px;
     padding: 10px 12px;
     font-size: 12px;
     line-height: 1.5;
-    border: 1px solid var(--border);
+    border: 1px solid rgba(240, 237, 230, 0.09);
     background: var(--bg-deep);
+    font-variant-numeric: tabular-nums;
   }
   .banner.error {
-    color: #fecaca;
-    border-color: rgba(248,113,113,0.32);
-    background: rgba(127,29,29,0.2);
+    color: #d48a8a;
+    border-color: rgba(212, 138, 138, 0.35);
+    background: var(--bg-deep);
   }
   .banner.ok {
-    color: #bbf7d0;
-    border-color: rgba(34,197,94,0.3);
-    background: rgba(22,101,52,0.18);
+    color: var(--text-primary);
+    border-color: rgba(129, 199, 132, 0.35);
+    background: var(--bg-deep);
   }
   .progress {
-    height: 6px;
-    border-radius: 3px;
-    background: rgba(255,255,255,0.08);
+    height: 2px;
+    border-radius: 1px;
+    background: rgba(240, 237, 230, 0.12);
     overflow: hidden;
   }
   .progress span {
     display: block;
     width: 38%;
     height: 100%;
-    background: linear-gradient(90deg, var(--accent), rgba(232, 85, 127, 0.62));
+    background: var(--accent);
     animation: slide 1.1s ease-in-out infinite alternate;
   }
   @keyframes slide {
@@ -1318,7 +1339,7 @@
   }
   .candidate-box {
     min-width: 0;
-    border-top: 1px solid var(--border);
+    border-top: 1px solid rgba(240, 237, 230, 0.09);
     padding-top: 14px;
   }
   .candidate-head {
@@ -1329,28 +1350,31 @@
     margin-bottom: 10px;
   }
   .candidate-head > span {
-    font-weight: 700;
-    color: #fff;
+    font-weight: 500;
+    color: var(--text-primary);
   }
   .candidate-list {
     max-height: 360px;
     overflow: auto;
     display: flex;
     flex-direction: column;
-    gap: 7px;
+    gap: 0;
     padding-right: 4px;
+    border-top: 1px solid rgba(240, 237, 230, 0.09);
   }
   .candidate-row {
-    min-height: 56px;
+    min-height: 54px;
     display: grid;
     grid-template-columns: 20px minmax(0, 1fr) auto auto auto;
     gap: 10px;
     align-items: center;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--bg-deep);
-    padding: 10px;
+    border: 0;
+    border-bottom: 1px solid rgba(240, 237, 230, 0.09);
+    border-radius: 0;
+    background: transparent;
+    padding: 10px 6px;
   }
+  .candidate-row:hover { background: var(--bg-hover); }
   .candidate-row.muted {
     opacity: 0.58;
   }
@@ -1365,11 +1389,12 @@
     white-space: nowrap;
   }
   .candidate-main strong {
-    color: #fff;
+    color: var(--text-primary);
     font-size: 13px;
+    font-weight: 500;
   }
   .candidate-main small {
-    color: rgba(255,255,255,0.52);
+    color: var(--text-muted);
     font-size: 11px;
     margin-top: 3px;
   }
@@ -1377,17 +1402,19 @@
   .playtime {
     font-family: var(--font-mono);
     font-size: 11px;
-    color: rgba(255,255,255,0.58);
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
   }
   .result-line {
     display: flex;
     gap: 8px;
     flex-wrap: wrap;
     margin-top: 10px;
+    font-variant-numeric: tabular-nums;
   }
   .error-list {
     margin-top: 8px;
-    color: #fecaca;
+    color: #d48a8a;
     font-size: 12px;
   }
   .error-list p {
@@ -1402,10 +1429,14 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
+    border-radius: 3px;
+    border-color: rgba(240, 237, 230, 0.12);
+    background: var(--bg-surface);
+    box-shadow: none;
   }
   :global(.ui-card.done-bar) span {
-    color: rgba(255,255,255,0.74);
-    font-weight: 700;
+    color: var(--text-secondary);
+    font-weight: 500;
   }
   @media (max-width: 1180px) {
     .layout {
@@ -1432,6 +1463,11 @@
     .step-strip {
       grid-template-columns: 1fr;
     }
+    .step-item {
+      border-right: 0;
+      border-bottom: 1px solid rgba(240, 237, 230, 0.09);
+    }
+    .step-item:last-child { border-bottom: 0; }
     .field-row,
     .status-grid {
       grid-template-columns: 1fr;

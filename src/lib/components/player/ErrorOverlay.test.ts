@@ -116,4 +116,25 @@ describe("ErrorOverlay", () => {
     });
     expect(screen.queryByRole("button", { name: "关闭错误提示" })).not.toBeInTheDocument();
   });
+
+  it("规则返回的大段 JSON 不会撑满播放器，同时保留可读摘要和完整日志入口", async () => {
+    const payload = `[${Array.from({ length: 120 }, (_, i) => `{"id":${i},"title":"Episode ${i}"}`).join(",")}]`;
+    const onCopyLog = vi.fn();
+    render(ErrorOverlay, {
+      props: {
+        error: makeError({ kind: "PARSE_EMPTY", httpStatus: 200, detail: payload }),
+        retryCount: 0,
+        onRetry: vi.fn(),
+        onSwitchSource: vi.fn(),
+        onCopyLog,
+      },
+    });
+
+    const detail = screen.getByTestId("player-error-detail");
+    expect(detail.textContent?.length).toBeLessThanOrEqual(280);
+    expect(detail.textContent).toMatch(/…$/);
+    expect(screen.getByText(/错误详情较长，已截断/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /复制日志/ }));
+    expect(onCopyLog).toHaveBeenCalledTimes(1);
+  });
 });

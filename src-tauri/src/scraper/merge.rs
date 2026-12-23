@@ -122,7 +122,7 @@ fn source_weights(source: &str) -> FieldWeights {
             age_rating: 0.9, // DLsite 年龄分级准
             aliases: 0.5,
         },
-        "kungal" | "touchgal" => FieldWeights {
+        "kungal" => FieldWeights {
             title: 0.8,
             description: 0.7,
             cover: 0.8,
@@ -137,6 +137,22 @@ fn source_weights(source: &str) -> FieldWeights {
             homepage: 0.6,
             age_rating: 0.7,
             aliases: 0.7,
+        },
+        "touchgal" => FieldWeights {
+            title: 0.92,      // 中文译名优先
+            description: 0.9, // 中文简介优先
+            cover: 0.8,
+            background: 0.4,
+            tags: 0.92, // 中文标签优先
+            rating: 0.75,
+            release_year: 0.8,
+            developer: 0.8,
+            publisher: 0.6,
+            genres: 0.8,
+            screenshots: 0.6,
+            homepage: 0.6,
+            age_rating: 0.7,
+            aliases: 0.85,
         },
         "ymgal" => FieldWeights {
             title: 0.8,
@@ -224,18 +240,33 @@ fn is_same_game(a: &ScrapeResult, b: &ScrapeResult) -> bool {
     if sim >= DEDUP_SIMILARITY_THRESHOLD {
         return true;
     }
-    // 检查别名交叉匹配
+    // 检查别名交叉匹配（任一侧有 detail 即可匹配对方标题）
     if let Some(ref da) = a.detail {
-        if let Some(ref db) = b.detail {
-            for alias_a in &da.aliases {
-                if string_similarity(alias_a, &b.title) >= DEDUP_SIMILARITY_THRESHOLD {
-                    return true;
-                }
-                for alias_b in &db.aliases {
-                    if string_similarity(alias_a, alias_b) >= DEDUP_SIMILARITY_THRESHOLD {
-                        return true;
-                    }
-                }
+        if da
+            .aliases
+            .iter()
+            .any(|alias_a| string_similarity(alias_a, &b.title) >= DEDUP_SIMILARITY_THRESHOLD)
+        {
+            return true;
+        }
+    }
+    if let Some(ref db) = b.detail {
+        if db
+            .aliases
+            .iter()
+            .any(|alias_b| string_similarity(alias_b, &a.title) >= DEDUP_SIMILARITY_THRESHOLD)
+        {
+            return true;
+        }
+    }
+    if let (Some(da), Some(db)) = (a.detail.as_ref(), b.detail.as_ref()) {
+        for alias_a in &da.aliases {
+            if db
+                .aliases
+                .iter()
+                .any(|alias_b| string_similarity(alias_a, alias_b) >= DEDUP_SIMILARITY_THRESHOLD)
+            {
+                return true;
             }
         }
     }
@@ -798,5 +829,60 @@ mod tests {
         assert!(tags.contains(&"Drama".to_string()));
         assert!(tags.contains(&"Romance".to_string()));
         assert_eq!(tags.len(), 3); // "Visual Novel" deduped
+    }
+
+    #[test]
+    fn test_touchgal_chinese_field_weights_preferred() {
+        let mut vndb = make_result(
+            "Senren Banka",
+            "vndb",
+            "v19073",
+            Some("English VNDB description"),
+            Some(8.8),
+        );
+        vndb.release_year = Some(2016);
+        vndb.tags = vec!["Fantasy".into()];
+
+        let mut touchgal = make_result(
+            "千恋＊万花",
+            "touchgal",
+            "42",
+            Some("中文简介：和风奇幻恋爱冒险"),
+            Some(8.1),
+        );
+        touchgal.release_year = Some(2017);
+        touchgal.tags = vec!["奇幻".into(), "恋爱".into()];
+        touchgal.detail = Some(ScrapeDetail {
+            aliases: vec!["Senren Banka".into()],
+            ..Default::default()
+        });
+
+        let w = source_weights("touchgal");
+        assert!(w.title > source_weights("vndb").title);
+        assert!(w.description > source_weights("vndb").description);
+        assert!(w.tags > source_weights("vndb").tags);
+
+        let merged = merge_results(vec![vndb, touchgal], &MergeConfig::default());
+        assert_eq!(merged.len(), 1);
+        let item = &merged[0];
+        assert_eq!(item.result.title, "千恋＊万花");
+        assert_eq!(
+            item.field_sources.get("title").map(String::as_str),
+            Some("touchgal")
+        );
+        assert_eq!(
+            item.result.description.as_deref(),
+            Some("中文简介：和风奇幻恋爱冒险")
+        );
+        assert_eq!(
+            item.field_sources.get("description").map(String::as_str),
+            Some("touchgal")
+        );
+        // 权威字段仍保留 VNDB
+        assert_eq!(item.result.rating, Some(8.8));
+        assert_eq!(item.result.release_year, Some(2016));
+        assert!(item.result.tags.contains(&"奇幻".to_string()));
+        assert!(item.result.tags.contains(&"恋爱".to_string()));
+        assert!(item.result.tags.contains(&"Fantasy".to_string()));
     }
 }
