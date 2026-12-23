@@ -438,6 +438,15 @@ const COMMANDS: &[&str] = &[
     "account_sync_pull_statuses",
     "account_sync_push_game",
     "account_sync_flush_queue",
+    // ---- Breeze 漫画插件运行时 ----
+    "breeze_catalog",
+    "breeze_installed",
+    "breeze_install",
+    "breeze_uninstall",
+    "breeze_search",
+    "breeze_detail",
+    "breeze_read",
+    "breeze_image",
 ];
 
 fn main() {

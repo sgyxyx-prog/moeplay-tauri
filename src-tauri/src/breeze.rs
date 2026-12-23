@@ -21,7 +21,11 @@ const MAX_PLUGIN_BYTES: usize = 16 * 1024 * 1024;
 
 fn http_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
-        .user_agent(concat!("MoeGame/", env!("CARGO_PKG_VERSION"), " Breeze-compatible"))
+        .user_agent(concat!(
+            "MoeGame/",
+            env!("CARGO_PKG_VERSION"),
+            " Breeze-compatible"
+        ))
         .timeout(Duration::from_secs(45))
         .build()
         .map_err(|e| e.to_string())
@@ -90,7 +94,8 @@ async fn fetch_catalog() -> Result<Value, String> {
     if bytes.len() > 4 * 1024 * 1024 {
         return Err("Breeze 插件索引异常过大".into());
     }
-    let value: Value = serde_json::from_slice(&bytes).map_err(|e| format!("插件索引格式错误: {e}"))?;
+    let value: Value =
+        serde_json::from_slice(&bytes).map_err(|e| format!("插件索引格式错误: {e}"))?;
     if catalog_entries(&value).is_empty() {
         return Err("Breeze 插件索引为空".into());
     }
@@ -99,7 +104,10 @@ async fn fetch_catalog() -> Result<Value, String> {
 
 /// 拉取官方 Breeze 社区插件索引；网络失败时回退到上次缓存。
 #[tauri::command]
-pub async fn breeze_catalog(app: tauri::AppHandle, refresh: Option<bool>) -> Result<Vec<Value>, String> {
+pub async fn breeze_catalog(
+    app: tauri::AppHandle,
+    refresh: Option<bool>,
+) -> Result<Vec<Value>, String> {
     let cache = catalog_cache_path(&app)?;
     if refresh != Some(true) {
         if let Some(v) = read_json(&cache) {
@@ -157,7 +165,9 @@ pub async fn breeze_install(app: tauri::AppHandle, uuid: String) -> Result<Value
         return Err("无效的插件标识".into());
     }
     let cache = catalog_cache_path(&app)?;
-    let mut catalog = read_json(&cache).map(|v| catalog_entries(&v)).unwrap_or_default();
+    let mut catalog = read_json(&cache)
+        .map(|v| catalog_entries(&v))
+        .unwrap_or_default();
     if catalog.is_empty() {
         let fetched = fetch_catalog().await?;
         if let Ok(s) = serde_json::to_string_pretty(&fetched) {
@@ -167,16 +177,19 @@ pub async fn breeze_install(app: tauri::AppHandle, uuid: String) -> Result<Value
     }
     let entry = catalog
         .iter()
-        .find(|item| item.get("manifest").and_then(|m| m.get("uuid")).and_then(Value::as_str) == Some(uuid.as_str()))
+        .find(|item| {
+            item.get("manifest")
+                .and_then(|m| m.get("uuid"))
+                .and_then(Value::as_str)
+                == Some(uuid.as_str())
+        })
         .cloned()
         .ok_or_else(|| "未在插件索引中找到该插件，请刷新索引后重试".to_string())?;
     let manifest = entry.get("manifest").cloned().unwrap_or_else(|| json!({}));
     let update_url = manifest
         .get("updateUrl")
         .and_then(Value::as_str)
-        .or_else(|| {
-            entry.get("repo").and_then(Value::as_str).map(|_| "")
-        });
+        .or_else(|| entry.get("repo").and_then(Value::as_str).map(|_| ""));
     // 个别插件没有 updateUrl，此时由仓库名拼 GitHub latest API。
     let url = match update_url {
         Some(u) if u.starts_with("https://") => u.to_string(),
@@ -197,7 +210,10 @@ pub async fn breeze_install(app: tauri::AppHandle, uuid: String) -> Result<Value
     if !release_resp.status().is_success() {
         return Err(format!("查询插件版本返回 HTTP {}", release_resp.status()));
     }
-    let release: Value = release_resp.json().await.map_err(|e| format!("插件版本信息错误: {e}"))?;
+    let release: Value = release_resp
+        .json()
+        .await
+        .map_err(|e| format!("插件版本信息错误: {e}"))?;
     let assets = release
         .get("assets")
         .and_then(Value::as_array)
@@ -228,7 +244,8 @@ pub async fn breeze_install(app: tauri::AppHandle, uuid: String) -> Result<Value
     if bytes.is_empty() || bytes.len() > MAX_PLUGIN_BYTES {
         return Err("插件包为空或过大".into());
     }
-    let script = std::str::from_utf8(&bytes).map_err(|_| "插件包不是有效的 UTF-8 脚本".to_string())?;
+    let script =
+        std::str::from_utf8(&bytes).map_err(|_| "插件包不是有效的 UTF-8 脚本".to_string())?;
     // 下载成功后才落盘，避免更新失败破坏已有版本。
     let dir = plugin_dir(&app, &uuid)?;
     std::fs::write(dir.join("plugin.cjs"), script).map_err(|e| e.to_string())?;
@@ -271,14 +288,23 @@ async fn run_plugin_raw(script: String, method: String, payload: Value) -> Resul
         let http = http_client()?;
         let sandbox = Sandbox::new(http, Arc::new(AtomicBool::new(false)))?;
         sandbox
-            .call(&wrapped, "__moeplayBreezeCall", vec![json!(method), payload])
+            .call(
+                &wrapped,
+                "__moeplayBreezeCall",
+                vec![json!(method), payload],
+            )
             .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| format!("插件执行任务异常: {e}"))?
 }
 
-async fn run_plugin(app: &tauri::AppHandle, uuid: &str, method: &str, payload: Value) -> Result<Value, String> {
+async fn run_plugin(
+    app: &tauri::AppHandle,
+    uuid: &str,
+    method: &str,
+    payload: Value,
+) -> Result<Value, String> {
     let script = std::fs::read_to_string(plugin_dir(app, uuid)?.join("plugin.cjs"))
         .map_err(|_| "还没有安装这个 Breeze 插件".to_string())?;
     run_plugin_raw(script, method.to_string(), payload).await
@@ -309,7 +335,8 @@ pub async fn breeze_detail(
     comic_id: String,
     extern_data: Option<Value>,
 ) -> Result<Value, String> {
-    let payload = json!({ "comicId": comic_id, "extern": extern_data.unwrap_or_else(|| json!({})) });
+    let payload =
+        json!({ "comicId": comic_id, "extern": extern_data.unwrap_or_else(|| json!({})) });
     run_plugin(&app, &uuid, "getComicDetail", payload).await
 }
 
@@ -378,21 +405,25 @@ mod tests {
         let http = http_client().unwrap();
         let sandbox = Sandbox::new(http, Arc::new(AtomicBool::new(false))).unwrap();
         let info = sandbox
-            .call(&wrapped, "__moeplayBreezeCall", vec![json!("getInfo"), json!({})])
+            .call(
+                &wrapped,
+                "__moeplayBreezeCall",
+                vec![json!("getInfo"), json!({})],
+            )
             .unwrap();
         assert_eq!(info["name"], "测试源");
         let out = sandbox
             .call(
                 &wrapped,
                 "__moeplayBreezeCall",
-                vec![
-                    json!("searchComic"),
-                    json!({"keyword":"海贼 王","page":3}),
-                ],
+                vec![json!("searchComic"), json!({"keyword":"海贼 王","page":3})],
             )
             .unwrap();
         assert_eq!(out["items"][0]["title"], "海贼 王");
-        assert_eq!(out["items"][0]["cover"]["url"], "https://example.com/search?q=%E6%B5%B7%E8%B4%BC+%E7%8E%8B");
+        assert_eq!(
+            out["items"][0]["cover"]["url"],
+            "https://example.com/search?q=%E6%B5%B7%E8%B4%BC+%E7%8E%8B"
+        );
         assert_eq!(out["items"][0]["extern"]["page"], 3);
     }
 
@@ -408,13 +439,18 @@ mod tests {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_else(|| json!({}));
-        let result = tauri::async_runtime::block_on(run_plugin_raw(script, method.clone(), payload));
+        let result =
+            tauri::async_runtime::block_on(run_plugin_raw(script, method.clone(), payload));
         if let Ok(value) = &result {
             let summary = match method.as_str() {
                 "searchComic" => json!({
                     "items": value.pointer("/data/items").and_then(Value::as_array).map(|a| a.len()),
                     "first": value.pointer("/data/items/0").cloned().map(|mut v| {
-                        v.as_object_mut().map(|o| { o.remove("metadata"); o.remove("cover"); o.remove("raw"); });
+                        if let Some(o) = v.as_object_mut() {
+                            o.remove("metadata");
+                            o.remove("cover");
+                            o.remove("raw");
+                        }
                         value_str_preview(&v, 800)
                     }),
                 }),
@@ -448,9 +484,14 @@ mod tests {
                     "base64Len": value.get("base64").and_then(Value::as_str).map(|s| s.len()),
                     "prefix": value.get("base64").and_then(Value::as_str).map(|s| &s[..s.len().min(24)]),
                 }),
-                _ => json!({"keys": value.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>())}),
+                _ => {
+                    json!({"keys": value.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>())})
+                }
             };
-            eprintln!("BREEZE_LIVE_SUMMARY={}", serde_json::to_string(&summary).unwrap_or_default());
+            eprintln!(
+                "BREEZE_LIVE_SUMMARY={}",
+                serde_json::to_string(&summary).unwrap_or_default()
+            );
         }
         assert!(result.is_ok(), "plugin call failed: {:?}", result.err());
     }

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, type Component } from "svelte";
   import StorageNotice from "../features/reading-history/StorageNotice.svelte";
   import { providerResume } from "../features/reading-history/resume.svelte";
   import type { ViewState } from "./ui-v2";
@@ -17,7 +17,6 @@
   import ComicCard from "./comic/ComicCard.svelte";
   import ComicDetail from "./comic/ComicDetail.svelte";
   import ProviderV2Page from "./comic/provider-v2/ProviderV2Page.svelte";
-  import BreezePage from "./comic/BreezePage.svelte";
   import Icon from "./Icon.svelte";
   import { Button, Input, Tag } from "./ui";
   import { AsyncSection, ContentGrid, Drawer, FilterBar, MediaRow, PageHeader, PageShell } from "./ui-v2";
@@ -29,7 +28,9 @@
   type PicacgTab = "explore" | "ranking" | "random" | "favorites" | "history";
 
   let pageMode = $state<PageMode>("normal");
-  let breezePage = $state<{ handleBack: () => boolean }>();
+  // Dynamic component instance: the lazy-loaded Breeze page exposes handleBack().
+  let breezePage = $state<any>();
+  let BreezePageComponent = $state<Component<{ onclose: () => void }> | null>(null);
   $effect(() => { if (providerResume.request) pageMode = "provider-v2"; });
   let searchInput = $state("");
   let adultOpen = $state(false);
@@ -50,6 +51,13 @@
   });
   let sourceTabRefs: Array<HTMLButtonElement | null> = [];
   let picacgTabRefs: Array<HTMLButtonElement | null> = [];
+
+  async function openBreeze() {
+    pageMode = "breeze";
+    if (BreezePageComponent) return;
+    const module = await import("./comic/BreezePage.svelte");
+    BreezePageComponent = module.default;
+  }
 
   const sourceOptions = ORDINARY_SOURCE_OPTIONS;
   const picacgTabs: Array<{ value: PicacgTab; label: string }> = [
@@ -264,12 +272,16 @@
   {#if pageMode === "provider-v2"}
     <ProviderV2Page onlegacy={() => pageMode = "normal"} />
   {:else if pageMode === "breeze"}
-    <BreezePage bind:this={breezePage} onclose={() => pageMode = "normal"} />
+    {#if BreezePageComponent}
+      <BreezePageComponent bind:this={breezePage} onclose={() => pageMode = "normal"} />
+    {:else}
+      <div class="breeze-loading" role="status">正在加载 Breeze 插件…</div>
+    {/if}
   {:else if pageMode === "normal"}
     <PageShell as="div" width="full" ariaLabel="漫画" class="comic-v2-shell" labelledBy="comic-page-title">
       <div class="comic-page-frame">
       {#snippet normalActions()}
-        <Button variant="secondary" size="sm" press={() => (pageMode = "breeze")}><Icon name="download" size={15} />Breeze 插件</Button>
+        <Button variant="secondary" size="sm" press={() => void openBreeze()}><Icon name="download" size={15} />Breeze 插件</Button>
         <Button variant="secondary" size="sm" press={() => (pageMode = "provider-v2")}><Icon name="layers" size={15} />Provider v2</Button>
         <button bind:this={adultTrigger} class="adult-button" type="button" aria-expanded={adultOpen} aria-controls="comic-adult-drawer" onclick={() => (adultOpen = true)}>
           <Icon name="shield" size={15} />18+
@@ -1001,4 +1013,3 @@
     :global(.ordinary-source-section) { padding-bottom: 1rem; }
   }
 </style>
-

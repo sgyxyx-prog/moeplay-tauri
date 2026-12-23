@@ -5,11 +5,11 @@
 萌游是基于 **Tauri 2 + Svelte 5 + Rust** 的本地优先游戏库与 ACG 媒体中心。Windows 管理游戏与资料，Android 提供适合掌机的横屏界面、手柄导航与触控操作。
 
 - 游戏库：本地游戏和模拟器 ROM，封面、收藏、标签与游玩记录。
-- 阅读：漫画章节与单页续读，小说按作品整理历史，各章进度独立保存。
-- 媒体：番剧搜索与播放，多来源入口、可取消换源和结构化错误恢复；来源可用性取决于对应服务。
+- 阅读：漫画章节与单页续读，小说按作品整理历史，各章进度独立保存；漫画支持普通来源、Provider v2 与 Breeze 社区插件源。
+- 媒体：番剧搜索与播放，多来源入口、可取消换源和结构化错误恢复；JSON API 规则支持请求头/请求体、嵌套列表、模板变量、分页与多线路章节；来源可用性取决于对应服务。
 - 追番：收藏来源绑定、实际剧集更新检测、未看数和续播目标管理。
 - 离线：漫画图片与小说正文按章下载、断点恢复、离线阅读和占用管理。
-- 同步与备份：WebDAV 同步保护、番剧/漫画/小说历史 JSON 备份与导入预览。
+- 同步与备份：Bangumi / VNDB 账号列表同步、本地存档候选（含 Ludusavi 规则）、WebDAV 与 S3 兼容对象存储快照、番剧/漫画/小说历史 JSON 备份与导入预览。
 - 外观：五套主题、壁纸与减少动态效果选项。新安装默认“无界流光”。
 
 ## 界面
@@ -20,7 +20,7 @@
 
 ## 下载
 
-[官网下载页](https://moeplay.sgy0719.top) · [GitHub Releases](https://github.com/Cicada0719/moeplay-tauri/releases) · [更新与问题反馈](https://github.com/Cicada0719/moeplay-tauri/issues)
+[官网下载页](https://moeplay.sgy0719.top) · [GitHub Releases](https://github.com/sgyxyx-prog/moeplay-tauri/releases) · [更新与问题反馈](https://github.com/sgyxyx-prog/moeplay-tauri/issues)
 
 | 平台 | 选择 |
 | --- | --- |
@@ -29,7 +29,7 @@
 
 下载页与 Release 的 `release-manifest.json` 列出实际附件、版本、大小和 SHA-256。以已发布清单为准；仓库版本号不代表已完成发布。
 
-当前开发版本为 v0.24.0，包含可取消播放会话、换源失败终态、源健康状态、追番更新中心、漫画/小说离线阅读、三类历史备份和 WebDAV 写入保护。正式发布前以发布清单和回归报告为准；完整变更见 [CHANGELOG](CHANGELOG.md)。
+当前版本为 v0.25.0，新增 Breeze 社区漫画源、番剧 JSON API 规则兼容、账号列表与游戏存档同步、阅读器目录与排版设置等能力。实际可下载内容与文件校验值以发布清单为准；完整变更见 [CHANGELOG](CHANGELOG.md)。
 
 ## 安装与升级
 

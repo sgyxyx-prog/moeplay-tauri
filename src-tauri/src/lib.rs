@@ -4,10 +4,10 @@
 pub mod account_sync;
 pub mod ai;
 pub mod anime;
-pub mod breeze;
 pub mod archive;
 pub mod auto_scrape;
 pub mod autostart;
+pub mod breeze;
 pub mod cloud_save;
 pub mod comic;
 pub mod commands;

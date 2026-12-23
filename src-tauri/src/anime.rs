@@ -908,9 +908,7 @@ async fn execute_rule_api_request(
         match body_type.as_str() {
             "json" => builder = builder.json(&body),
             "form" => {
-                let object = body
-                    .as_object()
-                    .ok_or("API form 请求的 body 必须是对象")?;
+                let object = body.as_object().ok_or("API form 请求的 body 必须是对象")?;
                 let pairs: Vec<(String, String)> = object
                     .iter()
                     .map(|(key, value)| (key.clone(), json_value_text(value)))
@@ -952,9 +950,8 @@ fn render_rule_template(
         let ch = input[index..].chars().next().unwrap_or_default();
         if ch == '@' {
             let previous = input[..index].chars().next_back();
-            let blocked = previous.is_some_and(|value| {
-                value.is_ascii_alphanumeric() || value == '_'
-            });
+            let blocked =
+                previous.is_some_and(|value| value.is_ascii_alphanumeric() || value == '_');
             let mut end = index + ch.len_utf8();
             if !blocked {
                 if let Some(next) = input[end..].chars().next() {
@@ -1503,10 +1500,7 @@ mod tests {
         );
         assert_eq!(json_path_scalar(values[0], "$.id").as_deref(), Some("7"));
 
-        let config = rule
-            .chapter_api_config
-            .as_ref()
-            .unwrap();
+        let config = rule.chapter_api_config.as_ref().unwrap();
         let variables = BTreeMap::from([(
             "slug".to_string(),
             serde_json::Value::String("fixture slug".to_string()),
@@ -1539,14 +1533,8 @@ mod tests {
             json_path_scalar(&body, "$['data'].items[0]['weird.key']").as_deref(),
             Some("quoted")
         );
-        assert_eq!(
-            json_path_scalar(&body, "$.data.items[1].missing"),
-            None
-        );
-        assert_eq!(
-            select_json_path(&body, "$.data.map.*").unwrap().len(),
-            2
-        );
+        assert_eq!(json_path_scalar(&body, "$.data.items[1].missing"), None);
+        assert_eq!(select_json_path(&body, "$.data.map.*").unwrap().len(), 2);
         assert!(select_json_path(&body, "data.items").is_err());
     }
 
@@ -1562,8 +1550,7 @@ mod tests {
             "search?q=%E6%B5%B7%E8%B4%BC%20%E7%8E%8B&page=2"
         );
         assert_eq!(
-            render_rule_template("mail a@keyword and @unknown_ok", &variables, false)
-                .unwrap_err(),
+            render_rule_template("mail a@keyword and @unknown_ok", &variables, false).unwrap_err(),
             "缺少模板变量 @unknown_ok"
         );
         assert_eq!(
@@ -1571,8 +1558,11 @@ mod tests {
             "x=a@keyword"
         );
         assert_eq!(
-            render_rule_value(&serde_json::json!({"page": "@page", "text": "q=@raw"}), &variables)
-                .unwrap(),
+            render_rule_value(
+                &serde_json::json!({"page": "@page", "text": "q=@raw"}),
+                &variables
+            )
+            .unwrap(),
             serde_json::json!({"page": 2, "text": "q=a/b&c"})
         );
     }
