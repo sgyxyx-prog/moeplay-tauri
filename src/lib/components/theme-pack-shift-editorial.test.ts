@@ -21,6 +21,19 @@ describe("shift-editorial theme pack contract", () => {
 		expect(tokenSource).toContain("--bg-deep: #f7f4ee");
 	});
 
+	it("retains 2px editorial hairline geometry and matte serif typography tokens", () => {
+		expect(tokenSource).toContain("--v2-radius-card: 2px;");
+		expect(tokenSource).toContain("--v2-radius-control: 2px;");
+		expect(tokenSource).toContain("--v2-radius-pill: 2px;");
+		expect(tokenSource).toContain("--v2-border-hairline: 0.5px;");
+		expect(tokenSource).toContain('"Shippori Mincho"');
+		expect(tokenSource).toContain("--v2-glass-blur: none;");
+		expect(tokenSource).toContain("--v2-grain-opacity: 0.025;");
+		expect(tokenSource).toContain("--v2-chroma-intensity: 0.18;");
+		expect(tokenSource).toContain("--v2-shadow-ambient: none;");
+		expect(tokenSource).toContain("#C7472F");
+	});
+
 	it("ships the final composition module per spec", async () => {
 		const art = await import(pathToFileURL(resolve(root, "scripts/theme-art/shift-editorial.mjs")).href);
 		expect(Array.isArray(art.wallpapers)).toBe(true);

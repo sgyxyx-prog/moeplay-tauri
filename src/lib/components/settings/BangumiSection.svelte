@@ -7,6 +7,7 @@
   import Input from "../ui/Input.svelte";
   import SegmentControl from "../ui/SegmentControl.svelte";
   import Icon from "../Icon.svelte";
+  import AccountSyncPanel from "../sync/AccountSyncPanel.svelte";
   import "./settings-shared.css";
 
   let bangumiTokenInput = $state("");
@@ -134,4 +135,7 @@
       <div class="ops-msg" style="color: #e8557f;">{animeStore.bangumiSyncError}</div>
     {/if}
   {/if}
+
+  <div class="s-divider"></div>
+  <AccountSyncPanel />
 </Card>

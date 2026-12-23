@@ -18,9 +18,21 @@ describe("caution-industrial theme pack contract", () => {
 
 	it("ships the calibrated token block", () => {
 		expect(tokenSource).toContain('[data-theme-pack="caution-industrial"]');
-		expect(tokenSource).toContain("--accent: #f59e0b");
-		expect(tokenSource).toContain("--accent-hi: #ffb93d");
-		expect(tokenSource).toContain("--mascot-accent: #9aa4b0");
+		expect(tokenSource).toContain("--bg: #121315");
+		expect(tokenSource).toContain("--accent: #d4943a");
+		expect(tokenSource).toContain("--accent-hi: #e2a856");
+		expect(tokenSource).toContain("--mascot-accent: #a7a39b");
+	});
+
+	it("defines matte graphite 4D tokens with tabular numerals", () => {
+		expect(tokenSource).toContain("--v2-radius-card: 3px;");
+		expect(tokenSource).toContain("--v2-radius-control: 2px;");
+		expect(tokenSource).toContain("--v2-radius-pill: 2px;");
+		expect(tokenSource).toContain("--v2-tracking-eyebrow: 0.12em;");
+		expect(tokenSource).toContain("--v2-glass-blur: none;");
+		expect(tokenSource).toContain("--v2-chroma-intensity: 0.25;");
+		expect(tokenSource).toContain("--v2-shadow-ambient: none;");
+		expect(tokenSource).toContain("font-variant-numeric: tabular-nums;");
 	});
 
 	it("ships the final composition module per spec", async () => {

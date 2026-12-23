@@ -129,14 +129,17 @@ async fn end_to_end_upload_merge_download() {
     let db = HistoryDb::open(dir.path()).expect("open history db");
     for (index, cid) in ["c1", "c2", "c3"].iter().enumerate() {
         let id = format!("l{}", index + 1);
-        db.upsert(&history_record(
-            &id,
-            cid,
-            cid,
-            "s1",
-            1000 * (index as i64 + 1),
-            index as i64 + 1,
-        ))
+        HistoryRepo::upsert(
+            &db,
+            &history_record(
+                &id,
+                cid,
+                cid,
+                "s1",
+                1000 * (index as i64 + 1),
+                index as i64 + 1,
+            ),
+        )
         .expect("upsert local");
     }
     let remote = vec![
@@ -174,9 +177,10 @@ async fn two_devices_converge_to_newest_progress() {
     // 设备 A：看到第 8 页（较新 updated_at）。
     let dir_a = tempfile::tempdir().expect("tempdir a");
     let db_a = HistoryDb::open(dir_a.path()).expect("open a");
-    db_a.upsert(&history_record(
-        "a8", "anime1", "My Anime", "s1", 2_000_000, 8,
-    ))
+    HistoryRepo::upsert(
+        &db_a,
+        &history_record("a8", "anime1", "My Anime", "s1", 2_000_000, 8),
+    )
     .expect("upsert a");
     let server_a = MockServer::start().await;
     mount_ok_webdav(&server_a, None).await; // 远端为空
@@ -194,9 +198,10 @@ async fn two_devices_converge_to_newest_progress() {
     // 设备 B：本地还是第 5 页（较旧）；远端已是设备 A 上传的第 8 页。
     let dir_b = tempfile::tempdir().expect("tempdir b");
     let db_b = HistoryDb::open(dir_b.path()).expect("open b");
-    db_b.upsert(&history_record(
-        "b5", "anime1", "My Anime", "s1", 1_000_000, 5,
-    ))
+    HistoryRepo::upsert(
+        &db_b,
+        &history_record("b5", "anime1", "My Anime", "s1", 1_000_000, 5),
+    )
     .expect("upsert b");
     let server_b = MockServer::start().await;
     let remote_body = serde_json::to_vec(&remote_after_a).expect("serialize remote");
@@ -222,14 +227,17 @@ async fn network_drop_is_idempotent_and_preserves_local() {
     let db = HistoryDb::open(dir.path()).expect("open history db");
     for (index, cid) in ["c1", "c2", "c3"].iter().enumerate() {
         let id = format!("l{}", index + 1);
-        db.upsert(&history_record(
-            &id,
-            cid,
-            cid,
-            "s1",
-            1000 * (index as i64 + 1),
-            index as i64 + 1,
-        ))
+        HistoryRepo::upsert(
+            &db,
+            &history_record(
+                &id,
+                cid,
+                cid,
+                "s1",
+                1000 * (index as i64 + 1),
+                index as i64 + 1,
+            ),
+        )
         .expect("upsert local");
     }
     let remote = vec![
@@ -306,7 +314,7 @@ async fn network_drop_is_idempotent_and_preserves_local() {
 async fn auth_failure_preserves_local() {
     let dir = tempfile::tempdir().expect("tempdir");
     let db = HistoryDb::open(dir.path()).expect("open history db");
-    db.upsert(&history_record("l1", "c1", "c1", "s1", 1000, 1))
+    HistoryRepo::upsert(&db, &history_record("l1", "c1", "c1", "s1", 1000, 1))
         .expect("upsert local");
 
     let server = MockServer::start().await;
@@ -330,7 +338,7 @@ async fn auth_failure_preserves_local() {
 async fn remote_corrupt_json_returns_parse_and_zero_writes() {
     let dir = tempfile::tempdir().expect("tempdir");
     let db = HistoryDb::open(dir.path()).expect("open history db");
-    db.upsert(&history_record("l1", "c1", "c1", "s1", 1000, 1))
+    HistoryRepo::upsert(&db, &history_record("l1", "c1", "c1", "s1", 1000, 1))
         .expect("upsert local");
 
     let server = MockServer::start().await;
@@ -361,7 +369,7 @@ async fn remote_corrupt_json_returns_parse_and_zero_writes() {
 async fn concurrent_sync_second_is_busy() {
     let dir = tempfile::tempdir().expect("tempdir");
     let db = HistoryDb::open(dir.path()).expect("open history db");
-    db.upsert(&history_record("l1", "c1", "c1", "s1", 1000, 1))
+    HistoryRepo::upsert(&db, &history_record("l1", "c1", "c1", "s1", 1000, 1))
         .expect("upsert local");
 
     let server = MockServer::start().await;
@@ -403,7 +411,7 @@ async fn concurrent_sync_second_is_busy() {
 async fn precondition_retry_uses_latest_etag() {
     let dir = tempfile::tempdir().expect("tempdir");
     let db = HistoryDb::open(dir.path()).expect("open history db");
-    db.upsert(&history_record("l1", "c1", "c1", "s1", 1_000, 1))
+    HistoryRepo::upsert(&db, &history_record("l1", "c1", "c1", "s1", 1_000, 1))
         .expect("upsert local");
     let remote_v1 = serde_json::to_vec(&vec![sync_record("r1", "c1", "c1", "s1", 1, 1, false)])
         .expect("serialize v1");
@@ -467,7 +475,7 @@ async fn precondition_retry_uses_latest_etag() {
 async fn second_precondition_conflict_fails_without_local_write() {
     let dir = tempfile::tempdir().expect("tempdir");
     let db = HistoryDb::open(dir.path()).expect("open history db");
-    db.upsert(&history_record("l1", "c1", "c1", "s1", 1_000, 1))
+    HistoryRepo::upsert(&db, &history_record("l1", "c1", "c1", "s1", 1_000, 1))
         .expect("upsert local");
     let remote = serde_json::to_vec(&Vec::<SyncRecord>::new()).expect("serialize remote");
 
@@ -505,7 +513,7 @@ async fn second_precondition_conflict_fails_without_local_write() {
 async fn existing_remote_without_etag_stops_before_put() {
     let dir = tempfile::tempdir().expect("tempdir");
     let db = HistoryDb::open(dir.path()).expect("open history db");
-    db.upsert(&history_record("l1", "c1", "c1", "s1", 1_000, 1))
+    HistoryRepo::upsert(&db, &history_record("l1", "c1", "c1", "s1", 1_000, 1))
         .expect("upsert local");
     let remote = serde_json::to_vec(&Vec::<SyncRecord>::new()).expect("serialize remote");
     let server = MockServer::start().await;
@@ -537,7 +545,7 @@ async fn existing_remote_without_etag_stops_before_put() {
 async fn local_record_added_during_upload_is_preserved() {
     let dir = tempfile::tempdir().expect("tempdir");
     let db = HistoryDb::open(dir.path()).expect("open history db");
-    db.upsert(&history_record("old", "c1", "c1", "s1", 1_000, 1))
+    HistoryRepo::upsert(&db, &history_record("old", "c1", "c1", "s1", 1_000, 1))
         .expect("upsert old local");
     let server = MockServer::start().await;
     Mock::given(method("MKCOL"))
@@ -572,7 +580,7 @@ async fn local_record_added_during_upload_is_preserved() {
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
 
     // 该记录在远端合并完成后、最终 SQLite 事务前写入，必须保留。
-    db.upsert(&history_record("new", "c1", "c1", "s1", 3_000, 3))
+    HistoryRepo::upsert(&db, &history_record("new", "c1", "c1", "s1", 3_000, 3))
         .expect("upsert concurrent local");
     task.await.expect("join").expect("sync succeeds");
 

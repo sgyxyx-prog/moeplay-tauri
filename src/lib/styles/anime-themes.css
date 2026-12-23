@@ -1,5 +1,6 @@
-/* MoePlay anime theme packs. Components consume semantic roles; packs only calibrate tokens. */:root {
-  --color-canvas: var(--bg-base);
+/* MoePlay anime theme packs. Components consume semantic roles; packs only calibrate tokens. */
+:root {
+  --color-canvas: var(--bg-deep, var(--bg-base));
   --color-surface-1: var(--bg-surface);
   --color-surface-2: var(--bg-elev);
   --color-surface-3: var(--bg-card);
@@ -8,41 +9,47 @@
   --color-text-3: var(--text-muted);
   --color-action: var(--accent);
   --color-focus: var(--accent-ring);
-  --wallpaper-scrim: linear-gradient(90deg, rgba(5,7,16,.84) 0%, rgba(5,7,16,.58) 47%, rgba(5,7,16,.2) 100%), linear-gradient(0deg, rgba(5,7,16,.82) 0%, transparent 48%);
-  --wallpaper-brightness: .72;
-  --wallpaper-saturation: .92;
+  --anime-radius-card: var(--v2-radius-card, 2px);
+  --anime-radius-control: var(--v2-radius-control, 2px);
+  --anime-border: var(--border, rgba(240, 237, 230, 0.12));
+  --wallpaper-scrim:
+    linear-gradient(90deg, color-mix(in srgb, var(--bg-deep, #0b0b0c) 88%, transparent) 0%, color-mix(in srgb, var(--bg-deep, #0b0b0c) 62%, transparent) 48%, color-mix(in srgb, var(--bg-deep, #0b0b0c) 24%, transparent) 100%),
+    linear-gradient(0deg, color-mix(in srgb, var(--bg-deep, #0b0b0c) 86%, transparent) 0%, transparent 50%);
+  --wallpaper-brightness: .68;
+  --wallpaper-saturation: .78;
   --mascot-accent: var(--accent);
-  --theme-ambient: rgba(232,85,127,.18);
+  --theme-ambient: transparent;
 }
 
 [data-wallpaper-rating="suggestive"] .wallpaper-stage__image,
 [data-wallpaper-rating="adult"] .wallpaper-stage__image { filter: brightness(var(--wallpaper-brightness)) saturate(var(--wallpaper-saturation)) blur(18px); transform: scale(1.035); }
-[data-color-mode="contrast"] .wallpaper-stage__decor { display:none; }
+[data-color-mode="contrast"] .wallpaper-stage__decor { display: none; }
 
 [data-color-mode="contrast"] {
-  --wallpaper-brightness: .18; --wallpaper-saturation: 0;
-  --wallpaper-scrim: rgba(0,0,0,.88);
+  --wallpaper-brightness: .18;
+  --wallpaper-saturation: 0;
+  --wallpaper-scrim: rgba(0, 0, 0, .88);
   --theme-ambient: transparent;
 }
 
 .wallpaper-stage { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; background: var(--color-canvas); }
-.wallpaper-stage__placeholder,.wallpaper-stage__image,.wallpaper-stage__scrim,.wallpaper-stage__ambient,.wallpaper-stage__decor { position:absolute; inset:0; }
-.wallpaper-stage__placeholder,.wallpaper-stage__image { width:100%; height:100%; object-fit:cover; object-position:center; filter:brightness(var(--wallpaper-brightness)) saturate(var(--wallpaper-saturation)); }
-.wallpaper-stage__placeholder { transform:scale(1.04); }
-.wallpaper-stage__image { opacity:0; transition:opacity 520ms cubic-bezier(.16,1,.3,1); }
-.wallpaper-stage__image.is-ready { opacity:1; }
-.wallpaper-stage__scrim { background:var(--wallpaper-scrim); }
-.wallpaper-stage__ambient { background:radial-gradient(circle at 73% 17%, var(--theme-ambient), transparent 38%); }
-.wallpaper-stage[data-surface="management"] .wallpaper-stage__image { filter:brightness(calc(var(--wallpaper-brightness) * .58)) saturate(calc(var(--wallpaper-saturation) * .62)); }
-.wallpaper-stage[data-surface="management"] .wallpaper-stage__scrim { background:rgba(7,9,15,.78); }
-.wallpaper-stage__decor { overflow:hidden; opacity:.55; }
-.wallpaper-stage__decor span { position:absolute; display:block; }
-.wallpaper-stage__decor--petals span { width:9px;height:14px;border-radius:9px 9px 9px 2px;background:#ffb6cf;animation:anime-petal 10s linear infinite; }
-.wallpaper-stage__decor--light-particles span { width:5px;height:5px;border-radius:50%;background:#fff3c7;box-shadow:0 0 14px #fff;animation:anime-float 7s ease-in-out infinite; }
-.wallpaper-stage__decor--digital-rain span { width:1px;height:80px;background:linear-gradient(transparent,#2ee6eb,transparent);animation:anime-rain 2.8s linear infinite; }
-@keyframes anime-petal { from{transform:translate3d(0,-8vh,0) rotate(0);opacity:0} 12%{opacity:.75} to{transform:translate3d(70px,110vh,0) rotate(320deg);opacity:.05} }
-@keyframes anime-float { 0%,100%{transform:translateY(12px);opacity:.2} 50%{transform:translateY(-20px);opacity:.9} }
-@keyframes anime-rain { from{transform:translateY(-120px);opacity:0} 20%{opacity:.7} to{transform:translateY(110vh);opacity:0} }
-@media (prefers-reduced-motion:reduce) { .wallpaper-stage__image{transition:none}.wallpaper-stage__decor{display:none} }
-[data-motion="reduce"] .wallpaper-stage__image{transition:none}
-[data-motion="reduce"] .wallpaper-stage__decor{display:none}
+.wallpaper-stage__placeholder, .wallpaper-stage__image, .wallpaper-stage__scrim, .wallpaper-stage__ambient, .wallpaper-stage__decor { position: absolute; inset: 0; }
+.wallpaper-stage__placeholder, .wallpaper-stage__image { width: 100%; height: 100%; object-fit: cover; object-position: center; filter: brightness(var(--wallpaper-brightness)) saturate(var(--wallpaper-saturation)); }
+.wallpaper-stage__placeholder { transform: scale(1.03); }
+.wallpaper-stage__image { opacity: 0; transition: opacity 420ms cubic-bezier(.2, 0, 0, 1); }
+.wallpaper-stage__image.is-ready { opacity: 1; }
+.wallpaper-stage__scrim { background: var(--wallpaper-scrim); }
+.wallpaper-stage__ambient { background: none; }
+.wallpaper-stage[data-surface="management"] .wallpaper-stage__image { filter: brightness(calc(var(--wallpaper-brightness) * .56)) saturate(calc(var(--wallpaper-saturation) * .58)); }
+.wallpaper-stage[data-surface="management"] .wallpaper-stage__scrim { background: color-mix(in srgb, var(--bg-deep, #0b0b0c) 82%, transparent); }
+.wallpaper-stage__decor { display: none; overflow: hidden; pointer-events: none; }
+.wallpaper-stage__decor span { position: absolute; display: block; }
+.wallpaper-stage__decor--petals span { width: 8px; height: 12px; border-radius: 2px; background: var(--text-muted); opacity: .22; animation: anime-petal 12s linear infinite; }
+.wallpaper-stage__decor--light-particles span { width: 4px; height: 4px; border-radius: 50%; background: var(--text-primary); opacity: .2; animation: anime-float 8s ease-in-out infinite; }
+.wallpaper-stage__decor--digital-rain span { width: 1px; height: 64px; background: var(--border); opacity: .28; animation: anime-rain 3.2s linear infinite; }
+@keyframes anime-petal { from { transform: translate3d(0, -8vh, 0) rotate(0); opacity: 0; } 12% { opacity: .22; } to { transform: translate3d(60px, 110vh, 0) rotate(280deg); opacity: .03; } }
+@keyframes anime-float { 0%, 100% { transform: translateY(10px); opacity: .08; } 50% { transform: translateY(-16px); opacity: .24; } }
+@keyframes anime-rain { from { transform: translateY(-120px); opacity: 0; } 20% { opacity: .22; } to { transform: translateY(110vh); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .wallpaper-stage__image { transition: none; } .wallpaper-stage__decor { display: none; } }
+[data-motion="reduce"] .wallpaper-stage__image { transition: none; }
+[data-motion="reduce"] .wallpaper-stage__decor { display: none; }

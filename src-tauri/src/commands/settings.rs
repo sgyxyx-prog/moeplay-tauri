@@ -180,7 +180,17 @@ fn update_settings_impl(
     load_settings_with_secret_migration(db, store)?;
     settings.redact_secrets();
     settings.normalize_appearance();
-    db.update_settings(settings)
+    let saved = db.update_settings(settings)?;
+    let proxy_opt = if saved.scraper_proxy.trim().is_empty() {
+        None
+    } else {
+        Some(saved.scraper_proxy.as_str())
+    };
+    if let Err(err) = crate::http_client::set_global_proxy(proxy_opt) {
+        tracing::warn!("[http] 保存的代理地址无效，继续沿用旧配置: {err}");
+    }
+    crate::scraper::utils::set_proxy(proxy_opt.map(str::to_string));
+    Ok(saved)
 }
 
 fn migrate_legacy_secrets(

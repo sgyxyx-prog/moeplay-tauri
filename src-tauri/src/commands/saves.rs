@@ -1,9 +1,13 @@
 use crate::db::Database;
 use crate::domain::{ProviderError, ProviderErrorKind};
 use crate::models::{Game, SaveBackup, SaveData, SaveInfo};
+use crate::secret_store::SecretStore;
 use crate::sync;
 use crate::task_queue::{JobOperation, TaskEventLevel, TaskQueue};
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 use tauri::State;
 
 // ===== Save data =====
@@ -219,12 +223,7 @@ pub fn detect_save_candidates(
 ) -> Result<Vec<sync::SaveCandidateDir>, String> {
     let game = db.get_game(&game_id)?;
     let game_dir = resolve_game_dir(&game)?;
-    Ok(sync::detect_save_candidates(
-        &game_dir,
-        &game.name,
-        game.metadata.developer.as_deref(),
-        game.metadata.engine.as_deref(),
-    ))
+    Ok(detect_save_candidates_for_game(&game, &game_dir))
 }
 
 #[tauri::command]
@@ -328,6 +327,7 @@ pub fn detect_save_conflicts(
 #[tauri::command]
 pub async fn sync_save_snapshots_to_cloud(
     queue: State<'_, TaskQueue>,
+    store: State<'_, SecretStore>,
     game_id: String,
     config: sync::CloudSyncConfig,
 ) -> Result<u32, String> {
@@ -337,7 +337,18 @@ pub async fn sync_save_snapshots_to_cloud(
         task_id.as_deref(),
         ObservedSaveOperation::CloudSnapshotSync,
     );
-    let result = sync::sync_snapshots_to_cloud(&game_id, &config).await;
+    let store = store.inner().clone();
+    let config_for_lookup = config.clone();
+    let resolved_result = tauri::async_runtime::spawn_blocking(move || {
+        sync::apply_s3_secret_from_store(&config_for_lookup, &store)
+    })
+    .await
+    .map_err(|_| "读取云同步凭据任务失败".to_string())
+    .and_then(|res| res);
+    let result = match resolved_result {
+        Ok(resolved_config) => sync::sync_snapshots_to_cloud(&game_id, &resolved_config).await,
+        Err(err) => Err(err),
+    };
     finish_task(
         &queue,
         task_id.as_deref(),
@@ -345,6 +356,36 @@ pub async fn sync_save_snapshots_to_cloud(
         result.is_ok(),
     );
     result
+}
+
+/// Ready to register in `lib.rs` (`commands::test_s3_save_connection,`) when
+/// remote S3 connectivity probing is enabled from the UI.
+#[tauri::command]
+pub async fn test_s3_save_connection(
+    store: State<'_, SecretStore>,
+    config: sync::s3_provider::S3Config,
+    access_key_id: String,
+    secret_access_key: Option<String>,
+) -> Result<(), String> {
+    let secret = match secret_access_key.filter(|s| !s.is_empty()) {
+        Some(secret) => secret,
+        None => {
+            let store = store.inner().clone();
+            let endpoint = config.endpoint.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                store
+                    .get(
+                        crate::secret_store::SecretKind::S3SecretKey,
+                        Some(&endpoint),
+                    )
+                    .map_err(|e| e.to_string())
+            })
+            .await
+            .map_err(|_| "读取 S3 凭据任务失败".to_string())??
+            .ok_or_else(|| "S3 凭据缺失（secret_access_key）".to_string())?
+        }
+    };
+    sync::test_s3_connection(&config, &access_key_id, &secret).await
 }
 
 #[tauri::command]
@@ -616,16 +657,54 @@ fn resolve_game_save_dir(game: &Game, custom_save_dir: Option<String>) -> Result
     }
 
     let game_dir = resolve_game_dir(game)?;
-    sync::detect_save_candidates(
-        &game_dir,
+    detect_save_candidates_for_game(game, &game_dir)
+        .into_iter()
+        .next()
+        .map(|candidate| PathBuf::from(candidate.path))
+        .ok_or_else(|| "未检测到存档目录".to_string())
+}
+
+fn detect_save_candidates_for_game(game: &Game, game_dir: &Path) -> Vec<sync::SaveCandidateDir> {
+    let aliases: Vec<String> = game.aliases.iter().map(|a| a.name.clone()).collect();
+    let steam_app_id = steam_app_id_for_game(game);
+    sync::detect_save_candidates_with_manifest(
+        game_dir,
         &game.name,
         game.metadata.developer.as_deref(),
         game.metadata.engine.as_deref(),
+        game.metadata.original_name.as_deref(),
+        &aliases,
+        steam_app_id.as_deref(),
     )
-    .into_iter()
-    .next()
-    .map(|candidate| PathBuf::from(candidate.path))
-    .ok_or_else(|| "未检测到存档目录".to_string())
+}
+
+fn steam_app_id_for_game(game: &Game) -> Option<String> {
+    if game
+        .library_source
+        .as_deref()
+        .is_some_and(|s| s.eq_ignore_ascii_case("steam"))
+    {
+        if let Some(id) = game
+            .library_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(id.to_string());
+        }
+    }
+
+    if let Some(uri) = game.launch_uri.as_deref() {
+        let lower = uri.to_ascii_lowercase();
+        if let Some(rest) = lower.strip_prefix("steam://rungameid/") {
+            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if !digits.is_empty() {
+                return Some(digits);
+            }
+        }
+    }
+
+    None
 }
 
 #[cfg(test)]

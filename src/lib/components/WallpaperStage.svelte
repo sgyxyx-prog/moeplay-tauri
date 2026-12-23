@@ -28,8 +28,6 @@
     } catch { index = new Date().getDate() % wallpapers.length; }
     return wallpapers[index % wallpapers.length];
   });
-  const decoration = $derived(appearance.decorative_effects && appearance.color_mode !== "contrast" ? pack.decoration : null);
-  const particles = Array.from({ length: 18 }, (_, index) => ({ left: (index * 47) % 100, delay: (index * .63) % 8, duration: 5 + (index % 7) }));
   $effect(() => {
     selected.src; ready = false;
     if (typeof document !== "undefined") document.documentElement.dataset.wallpaperRating = selected.rating;
@@ -41,11 +39,4 @@
   <img class="wallpaper-stage__image" class:is-ready={ready} src={selected.src} alt="" onload={() => (ready = true)} />
   <div class="wallpaper-stage__ambient"></div>
   <div class="wallpaper-stage__scrim"></div>
-  {#if decoration}
-    <div class="wallpaper-stage__decor wallpaper-stage__decor--{decoration}">
-      {#each particles as particle}
-        <span style={`left:${particle.left}%;animation-delay:${particle.delay}s;animation-duration:${particle.duration}s`}></span>
-      {/each}
-    </div>
-  {/if}
 </div>

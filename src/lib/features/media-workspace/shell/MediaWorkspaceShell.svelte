@@ -43,62 +43,280 @@
   }: Props = $props();
 </script>
 
-<div class="mw-shell" data-mode={mode} data-module-style="cinematic" data-testid="switch-home">
-  <header class="mw-shell__topline">
-    <div class="mw-shell__module"><span>01 / CINEMATIC</span><strong>游戏档案</strong><small>{count} TITLES</small></div>
+<div class="mw-shell" class:mw-shell--browse={!searching && mode !== "index"} data-mode={mode} data-module-style="cinematic" data-testid="switch-home">
+  <header class="mw-shell__topline" aria-label="游戏库工具栏">
+    {#if searching || mode === "index"}
+      <div class="mw-shell__module">
+        <strong>游戏库</strong>
+        <small>{count}</small>
+      </div>
+    {/if}
     <label class="mw-shell__search" for="library-search">
-      <Icon name="search" size={15} />
-      <input id="library-search" bind:this={searchInput} type="search" value={searchValue} oninput={(event) => onSearchInput?.(event.currentTarget.value)} placeholder="在游戏档案中搜索" aria-label="搜索游戏库" data-search-scope="home" data-route-search />
+      <Icon name="search" size={14} />
+      <input id="library-search" bind:this={searchInput} type="search" value={searchValue} oninput={(event) => onSearchInput?.(event.currentTarget.value)} placeholder="搜索游戏" aria-label="搜索游戏库" data-search-scope="home" data-route-search />
       {#if searching}<button type="button" onclick={onClearSearch} aria-label="清空搜索"><Icon name="x" size={13} /></button>{/if}
     </label>
     <div class="mw-shell__utilities">
-      <button type="button" class="scope-toggle" class:active={localOnly} aria-pressed={localOnly} onclick={onToggleLocal} title={localOnly ? "正在只显示本地已安装游戏" : "切换为只显示本地已安装游戏"}><Icon name="monitor" size={15}/><span>{localOnly ? `本地 ${localCount}` : "全部"}</span></button>
-      <button type="button" class:legacy={healthLegacy} aria-haspopup="dialog" aria-expanded={healthOpen} onclick={onOpenHealth}><Icon name="database" size={15}/><span>库健康</span></button>
-      <button type="button" onclick={onImport} aria-label="添加游戏"><Icon name="plus" size={16}/><span>导入</span></button>
+      <button type="button" class="scope-toggle" class:active={localOnly} aria-pressed={localOnly} onclick={onToggleLocal} title={localOnly ? "正在只显示本地已安装游戏" : "切换为只显示本地已安装游戏"}><Icon name="monitor" size={14}/><span>{localOnly ? `本地 ${localCount}` : "全部"}</span></button>
+      <button type="button" class:legacy={healthLegacy} aria-haspopup="dialog" aria-expanded={healthOpen} onclick={onOpenHealth} title="库健康检查"><Icon name="database" size={14}/><span>库健康</span></button>
+      <button type="button" class="import-action" onclick={onImport} aria-label="添加游戏" title="导入游戏"><Icon name="plus" size={15}/><span>导入</span></button>
     </div>
   </header>
 
   <main class="mw-shell__stage">{@render content?.()}</main>
 
-  <footer class="mw-shell__director">
-    <div class="mw-shell__style-id" aria-label="游戏模块风格">
-      <span>01 / CINEMATIC</span><strong>电影档案</strong><small>游戏模块固定导演语言</small>
-    </div>
-    <MediaModeSwitcher {mode} onModeChange={onModeChange} label="游戏库显示模式" />
-    <div class="mw-shell__hint"><span>{mode === "scene" ? "FILM SEQUENCE" : "CUBE EDITORIAL"} / {mode.toUpperCase()}</span><strong>{mode === "index" ? "完整游戏库" : mode === "scene" ? "滚轮推进游戏胶片" : "滚轮旋转游戏档案"}</strong></div>
+  <footer class="mw-shell__director" aria-label="浏览模式切换">
+    <MediaModeSwitcher {mode} onModeChange={onModeChange} compact label="游戏库显示模式" />
   </footer>
 </div>
 
 <style>
-  .mw-shell { position: relative; width: 100%; height: 100%; min-height: 0; display: grid; grid-template-rows: 56px minmax(0, 1fr) 68px; overflow: hidden; isolation: isolate; background: color-mix(in srgb, var(--bg-deep) 74%, transparent); color: var(--text-primary); }
-  .mw-shell::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: linear-gradient(115deg, var(--accent-lo), transparent 50%), radial-gradient(circle at 72% 34%, var(--accent-lo), transparent 48%), linear-gradient(180deg, color-mix(in srgb, var(--bg-deep) 14%, transparent), color-mix(in srgb, var(--bg-deep) 58%, transparent)); }
-  .mw-shell__topline { display: grid; grid-template-columns: minmax(210px, .45fr) minmax(260px, 1fr) auto; align-items: stretch; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--bg-deep) 78%, transparent); backdrop-filter: blur(18px) saturate(1.18); }
-  .mw-shell__module { display: flex; align-items: center; gap: 11px; padding: 0 16px; border-right: 1px solid var(--border); }
-  .mw-shell__module { min-width: 0; }
-  .mw-shell__module span, .mw-shell__module small { display: block; font-family: "JetBrains Mono", monospace; }
-  .mw-shell__module span { color: var(--accent); font-size: 9px; }
-  .mw-shell__module strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
-  .mw-shell__module small { margin-left: auto; color: var(--text-muted); font-size: 8px; }
-  .mw-shell__search { min-width: 0; display: flex; align-items: center; gap: 10px; margin: 9px 14px; padding: 0 13px; border: 1px solid var(--border); background: color-mix(in srgb, var(--text-primary) 2.5%, transparent); }
-  .mw-shell__search:focus-within { border-color: color-mix(in srgb, var(--accent) 65%, transparent); box-shadow: inset 0 -1px var(--accent); }
-  .mw-shell__search input { min-width: 0; flex: 1; border: 0; outline: 0; background: transparent; color: var(--text-primary); font: 12px/1 var(--font-ui); }
-  .mw-shell__search button { display: grid; border: 0; background: transparent; color: var(--text-muted); cursor: pointer; }
-  .mw-shell__utilities { display: flex; border-left: 1px solid var(--border); }
-  .mw-shell__utilities button { min-width: 48px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 0 13px; border: 0; border-left: 1px solid var(--border); background: transparent; color: var(--text-secondary); font: 600 10px/1 var(--font-ui); cursor: pointer; }
-  .mw-shell__utilities button:hover { color: var(--text-primary); background: color-mix(in srgb, var(--text-primary) 4%, transparent); }
-  .mw-shell__utilities button.legacy { color: var(--text-muted); }
-  .mw-shell__utilities button.scope-toggle.active { color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: inset 0 -2px var(--accent); }
-  .mw-shell__stage { min-height: 0; overflow: hidden; }
-  .mw-shell__director { z-index: 8; display: grid; grid-template-columns: minmax(250px, 1fr) minmax(420px, 580px) minmax(170px, 1fr); align-items: stretch; border-top: 1px solid var(--border); background: color-mix(in srgb, var(--bg-deep) 84%, transparent); backdrop-filter: blur(20px) saturate(1.14); }
-  .mw-shell__style-id { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; align-content: center; gap: 4px 11px; padding: 0 20px; border-right: 1px solid var(--border); }
-  .mw-shell__style-id span { grid-row: 1 / 3; align-self: center; color: var(--accent); font: 600 9px/1 var(--font-mono); letter-spacing: .1em; }
-  .mw-shell__style-id strong { font-size: 11px; letter-spacing: .08em; }
-  .mw-shell__style-id small { color: var(--text-muted); font: 500 7px/1 var(--font-mono); letter-spacing: .08em; }
-  .mw-shell__director :global(.mw-mode-switcher) { width: 100%; max-width: none; height: 100%; border-top: 0; border-bottom: 0; }
-  .mw-shell__hint { display: grid; align-content: center; gap: 6px; padding: 0 20px; }
-  .mw-shell__hint span { color: var(--text-muted); font: 600 8px/1 "JetBrains Mono", monospace; letter-spacing: .16em; }
-  .mw-shell__hint strong { font: 600 10px/1 "JetBrains Mono", monospace; letter-spacing: .07em; }
-  .mw-shell__hint { text-align: right; }
-  @media (max-width: 980px) { .mw-shell__topline { grid-template-columns: minmax(180px, .45fr) minmax(180px, 1fr) auto; } .mw-shell__director { grid-template-columns: minmax(230px, .8fr) minmax(390px, 1.4fr); } .mw-shell__hint { display: none; } }
-  @media (max-width: 700px) { .mw-shell { grid-template-rows: auto minmax(0, 1fr) 68px; } .mw-shell__topline { grid-template-columns: 1fr auto; min-height: 58px; } .mw-shell__module { border-right: 0; } .mw-shell__search { grid-column: 1 / -1; grid-row: 2; min-height: 38px; } .mw-shell__utilities button span { display: none; } .mw-shell__director { grid-template-columns: 1fr; } .mw-shell__style-id, .mw-shell__hint { display: none; } }
+  .mw-shell {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    display: grid;
+    grid-template-rows: 42px minmax(0, 1fr);
+    overflow: hidden;
+    isolation: isolate;
+    background: color-mix(in srgb, var(--bg-deep) 74%, transparent);
+    color: var(--text-primary);
+  }
+  .mw-shell--browse {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .mw-shell::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: var(--bg-deep);
+  }
+  .mw-shell__topline {
+    z-index: 22;
+    display: grid;
+    grid-template-columns: auto minmax(180px, 1fr) auto;
+    align-items: center;
+    gap: 20px;
+    padding: 0 clamp(20px, 3vw, 40px);
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-deep);
+  }
+  .mw-shell--browse .mw-shell__topline {
+    position: absolute;
+    top: 16px;
+    right: clamp(20px, 3vw, 40px);
+    left: auto;
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    pointer-events: none;
+  }
+  .mw-shell--browse .mw-shell__topline > * {
+    pointer-events: auto;
+  }
+  .mw-shell__module {
+    min-width: 0;
+    display: inline-flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .mw-shell__module strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif;
+    font-size: 15px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+  }
+  .mw-shell__module small {
+    color: var(--text-muted);
+    font-family: var(--v2-font-body, var(--font-ui));
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+  .mw-shell__search {
+    min-width: 0;
+    height: 28px;
+    max-width: 320px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 2px;
+    border: 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+    border-radius: 0;
+    background: transparent;
+    color: var(--text-muted);
+    transition: width var(--v2-motion-base, 180ms) var(--v2-ease-standard, ease),
+      border-color var(--v2-motion-fast, 120ms) ease,
+      opacity var(--v2-motion-fast, 120ms) ease;
+  }
+  .mw-shell--browse .mw-shell__search {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .mw-shell--browse .mw-shell__search:focus-within {
+    position: static;
+    width: 210px;
+    height: 28px;
+    margin: 0;
+    padding: 0 2px;
+    overflow: visible;
+    clip: auto;
+    white-space: normal;
+    border: 0;
+    border-bottom: 1px solid var(--text-primary);
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .mw-shell__search:focus-within {
+    border-bottom-color: var(--text-primary);
+    color: var(--text-primary);
+  }
+  .mw-shell__search input {
+    min-width: 0;
+    flex: 1;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--text-primary);
+    font: 400 12.5px/1 var(--v2-font-body, var(--font-ui));
+  }
+  .mw-shell__search input::placeholder {
+    color: var(--text-muted);
+  }
+  .mw-shell__search button {
+    display: grid;
+    place-items: center;
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+  .mw-shell__utilities {
+    display: inline-flex;
+    align-items: center;
+    gap: 18px;
+  }
+  .mw-shell--browse .mw-shell__utilities {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+  }
+  .mw-shell__utilities button {
+    height: 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 0 1px;
+    border: 0;
+    border-bottom: 1px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    color: color-mix(in srgb, var(--text-primary) 72%, transparent);
+    font: 400 12px/1 var(--v2-font-body, var(--font-ui));
+    letter-spacing: 0.02em;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: color var(--v2-motion-fast, 120ms) ease, border-color var(--v2-motion-fast, 120ms) ease;
+  }
+  .mw-shell__utilities button:hover {
+    color: var(--text-primary);
+    border-bottom-color: color-mix(in srgb, var(--text-primary) 55%, transparent);
+  }
+  .mw-shell__utilities button.legacy {
+    color: var(--text-muted);
+  }
+  .mw-shell__utilities button.scope-toggle.active {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+  }
+  .mw-shell__utilities button.import-action {
+    color: var(--text-primary);
+  }
+  .mw-shell__utilities button.import-action:hover {
+    border-bottom-color: var(--text-primary);
+  }
+  .mw-shell__utilities button:focus-visible {
+    outline: 1px solid var(--text-primary);
+    outline-offset: 4px;
+  }
+  .mw-shell__stage {
+    position: relative;
+    grid-row: 1 / -1;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .mw-shell:not(.mw-shell--browse) .mw-shell__stage {
+    grid-row: 2;
+  }
+  .mw-shell__director {
+    position: absolute;
+    left: 50%;
+    bottom: 20px;
+    z-index: 26;
+    transform: translateX(-50%);
+    max-width: calc(100% - 32px);
+    pointer-events: auto;
+  }
+  .mw-shell__director :global(.mw-mode-switcher) {
+    width: auto;
+    min-width: 0;
+    min-height: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+  }
+  @media (max-width: 980px) {
+    .mw-shell--browse .mw-shell__search:focus-within { width: 180px; }
+    .mw-shell__utilities { gap: 12px; }
+    .mw-shell__utilities button span { display: none; }
+    .mw-shell__utilities button { width: 26px; padding: 0; }
+  }
+  @media (max-width: 700px) {
+    .mw-shell:not(.mw-shell--browse) { grid-template-rows: auto minmax(0, 1fr); }
+    .mw-shell:not(.mw-shell--browse) .mw-shell__topline {
+      grid-template-columns: 1fr auto;
+      padding: 8px 16px;
+      gap: 8px;
+    }
+    .mw-shell:not(.mw-shell--browse) .mw-shell__search { grid-column: 1 / -1; grid-row: 2; max-width: none; }
+    .mw-shell--browse .mw-shell__topline { top: 12px; right: 16px; left: 16px; justify-content: flex-end; }
+    .mw-shell--browse .mw-shell__search:focus-within { flex: 1; width: auto; max-width: 180px; }
+    .mw-shell__director { bottom: 14px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .mw-shell__search, .mw-shell__utilities button { transition: none; }
+  }
+  :global([data-motion="reduce"]) .mw-shell__search,
+  :global([data-motion="reduce"]) .mw-shell__utilities button { transition: none; }
 </style>

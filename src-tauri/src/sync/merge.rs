@@ -362,6 +362,35 @@ mod tests {
     }
 
     #[test]
+    fn same_timestamp_tombstone_wins_over_live_record() {
+        // 远端墓碑与本地同秒（即使本地进度更高）→ 墓碑胜。
+        let local = vec![record("l1", "c1", "s1", "manga", 500, 99, 0.0, 0.0, false)];
+        let remote = vec![record("r1", "c1", "s1", "manga", 500, 1, 0.0, 0.0, true)];
+        let outcome = merge_records(local, remote);
+        assert_eq!(outcome.merged[0].id, "r1");
+        assert!(outcome.merged[0].deleted);
+        assert_eq!(outcome.downloaded, 1);
+
+        // 本地墓碑与远端同秒（即使远端进度更高）→ 墓碑胜。
+        let local = vec![record("l2", "c2", "s1", "manga", 500, 1, 0.0, 0.0, true)];
+        let remote = vec![record("r2", "c2", "s1", "manga", 500, 99, 0.0, 0.0, false)];
+        let outcome = merge_records(local, remote);
+        assert_eq!(outcome.merged[0].id, "l2");
+        assert!(outcome.merged[0].deleted);
+        assert_eq!(outcome.uploaded, 1);
+
+        // 单侧重复同键且同秒：墓碑也必须胜出（stable_record_cmp）。
+        let local = vec![
+            record("dup-live", "c3", "s1", "novel", 500, 0, 0.0, 0.9, false),
+            record("dup-tomb", "c3", "s1", "novel", 500, 0, 0.0, 0.1, true),
+        ];
+        let outcome = merge_records(local, vec![]);
+        assert_eq!(outcome.merged.len(), 1);
+        assert_eq!(outcome.merged[0].id, "dup-tomb");
+        assert!(outcome.merged[0].deleted);
+    }
+
+    #[test]
     fn newer_normal_record_resurrects_over_tombstone() {
         let local = vec![record("l1", "c1", "s1", "anime", 300, 0, 10.0, 0.0, false)];
         let remote = vec![record("r1", "c1", "s1", "anime", 200, 0, 10.0, 0.0, true)];

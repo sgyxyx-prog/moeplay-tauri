@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { gsap } from "gsap";
   import { gameStore } from "../stores/games.svelte";
   import { routerStore } from "../stores/router.svelte";
@@ -25,7 +25,12 @@
   const paddingX = $derived(containerWidth <= 760 ? 16 : 28);
   const paddingTop = 24;
   const paddingBottom = 32;
-  const cardChrome = $derived(isCompactMode ? 108 : 124);
+  const defaultCardChrome = $derived(isCompactMode ? 58 : 48);
+  const activeGridMode = $derived(isCompactMode ? "compact" : "grid");
+  let measuredChromeByMode = $state<{ grid?: number; compact?: number }>({});
+  const cardChrome = $derived(
+    isListMode ? 0 : (measuredChromeByMode[activeGridMode] ?? defaultCardChrome),
+  );
   const columnCount = $derived(
     isListMode ? 1 : Math.max(1, Math.floor((containerWidth - paddingX * 2 + gap) / (minColumnWidth + gap))),
   );
@@ -34,7 +39,7 @@
       ? Math.max(0, containerWidth - paddingX * 2)
       : Math.max(minColumnWidth, (Math.max(0, containerWidth - paddingX * 2) - gap * (columnCount - 1)) / columnCount),
   );
-  const rowHeight = $derived(isListMode ? 96 : Math.round(columnWidth * 4 / 3 + cardChrome));
+  const rowHeight = $derived(isListMode ? 96 : Math.round(columnWidth * 1.5 + cardChrome));
   const rowCount = $derived(Math.ceil(gameStore.games.length / columnCount));
   const firstRow = $derived(Math.max(0, Math.floor(Math.max(0, scrollTop - paddingTop) / (rowHeight + gap)) - 2));
   const visibleRows = $derived(Math.ceil(viewportHeight / (rowHeight + gap)) + 5);
@@ -42,6 +47,7 @@
   const visibleGames = $derived(
     gameStore.games.slice(firstRow * columnCount, Math.min(gameStore.games.length, lastRow * columnCount)),
   );
+  const firstVisibleGameId = $derived(visibleGames[0]?.id ?? null);
   const topSpacer = $derived(paddingTop + firstRow * (rowHeight + gap));
   const totalHeight = $derived(
     paddingTop + paddingBottom + Math.max(0, rowCount * rowHeight + Math.max(0, rowCount - 1) * gap),
@@ -64,6 +70,34 @@
     filterSignature = nextSignature;
     if (gridEl) gridEl.scrollTop = 0;
     scrollTop = 0;
+  });
+
+  $effect(() => {
+    const container = gridEl;
+    const mode = activeGridMode;
+    const fallbackChrome = defaultCardChrome;
+    if (!container || isListMode || !firstVisibleGameId || typeof ResizeObserver !== "function") return;
+    const firstCard = container.querySelector<HTMLElement>("[data-testid^='game-card-']");
+    if (!firstCard) return;
+
+    const applyMeasurement = (width: number, height: number) => {
+      if (width <= 0 || height <= 0) return;
+      const nextChrome = Math.max(24, Math.min(160, Math.ceil(height - width * 1.5)));
+      const current = untrack(() => measuredChromeByMode[mode]);
+      const baseline = current ?? fallbackChrome;
+      if (Math.abs(nextChrome - baseline) < 1) return;
+      measuredChromeByMode[mode] = nextChrome;
+    };
+
+    const rect = firstCard.getBoundingClientRect();
+    applyMeasurement(rect.width, rect.height);
+
+    const cardObserver = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      applyMeasurement(entry.contentRect.width, entry.contentRect.height);
+    });
+    cardObserver.observe(firstCard);
+    return () => cardObserver.disconnect();
   });
 
   onMount(() => {

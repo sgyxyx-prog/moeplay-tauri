@@ -179,7 +179,7 @@
   }
 
   /* Halftone grain background layer (utility class lives in tokens-v2.css). */
-  .dg-grain { position: absolute; inset: 0; z-index: 0; }
+  .dg-grain { position: absolute; inset: 0; z-index: 0; opacity: 0.015; }
 
   :global(.dg-header) {
     position: relative;
@@ -187,7 +187,8 @@
     width: 100%;
     max-width: 1180px;
     margin: 0 auto;
-    padding: 26px 28px 14px;
+    padding: 26px 28px 16px;
+    border-bottom: 1px solid rgba(240, 237, 230, 0.09);
     flex-shrink: 0;
   }
 
@@ -200,10 +201,10 @@
     width: 100%;
     max-width: 1180px;
     margin: 0 auto;
-    padding: 0 28px 40px;
+    padding: 20px 28px 40px;
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 16px;
     scroll-behavior: smooth;
   }
 
@@ -214,10 +215,11 @@
 
   h2 {
     color: var(--text-primary);
-    font-size: 15px;
-    font-weight: 700;
-    line-height: 1.2;
-    letter-spacing: 0;
+    font-family: var(--font-display, "Shippori Mincho", "Noto Serif SC", Georgia, serif);
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
   }
 
   p,
@@ -228,9 +230,9 @@
 
   .dg-banner {
     padding: 12px 14px;
-    border: 1px solid color-mix(in srgb, var(--danger, #ef4444) 45%, transparent);
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--danger, #ef4444) 10%, transparent);
+    border: 1px solid rgba(212, 118, 118, 0.38);
+    border-radius: 2px;
+    background: var(--bg-surface);
     color: var(--text-primary);
     font-size: 13px;
     line-height: 1.5;
@@ -246,6 +248,7 @@
 
   .dg-stat-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+    font-variant-numeric: tabular-nums;
   }
 
   .dg-panels {
@@ -255,6 +258,10 @@
   :global(.ui-card.panel),
   :global(.ui-stat.stat-tile) {
     min-width: 0;
+    border-radius: 3px;
+    border-color: rgba(240, 237, 230, 0.09);
+    background: var(--bg-surface);
+    box-shadow: none;
   }
 
   .panel-head {
@@ -264,16 +271,17 @@
     justify-content: space-between;
     gap: 12px;
     padding-bottom: 12px;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid rgba(240, 237, 230, 0.09);
   }
 
   .panel-head span {
     min-width: 0;
     color: var(--text-muted);
     font-size: 12px;
-    font-weight: 650;
+    font-weight: 500;
     line-height: 1.2;
     letter-spacing: 0;
+    font-variant-numeric: tabular-nums;
   }
 
   .mono {
@@ -284,7 +292,7 @@
   .row-list {
     min-width: 0;
     display: grid;
-    margin-top: 12px;
+    margin-top: 8px;
     overflow: hidden;
   }
 
@@ -294,7 +302,7 @@
     display: grid;
     grid-template-columns: minmax(72px, 0.25fr) minmax(0, 1fr);
     gap: 12px;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid rgba(240, 237, 230, 0.09);
   }
 
   .data-row:last-child {
@@ -307,7 +315,8 @@
     color: var(--text-primary);
     font-family: var(--font-mono);
     font-size: 12px;
-    font-weight: 700;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
   }
 
@@ -328,12 +337,12 @@
 
   .log-well {
     margin-top: 12px;
-    padding: 12px;
+    padding: 12px 14px;
     display: grid;
     gap: 8px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--bg-inset, var(--bg-base));
+    border: 1px solid rgba(240, 237, 230, 0.09);
+    border-radius: 2px;
+    background: var(--bg-deep, var(--bg-void));
     color: var(--text-secondary);
     font-family: var(--font-mono);
     font-size: 12px;
@@ -353,9 +362,9 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--bg-card);
+    border: 1px solid rgba(240, 237, 230, 0.09);
+    border-radius: 2px;
+    background: var(--bg-surface);
     color: var(--text-primary);
   }
 
@@ -372,8 +381,8 @@
   }
 
   @media (max-width: 560px) {
-    .dg-content { padding: 0 16px 36px; }
-    :global(.dg-header) { padding: 20px 16px 12px; }
+    .dg-content { padding: 16px 16px 36px; }
+    :global(.dg-header) { padding: 20px 16px 14px; }
 
     .data-row {
       grid-template-columns: 1fr;

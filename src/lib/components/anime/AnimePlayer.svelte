@@ -7,7 +7,7 @@
   // 画质切换重建**的稳定 `.player-overlay` 根容器上），`openMenuCount` 统一管理
   // 下拉菜单展开暂停隐藏，画质切换复用同一 `<video>` 元素。播放错误通过
   // `ErrorOverlay` / `SourceSuggestSheet` 降级（FR-06 / FR-07）。
-  import Hls from "hls.js";
+  import Hls from "hls.js/dist/hls.light.mjs";
   import { invokeCmd } from "../../api/core";
   import { onDestroy, onMount } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";

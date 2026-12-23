@@ -1,0 +1,11 @@
+﻿# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-breeze-catalog"
+description = "Enables the breeze_catalog command without any pre-configured scope."
+commands.allow = ["breeze_catalog"]
+
+[[permission]]
+identifier = "deny-breeze-catalog"
+description = "Denies the breeze_catalog command without any pre-configured scope."
+commands.deny = ["breeze_catalog"]

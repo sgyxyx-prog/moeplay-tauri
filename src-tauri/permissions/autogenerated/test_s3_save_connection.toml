@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-test-s3-save-connection"
+description = "Enables the test_s3_save_connection command without any pre-configured scope."
+commands.allow = ["test_s3_save_connection"]
+
+[[permission]]
+identifier = "deny-test-s3-save-connection"
+description = "Denies the test_s3_save_connection command without any pre-configured scope."
+commands.deny = ["test_s3_save_connection"]

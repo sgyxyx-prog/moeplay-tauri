@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-history-clear-by-type"
+description = "Enables the history_clear_by_type command without any pre-configured scope."
+commands.allow = ["history_clear_by_type"]
+
+[[permission]]
+identifier = "deny-history-clear-by-type"
+description = "Denies the history_clear_by_type command without any pre-configured scope."
+commands.deny = ["history_clear_by_type"]

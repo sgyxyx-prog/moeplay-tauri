@@ -1,0 +1,11 @@
+﻿# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-breeze-install"
+description = "Enables the breeze_install command without any pre-configured scope."
+commands.allow = ["breeze_install"]
+
+[[permission]]
+identifier = "deny-breeze-install"
+description = "Denies the breeze_install command without any pre-configured scope."
+commands.deny = ["breeze_install"]

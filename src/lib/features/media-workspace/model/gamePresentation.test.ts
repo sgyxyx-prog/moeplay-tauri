@@ -111,4 +111,25 @@ describe("adaptGameToPresentation", () => {
     expect(adaptGamesToPresentation([game(), game({ id: "game-2", name: "Second" })]).map(item => item.id))
       .toEqual(["game-1", "game-2"]);
   });
+
+  it("prefers top-level description and falls back to metadata.description", () => {
+    const base = game();
+    const withTopLevel = adaptGameToPresentation(game({
+      description: "  顶层简介  ",
+      metadata: { ...base.metadata, description: "元数据简介" } as Game["metadata"],
+    }));
+    expect(withTopLevel.description).toBe("顶层简介");
+
+    const withMetadataOnly = adaptGameToPresentation(game({
+      description: "   ",
+      metadata: { ...base.metadata, description: "  来自 metadata 的简介  " } as Game["metadata"],
+    }));
+    expect(withMetadataOnly.description).toBe("来自 metadata 的简介");
+
+    const withEmpty = adaptGameToPresentation(game({
+      description: undefined,
+      metadata: { ...base.metadata, description: "   " } as Game["metadata"],
+    }));
+    expect(withEmpty.description).toBeUndefined();
+  });
 });

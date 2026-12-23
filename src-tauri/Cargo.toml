@@ -1,6 +1,6 @@
 [package]
 name = "moeplay"
-version = "0.24.6"
+version = "0.25.0"
 description = "萌游 MoeGame — 游戏与番剧管理器"
 authors = ["MoeGame Dev"]
 edition = "2021"
@@ -30,6 +30,7 @@ sha2 = "0.10"
 hex = "0.4"
 
 [dependencies]
+moeplay-core = { path = "crates/moeplay-core" }
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-opener = "2"
 tauri-plugin-orientation = { path = "../plugins/tauri-plugin-orientation" }
@@ -114,3 +115,7 @@ lto = "thin"
 codegen-units = 1
 strip = "symbols"
 opt-level = 3
+
+[workspace]
+members = [".", "crates/moeplay-core"]
+resolver = "2"

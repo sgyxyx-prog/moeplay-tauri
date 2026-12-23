@@ -1622,3 +1622,407 @@ async fn kazumi_diag_load_appdata() {
         );
     }
 }
+
+// ── Legado 轻量适配层测试 ───────────────────────────────────────────────
+
+#[test]
+fn legado_lite_selector_conversion() {
+    use super::legado_lite::{legado_selector_to_css, parse_legado_selector};
+
+    assert_eq!(legado_selector_to_css("class.foo@text"), ".foo");
+    assert_eq!(
+        legado_selector_to_css("class.book-item@tag.a@text"),
+        ".book-item a"
+    );
+    assert_eq!(legado_selector_to_css("id.content@html"), "#content");
+
+    let indexed = parse_legado_selector("class.list-row@tag.h3.0@text");
+    assert_eq!(indexed.css, ".list-row h3");
+    assert_eq!(indexed.index, Some(0));
+    assert_eq!(indexed.attr.as_deref(), Some("text"));
+    assert!(!indexed.is_xpath);
+
+    let explicit_css = parse_legado_selector("@css:div.title > a@href");
+    assert_eq!(explicit_css.css, "div.title > a");
+    assert_eq!(explicit_css.attr.as_deref(), Some("href"));
+    assert!(!explicit_css.is_xpath);
+
+    let xpath = parse_legado_selector("//div[@class='x']/a@href");
+    assert_eq!(xpath.css, "//div[@class='x']/a");
+    assert_eq!(xpath.attr.as_deref(), Some("href"));
+    assert!(xpath.is_xpath);
+
+    let replaced = parse_legado_selector("#content@textNodes##广告文本##");
+    assert_eq!(replaced.css, "#content");
+    assert_eq!(replaced.attr.as_deref(), Some("textNodes"));
+    assert_eq!(
+        replaced.replace,
+        Some(("广告文本".to_string(), "".to_string()))
+    );
+}
+
+#[test]
+fn legado_lite_rejects_unsafe_schemes_empty_and_oversized() {
+    use super::legado_lite::{
+        convert_legado_batch_json, convert_legado_source_json, MAX_LEGADO_PAYLOAD_BYTES,
+    };
+
+    for bad_url in [
+        "javascript:alert(1)",
+        "JAVASCRIPT:void(0)",
+        "file:///etc/passwd",
+        "data:text/html,<script>alert(1)</script>",
+        "ftp://example.com/books",
+        "",
+    ] {
+        let raw = serde_json::json!({
+            "bookSourceName": "恶意源",
+            "bookSourceUrl": bad_url
+        })
+        .to_string();
+        assert!(
+            convert_legado_source_json(&raw).is_err(),
+            "应拒绝不安全或空 bookSourceUrl: {bad_url}"
+        );
+    }
+
+    let bad_search_url = r#"{
+        "bookSourceName": "搜索协议恶意源",
+        "bookSourceUrl": "https://safe.example",
+        "searchUrl": "javascript:alert('{{key}}')"
+    }"#;
+    let err = convert_legado_source_json(bad_search_url).unwrap_err();
+    assert!(err.contains("searchUrl"), "unexpected err: {err}");
+
+    let empty_name = r#"{"bookSourceName":"   ","bookSourceUrl":"https://safe.example"}"#;
+    assert!(convert_legado_source_json(empty_name).is_err());
+
+    let oversized = "a".repeat(MAX_LEGADO_PAYLOAD_BYTES + 1);
+    assert!(convert_legado_source_json(&oversized).is_err());
+    assert!(convert_legado_batch_json(&oversized).is_err());
+}
+
+#[tokio::test]
+async fn legado_lite_single_and_batch_conversion_and_wiremock_flow() {
+    use super::legado_lite::{convert_legado_batch_json, convert_legado_source_json};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/search"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/html; charset=utf-8")
+                .set_body_string(
+                    r#"<html><body>
+                      <div class="book-item">
+                        <h3><a href="/book/1">星海漫游</a></h3>
+                        <img src="/covers/1.jpg" />
+                      </div>
+                    </body></html>"#,
+                ),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/book/1"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/html; charset=utf-8")
+                .set_body_string(
+                    r#"<html><body>
+                      <h1 class="book-title">星海漫游</h1>
+                      <div class="intro">一部轻松的科幻小说。</div>
+                      <img class="cover" src="/covers/1-full.jpg" />
+                      <ul class="toc">
+                        <li><a href="/read/1/1">第一章 启程</a></li>
+                        <li><a href="/read/1/2">第二章 星门</a></li>
+                      </ul>
+                    </body></html>"#,
+                ),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/read/1/1"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/html; charset=utf-8")
+                .set_body_string(
+                    r#"<html><body><div id="content">飞船缓缓驶出轨道站。AD_REMOVE正文继续。</div></body></html>"#,
+                ),
+        )
+        .mount(&server)
+        .await;
+
+    let base = server.uri();
+    let single_json = serde_json::json!({
+        "bookSourceName": "测试轻小说",
+        "bookSourceUrl": base,
+        "bookSourceGroup": "测试分组",
+        "searchUrl": "/search?q={{key}}&page={{page}}",
+        "ruleSearch": {
+            "bookList": "class.book-item",
+            "name": "tag.a@text",
+            "bookUrl": "tag.a@href",
+            "coverUrl": "tag.img@src"
+        },
+        "ruleBookInfo": {
+            "name": "class.book-title@text",
+            "intro": "class.intro@text",
+            "coverUrl": "class.cover@src"
+        },
+        "ruleToc": {
+            "chapterList": "class.toc@tag.a",
+            "chapterName": "text",
+            "chapterUrl": "href"
+        },
+        "ruleContent": {
+            "content": "id.content@textNodes##AD_REMOVE##"
+        }
+    })
+    .to_string();
+
+    let manifest = convert_legado_source_json(&single_json).unwrap();
+    assert_eq!(manifest.content_type, ContentType::Novel);
+    assert_eq!(manifest.name, "测试轻小说");
+
+    let batch_json = format!(
+        "[{}, {{\"bookSourceName\":\"第二源\",\"bookSourceUrl\":\"https://example.org\"}}]",
+        single_json
+    );
+    let batch = convert_legado_batch_json(&batch_json).unwrap();
+    assert_eq!(batch.len(), 2);
+    assert!(convert_legado_batch_json("{}").is_err());
+
+    let bad_batch = r#"[
+        {"bookSourceName":"好源","bookSourceUrl":"https://example.org"},
+        {"bookSourceName":"坏源","bookSourceUrl":"javascript:alert(1)"}
+    ]"#;
+    let err = convert_legado_batch_json(bad_batch).unwrap_err();
+    assert!(err.contains("第 1 条"), "unexpected err: {err}");
+
+    let engine = test_engine();
+    let loaded = engine
+        .load_rules(vec![RuleInput::Manifest {
+            manifest,
+            origin: RuleOrigin::Custom,
+        }])
+        .await;
+    assert_eq!(loaded[0].status, RuleStatus::Ready, "{:?}", loaded[0].error);
+    let id = &loaded[0].id;
+
+    let hits = engine
+        .search(id, "星海", 1, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].title, "星海漫游");
+    assert_eq!(hits[0].url, format!("{base}/book/1"));
+
+    let detail = engine
+        .detail(id, &hits[0].url, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(detail.title, "星海漫游");
+    assert_eq!(detail.description.as_deref(), Some("一部轻松的科幻小说。"));
+
+    let chapters = engine
+        .chapters(id, &hits[0].url, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(chapters.len(), 2);
+    assert_eq!(chapters[0].title, "第一章 启程");
+
+    let parsed = engine
+        .parse(id, &chapters[0].url, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(parsed.kind, "text");
+    assert_eq!(parsed.urls, vec!["飞船缓缓驶出轨道站。正文继续。"]);
+}
+
+// ── Mangayomi JS 适配层测试 ─────────────────────────────────────────────
+
+#[test]
+fn mangayomi_adapter_loads_and_matches_contract_in_sandbox() {
+    let adapter = include_str!("mangayomi_adapter.js");
+    let interrupt = Arc::new(AtomicBool::new(false));
+    let sandbox = Sandbox::new(test_http(), interrupt).unwrap();
+    sandbox
+        .compile_check(adapter, "mangayomi_adapter.js")
+        .expect("mangayomi_adapter.js 应通过编译检查");
+
+    let script = format!(
+        r#"{adapter}
+function runContract() {{
+  var dom = JSON.stringify({{
+    t: '#root',
+    c: [{{
+      t: 'div',
+      a: {{ class: 'shelf' }},
+      c: [
+        {{ t: 'a', a: {{ href: '/manga/1', class: 'card' }}, c: [
+          {{ t: 'img', a: {{ src: '/img/1.jpg' }}, c: [] }},
+          {{ t: 'span', a: {{ class: 'name' }}, c: [{{ x: '测试漫画' }}] }}
+        ]}},
+        {{ t: 'a', a: {{ href: 'javascript:alert(1)', class: 'card' }}, c: [
+          {{ t: 'span', a: {{ class: 'name' }}, c: [{{ x: '恶意链接' }}] }}
+        ]}}
+      ]
+    }}]
+  }});
+  var doc = new MyDocument(dom);
+  var cards = doc.select('div.shelf > a.card');
+  var provider = new MProvider();
+  provider.source = {{ baseUrl: 'https://manga.example' }};
+  provider.search = function (kw) {{
+    return {{
+      list: cards.map(function (c) {{
+        return {{
+          name: c.selectFirst('.name').text,
+          link: c.getHref,
+          imageUrl: c.selectFirst('img') ? c.selectFirst('img').getSrc : ''
+        }};
+      }}),
+      hasNextPage: false
+    }};
+  }};
+  provider.getDetail = function (url) {{
+    return {{
+      name: '测试漫画',
+      imageUrl: '/img/1.jpg',
+      description: '简介内容',
+      chapters: [
+        {{ name: '第1话', url: '/ch/1' }},
+        {{ name: '恶意话', url: 'data:text/html,boom' }}
+      ]
+    }};
+  }};
+  provider.getPageList = function () {{
+    return [{{ url: '/p/1.webp' }}, {{ url: 'file:///etc/passwd' }}, {{ url: 'https://cdn.example/p/2.webp' }}];
+  }};
+  var adapted = myAdaptProvider(provider, {{ baseUrl: 'https://manga.example', contentType: 'manga' }});
+  return Promise.all([
+    adapted.search('测试', 1),
+    adapted.detail('/manga/1'),
+    adapted.chapter('/manga/1'),
+    adapted.parse('/ch/1')
+  ]).then(function (arr) {{
+    return {{ search: arr[0], detail: arr[1], chapter: arr[2], parse: arr[3] }};
+  }});
+}}"#
+    );
+
+    let result = sandbox.call(&script, "runContract", vec![]).unwrap();
+    let search = result["search"].as_array().unwrap();
+    assert_eq!(search.len(), 1, "javascript: 链接应被过滤");
+    assert_eq!(search[0]["title"], "测试漫画");
+    assert_eq!(search[0]["url"], "https://manga.example/manga/1");
+    assert_eq!(search[0]["cover"], "https://manga.example/img/1.jpg");
+
+    assert_eq!(result["detail"]["description"], "简介内容");
+    let chapters = result["chapter"].as_array().unwrap();
+    assert_eq!(chapters.len(), 1, "data: 章节链接应被过滤");
+    assert_eq!(chapters[0]["index"], 1);
+    assert_eq!(chapters[0]["url"], "https://manga.example/ch/1");
+
+    assert_eq!(result["parse"]["kind"], "images");
+    assert_eq!(
+        result["parse"]["urls"],
+        serde_json::json!([
+            "https://manga.example/p/1.webp",
+            "https://cdn.example/p/2.webp"
+        ])
+    );
+}
+
+#[tokio::test]
+async fn mangayomi_adapter_fetch_uses_bridge_offline() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/list"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/html; charset=utf-8")
+                .set_body_string(
+                    r#"<html><body><ul class="items"><li><a href="/n/1">轻小说甲</a></li></ul></body></html>"#,
+                ),
+        )
+        .mount(&server)
+        .await;
+
+    let url = format!("{}/list", server.uri());
+    let base = server.uri();
+    let (tx, rx) = std::sync::mpsc::channel::<Result<serde_json::Value, String>>();
+    std::thread::spawn(move || {
+        let adapter = include_str!("mangayomi_adapter.js");
+        let interrupt = Arc::new(AtomicBool::new(false));
+        let sandbox = Sandbox::new(test_http(), interrupt).unwrap();
+        let script = format!(
+            r#"{adapter}
+function search(kw, page) {{
+  var client = new MyClient();
+  return client.get('{url}').then(function (r) {{
+    var doc = new MyDocument(r.dom);
+    var links = doc.select('ul.items > li a');
+    return links.map(function (a) {{
+      return {{ title: a.text, url: myAbs('{base}', a.getHref), status: r.statusCode }};
+    }});
+  }});
+}}"#
+        );
+        let res = sandbox
+            .call(
+                &script,
+                "search",
+                vec![serde_json::json!("x"), serde_json::json!(1)],
+            )
+            .map_err(|e| format!("{e:?}"));
+        let _ = tx.send(res);
+    });
+
+    let value = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("沙箱 fetch 测试应在超时内返回")
+        .expect("Mangayomi MyClient.get 应通过桥接成功");
+    let arr = value.as_array().unwrap();
+    assert_eq!(arr.len(), 1);
+    assert_eq!(arr[0]["title"], "轻小说甲");
+    assert_eq!(arr[0]["status"], 200);
+    assert_eq!(arr[0]["url"], format!("{}/n/1", server.uri()));
+}
+
+// ── 回归：rquickjs set_interrupt_handler 中断死循环 ─────────────────────
+
+#[test]
+fn sandbox_interrupt_handler_halts_infinite_loop_quickly() {
+    use std::sync::atomic::Ordering;
+    use std::time::Instant;
+
+    let interrupt = Arc::new(AtomicBool::new(false));
+    let trigger = interrupt.clone();
+    let (tx, rx) =
+        std::sync::mpsc::channel::<(Result<serde_json::Value, RuleExecError>, Duration)>();
+
+    std::thread::spawn(move || {
+        let sandbox = Sandbox::new(test_http(), interrupt).unwrap();
+        let started = Instant::now();
+        let res = sandbox.call("function search(){ while(true){} }", "search", vec![]);
+        let _ = tx.send((res, started.elapsed()));
+    });
+
+    std::thread::sleep(Duration::from_millis(120));
+    trigger.store(true, Ordering::Relaxed);
+
+    let (res, elapsed) = rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("死循环应被 set_interrupt_handler 在 2s 内中断，不应挂起");
+    assert!(
+        matches!(res, Err(RuleExecError::ScriptError { .. })),
+        "被中断应返回 ScriptError，实际: {res:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "中断耗时过长: {elapsed:?}"
+    );
+}

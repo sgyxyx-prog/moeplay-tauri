@@ -152,3 +152,25 @@ export class KineticQualityGovernor {
     return null;
   }
 }
+
+export type GfxTier = "high" | "balanced" | "low";
+
+/**
+ * 将 Kinetic 质量档位与 reduced-motion 偏好映射为全局视觉特效档位。
+ * reduced-motion 或 low 档统一降为 "low"，供 tokens-v2.css 关闭高开销模糊与噪点层。
+ */
+export function resolveGfxTier(quality: KineticQuality, prefersReducedMotion = false): GfxTier {
+  if (prefersReducedMotion || quality === "low") return "low";
+  return quality === "high" ? "high" : "balanced";
+}
+
+/**
+ * 将视觉特效档位写入文档根元素的 data-gfx-tier 属性。
+ */
+export function applyGfxTierToDocument(
+  tier: GfxTier,
+  doc?: Pick<Document, "documentElement">,
+): void {
+  const target = doc ?? (typeof document === "undefined" ? undefined : document);
+  target?.documentElement?.setAttribute("data-gfx-tier", tier);
+}

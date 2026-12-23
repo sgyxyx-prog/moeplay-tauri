@@ -81,8 +81,29 @@
   const activityV2Summary = $derived(activityV2State.summary);
   const activityV2Metrics = $derived(splitActivityDurations(activityV2Summary));
   const activityV2MutationError = $derived(activityV2State.error && !activityV2State.error.cancelled ? activityV2State.error.message : null);
+  const focusBreakdown = $derived.by(() => {
+    let trackedSessions = 0;
+    let activeSeconds = 0;
+    let idlePausedSeconds = 0;
+    for (const entry of activeSummary.recent_sessions) {
+      if (typeof entry.session.active_focus_seconds === "number") {
+        trackedSessions += 1;
+        activeSeconds += entry.session.active_focus_seconds;
+        idlePausedSeconds += entry.session.idle_paused_seconds ?? 0;
+      }
+    }
+    return trackedSessions > 0 ? { trackedSessions, activeSeconds, idlePausedSeconds } : null;
+  });
   const dashboardStats = $derived<DashboardStat[]>([
-    { id: "playtime", label: "总游玩时长", value: formatPlayTime(activeSummary.total_seconds), detail: `${activeSummary.play_days} 个活跃日`, tone: "accent" },
+    {
+      id: "playtime",
+      label: "总游玩时长",
+      value: formatPlayTime(activeSummary.total_seconds),
+      detail: focusBreakdown
+        ? `${activeSummary.play_days} 个活跃日 · 专注 ${formatCompactSeconds(focusBreakdown.activeSeconds)}`
+        : `${activeSummary.play_days} 个活跃日`,
+      tone: "accent",
+    },
     { id: "anime", label: "番剧历史", value: animeStore.history.length, detail: animeStore.history[0]?.lastEpisodeName ?? "开始观看后自动记录" },
     { id: "comic", label: "漫画历史", value: comicStore.readHistory.length, detail: comicStore.readHistory[0]?.last_title ?? "开始阅读后自动记录" },
     { id: "novel", label: "小说历史", value: novelStore.history.length, detail: novelStore.history[0]?.book.title ?? "开始阅读后自动记录" },
@@ -176,10 +197,10 @@
 
 <PageShell as="div" ariaLabel="游玩记录" width="full" class="records-v2-shell">
   <div class="records-modebar">
-    <div><span>02 / ACTIVITY ARCHIVE</span><strong>个人媒体年鉴</strong></div>
+    <div><strong>游玩记录</strong></div>
     <div role="group" aria-label="记录页视图">
-      <button type="button" class:active={recordsMode === "archive"} aria-pressed={recordsMode === "archive"} onclick={() => (recordsMode = "archive")}>ARCHIVE / 档案</button>
-      <button type="button" class:active={recordsMode === "index"} aria-pressed={recordsMode === "index"} onclick={() => (recordsMode = "index")}>INDEX / 管理</button>
+      <button type="button" class:active={recordsMode === "archive"} aria-pressed={recordsMode === "archive"} onclick={() => (recordsMode = "archive")}>档案</button>
+      <button type="button" class:active={recordsMode === "index"} aria-pressed={recordsMode === "index"} onclick={() => (recordsMode = "index")}>索引管理</button>
     </div>
   </div>
 
@@ -196,7 +217,7 @@
     />
   {:else}
     <section class="records-index" aria-labelledby="records-page-title">
-      <PageHeader title="活动索引" eyebrow="Activity Index" description="筛选、编辑、删除和导出完整活动记录；Activity v2 不可用时保留旧版聚合数据。" id="records-page-title">
+      <PageHeader title="活动索引" description="筛选、编辑、删除和导出完整活动记录；Activity v2 不可用时保留旧版聚合数据。" id="records-page-title">
         {#snippet actions()}
           <div class="records-header-actions">
             {#if latestActivity}<button class="primary" type="button" onclick={() => openActivity(latestActivity)}>继续 {latestActivity.title}</button>
@@ -206,6 +227,22 @@
           </div>
         {/snippet}
       </PageHeader>
+
+      {#if focusBreakdown}
+        <div
+          class="focus-metrics-badge"
+          role="status"
+          title={`近期 ${focusBreakdown.trackedSessions} 次会话已启用前台焦点计时：活跃专注 ${formatPlayTime(focusBreakdown.activeSeconds)}，空闲暂停 ${formatPlayTime(focusBreakdown.idlePausedSeconds)}`}
+        >
+          <span class="focus-metrics-label">专注时长</span>
+          <strong>{formatPlayTime(focusBreakdown.activeSeconds)}</strong>
+          {#if focusBreakdown.idlePausedSeconds > 0}
+            <span class="focus-metrics-sep" aria-hidden="true">·</span>
+            <span class="focus-metrics-idle">空闲暂停 {formatPlayTime(focusBreakdown.idlePausedSeconds)}</span>
+          {/if}
+          <span class="focus-metrics-meta">近期 {focusBreakdown.trackedSessions} 次会话</span>
+        </div>
+      {/if}
 
       <ActivityV2Section
         state={activityV2State}
@@ -239,21 +276,29 @@
 {/if}
 
 <style>
-  :global(.records-v2-shell) { height: 100%; overflow: auto; background: #060606; }
+  :global(.records-v2-shell) { height: 100%; overflow: auto; background: var(--bg-deep); color: var(--text-primary); }
   :global(.records-v2-shell .v2-page-shell__inner) { display: block; width: 100%; max-width: none; min-height: 100%; padding: 0; }
-  .records-modebar { position: sticky; top: 0; z-index: 18; min-height: 58px; display: flex; align-items: stretch; justify-content: space-between; border-bottom: 1px solid rgba(238,234,224,.18); background: rgba(5,5,5,.96); backdrop-filter: blur(14px); color: #eeeae0; }
-  .records-modebar > div:first-child { display: grid; align-content: center; gap: 3px; padding: 0 clamp(20px,3vw,48px); }
-  .records-modebar span { color: #c7472f; font: 650 8px/1 var(--font-mono); letter-spacing: .15em; }
-  .records-modebar strong { font-size: 12px; letter-spacing: .08em; }
-  .records-modebar [role="group"] { display: flex; }
-  .records-modebar button { min-width: 138px; padding: 0 18px; border: 0; border-left: 1px solid rgba(238,234,224,.18); border-radius: 0; background: transparent; color: #8f8c84; font: 650 10px/1 var(--font-mono); letter-spacing: .08em; cursor: pointer; }
-  .records-modebar button:hover,.records-modebar button.active { color: #eeeae0; background: rgba(238,234,224,.045); }
-  .records-modebar button.active { box-shadow: inset 0 -2px #c7472f; }
-  .records-modebar button:focus-visible { outline: 1px solid #eeeae0; outline-offset: -3px; }
-  .records-index { display: grid; align-content: start; gap: 24px; max-width: 106rem; margin: 0 auto; padding: clamp(24px,4vw,64px); }
-  .records-header-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--v2-space-2); }
-  .records-header-actions button { min-height: 2.75rem; padding: .55rem .85rem; border: 1px solid var(--v2-color-border); border-radius: 0; background: transparent; color: var(--v2-color-text); font: inherit; font-weight: 800; cursor: pointer; }
-  .records-header-actions button.primary { border-color: #c7472f; background: #c7472f; color: #080706; }
-  .records-header-actions button:focus-visible { outline: 1px solid #eeeae0; outline-offset: 2px; }
-  @media(max-width:760px){.records-modebar>div:first-child strong{display:none}.records-modebar button{min-width:auto;padding:0 12px;font-size:8px}.records-index{padding:20px}.records-header-actions{width:100%;justify-content:stretch}.records-header-actions button{flex:1 1 auto}}
+  .records-modebar { position: sticky; top: 0; z-index: 18; min-height: 54px; display: flex; align-items: stretch; justify-content: space-between; padding-inline: clamp(24px, 4vw, 56px); border-bottom: 1px solid var(--border); background: var(--bg-deep); backdrop-filter: none; -webkit-backdrop-filter: none; color: var(--text-primary); }
+  .records-modebar > div:first-child { display: flex; align-items: center; }
+  .records-modebar strong { font-family: var(--v2-font-heading, "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif); font-size: 16px; font-weight: 500; letter-spacing: 0.01em; color: var(--text-primary); }
+  .records-modebar [role="group"] { display: flex; align-items: stretch; gap: 24px; }
+  .records-modebar button { position: relative; min-width: 0; padding: 0 2px; border: 0; border-bottom: 1.5px solid transparent; border-radius: 0; background: transparent; color: var(--text-muted); font: 400 13px/1 var(--v2-font-body, var(--font-ui)); letter-spacing: 0.03em; cursor: pointer; transition: color 140ms ease, border-color 140ms ease; }
+  .records-modebar button:hover { color: var(--text-primary); }
+  .records-modebar button.active { color: var(--text-primary); border-bottom-color: var(--text-primary); font-weight: 500; }
+  .records-modebar button:focus-visible { outline: 1px solid var(--text-primary); outline-offset: -3px; }
+  .records-index { display: grid; align-content: start; gap: 28px; max-width: 104rem; margin: 0 auto; padding: clamp(28px, 4vw, 56px); }
+  .records-index :global(.v2-page-header__title) { font-family: var(--v2-font-heading, "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif); font-weight: 500; letter-spacing: -0.015em; }
+  .records-header-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+  .records-header-actions button { min-height: 36px; padding: 0 16px; border: 1px solid var(--border); border-radius: 2px; background: transparent; color: var(--text-primary); font: 450 12.5px/1 var(--v2-font-body, var(--font-ui)); cursor: pointer; box-shadow: none; transition: border-color 140ms ease, opacity 140ms ease; }
+  .records-header-actions button:hover { border-color: var(--border-hover, var(--text-primary)); }
+  .records-header-actions button.primary { border-color: var(--text-primary); background: var(--text-primary); color: var(--bg-deep); font-weight: 500; }
+  .records-header-actions button.primary:hover { opacity: 0.86; }
+  .records-header-actions button:focus-visible { outline: 1px solid var(--text-primary); outline-offset: 2px; }
+  .focus-metrics-badge { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; width: 100%; padding: 14px 0; border: 0; border-block: 1px solid var(--border); background: transparent; color: var(--text-primary); font: 400 13px/1.3 var(--v2-font-body, var(--font-ui)); }
+  .focus-metrics-label { color: var(--text-muted); font-size: 12px; font-weight: 400; letter-spacing: 0.02em; }
+  .focus-metrics-badge strong { font-family: var(--v2-font-heading, "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif); font-variant-numeric: tabular-nums; font-size: 20px; font-weight: 500; }
+  .focus-metrics-sep, .focus-metrics-idle, .focus-metrics-meta { color: var(--text-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  @media(max-width:760px){.records-modebar{padding-inline:18px}.records-modebar [role="group"]{gap:16px}.records-index{padding:20px}.records-header-actions{width:100%;justify-content:stretch}.records-header-actions button{flex:1 1 auto}}
+  @media(prefers-reduced-motion:reduce){.records-modebar button,.records-header-actions button{transition:none}}
+  :global([data-motion="reduce"]) .records-modebar button,:global([data-motion="reduce"]) .records-header-actions button{transition:none}
 </style>

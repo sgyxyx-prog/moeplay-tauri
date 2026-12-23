@@ -1,6 +1,8 @@
 // api 域模块：saves（由 index.ts 拆分而来，行为不变；index.ts 统一重导出）
 import { invokeCmd } from "./core";
-import type { SaveInfo, SaveCandidateDir, SaveSnapshot, SnapshotDiff, SaveConflict, CloudSyncConfig } from "./types";
+import type { SaveInfo, SaveCandidateDir, SaveSnapshot, SnapshotDiff, SaveConflict, CloudSyncConfig, S3Config } from "./types";
+
+export type { S3Config };
 
 export async function getGameSaves(gameId: string): Promise<SaveInfo[]> {
   return invokeCmd("get_game_saves", { gameId });
@@ -87,6 +89,18 @@ export async function syncSaveSnapshotsToCloud(
   return invokeCmd("sync_save_snapshots_to_cloud", { gameId, config });
 }
 
+
+export async function testS3SaveConnection(
+  config: S3Config,
+  accessKeyId: string,
+  secretAccessKey: string | null = null
+): Promise<void> {
+  return invokeCmd("test_s3_save_connection", {
+    config,
+    accessKeyId,
+    secretAccessKey,
+  });
+}
 
 export async function restoreLatestSaveSnapshotFromCloud(
   gameId: string,

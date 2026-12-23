@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { gsap } from "gsap";
+  import type { ChartData, ChartOptions } from "chart.js";
   import { gameStore } from "../stores/games.svelte";
   import {
     getDashboardData,
@@ -29,6 +30,135 @@
 
   let heroNumEl = $state<HTMLSpanElement>();
   let doneNumEl = $state<HTMLSpanElement>();
+  let chartInk = $state("#f0ede6");
+  let chartMuted = $state("#9d968c");
+  let chartRule = $state("rgba(240, 237, 230, 0.14)");
+  let chartSurface = $state("#161516");
+  let chartAccent = $state("#c9b99b");
+
+  function syncChartPalette() {
+    if (typeof window === "undefined") return;
+    const style = getComputedStyle(document.documentElement);
+    const read = (key: string, fallback: string) => style.getPropertyValue(key).trim() || fallback;
+    chartInk = read("--text-primary", "#f0ede6");
+    chartMuted = read("--text-muted", "#9d968c");
+    chartRule = read("--border", "rgba(240, 237, 230, 0.14)");
+    chartSurface = read("--bg-surface", "#161516");
+    chartAccent = document.documentElement.dataset.themePack === "phantom-pop"
+      ? "#c9382e"
+      : document.documentElement.dataset.themePack === "shift-editorial"
+        ? "#6b6257"
+        : "#c9b99b";
+  }
+
+  function calmDoughnutData(rate: number): ChartData<"doughnut"> {
+    const base = buildCompletionDoughnutData(rate);
+    return {
+      ...base,
+      datasets: base.datasets.map((ds) => ({
+        ...ds,
+        backgroundColor: [chartAccent, chartRule],
+        hoverOffset: 2,
+      })),
+    };
+  }
+
+  function calmStatusData(items: ReturnType<typeof toStatusCountItems>): ChartData<"bar"> {
+    const base = buildStatusDistributionData(items, statusLabels);
+    return {
+      ...base,
+      datasets: base.datasets.map((ds) => ({
+        ...ds,
+        backgroundColor: chartAccent,
+        borderColor: chartAccent,
+        borderWidth: 0,
+        borderRadius: 0,
+        barThickness: 8,
+      })),
+    };
+  }
+
+  function calmTrendData(items: DashboardData["monthly_heatmap"]): ChartData<"line"> {
+    const base = buildMonthlyTrendData(items);
+    return {
+      ...base,
+      datasets: base.datasets.map((ds) => ({
+        ...ds,
+        borderColor: chartInk,
+        backgroundColor: "transparent",
+        borderWidth: 1.5,
+        pointBackgroundColor: chartAccent,
+        pointBorderColor: chartSurface,
+        pointBorderWidth: 1.5,
+        pointRadius: 2.5,
+        pointHoverRadius: 4,
+        fill: false,
+        tension: 0.2,
+      })),
+    };
+  }
+
+  const calmCommonOptions = $derived<ChartOptions>({
+    ...commonChartOptions,
+    plugins: {
+      legend: { display: false },
+      tooltip: {
+        backgroundColor: chartSurface,
+        titleColor: chartInk,
+        bodyColor: chartInk,
+        borderColor: chartRule,
+        borderWidth: 1,
+        padding: 8,
+        cornerRadius: 2,
+        displayColors: false,
+      },
+    },
+    scales: {
+      x: { grid: { color: chartRule }, ticks: { color: chartMuted, font: { size: 11 } }, border: { display: false } },
+      y: { grid: { color: chartRule }, ticks: { color: chartMuted, font: { size: 11 } }, border: { display: false }, beginAtZero: true },
+    },
+  });
+
+  const calmStatusOptions = $derived<ChartOptions<"bar">>({
+    ...statusBarOptions,
+    plugins: {
+      legend: { display: false },
+      tooltip: {
+        backgroundColor: chartSurface,
+        titleColor: chartInk,
+        bodyColor: chartInk,
+        borderColor: chartRule,
+        borderWidth: 1,
+        padding: 8,
+        cornerRadius: 2,
+        displayColors: false,
+      },
+    },
+    scales: {
+      x: { grid: { color: chartRule }, ticks: { color: chartMuted, font: { size: 11 } }, border: { display: false }, beginAtZero: true },
+      y: { grid: { display: false }, ticks: { color: chartInk, font: { size: 12 } }, border: { display: false } },
+    },
+  });
+
+  const calmDoughnutOptions = $derived<ChartOptions<"doughnut">>({
+    ...doughnutOptions,
+    cutout: "84%",
+    plugins: {
+      legend: { display: false },
+      tooltip: {
+        backgroundColor: chartSurface,
+        bodyColor: chartInk,
+        borderColor: chartRule,
+        borderWidth: 1,
+        padding: 8,
+        cornerRadius: 2,
+        displayColors: false,
+        callbacks: {
+          label: (ctx) => `${ctx.label}: ${ctx.raw}%`,
+        },
+      },
+    },
+  });
   const statusLabels = $derived<Record<string, string>>({
     not_started: i18n.t("stats.status_not_started"),
     playing: i18n.t("stats.status_playing"),
@@ -66,7 +196,11 @@
   }
 
   onMount(() => {
+    syncChartPalette();
     void loadDashboard();
+    const observer = new MutationObserver(syncChartPalette);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme-pack", "data-theme"] });
+    return () => observer.disconnect();
   });
 
   $effect(() => {
@@ -147,7 +281,7 @@
             <Card class="metric-card donut-card">
               <span class="label">{i18n.t("stats.completion_rate")}</span>
               <div class="donut">
-                <Chart type="doughnut" data={buildCompletionDoughnutData(data.completion_rate)} options={doughnutOptions} />
+                <Chart type="doughnut" data={calmDoughnutData(data.completion_rate)} options={calmDoughnutOptions} />
                 <span class="donut-num mono">{data.completion_rate}%</span>
               </div>
             </Card>
@@ -157,8 +291,8 @@
               <div class="status-chart">
                 <Chart
                   type="bar"
-                  data={buildStatusDistributionData(toStatusCountItems(data.completion_distribution), statusLabels)}
-                  options={statusBarOptions}
+                  data={calmStatusData(toStatusCountItems(data.completion_distribution))}
+                  options={calmStatusOptions}
                 />
               </div>
             </Card>
@@ -194,8 +328,8 @@
                 <div class="trend-chart">
                   <Chart
                     type="line"
-                    data={buildMonthlyTrendData(data.monthly_heatmap)}
-                    options={commonChartOptions}
+                    data={calmTrendData(data.monthly_heatmap)}
+                    options={calmCommonOptions}
                   />
                 </div>
               {:else}
@@ -210,8 +344,8 @@
                   {#each data.recent_games.slice(0, 5) as game, index}
                     <div class="session-row">
                       <span class="game-name">{game}</span>
-                      <span class="mono muted">RECENT</span>
-                      <span class="mono">#{index + 1}</span>
+                      <span class="muted">最近</span>
+                      <span class="mono">{index + 1}</span>
                     </div>
                   {/each}
                 </div>
@@ -258,7 +392,7 @@
   }
 
   /* Halftone grain background layer (utility class lives in tokens-v2.css). */
-  .st-grain { position: absolute; inset: 0; z-index: 0; }
+  .st-grain { position: absolute; inset: 0; z-index: 0; opacity: 0.16; pointer-events: none; }
 
   :global(.st-header) {
     position: relative;
@@ -266,8 +400,21 @@
     width: 100%;
     max-width: 1180px;
     margin: 0 auto;
-    padding: 26px 28px 14px;
+    padding: 36px 32px 24px;
     flex-shrink: 0;
+  }
+
+  :global(.st-header .v2-page-header__eyebrow) {
+    color: var(--text-muted);
+    font-weight: 400;
+    letter-spacing: 0.1em;
+    font-size: 11px;
+  }
+
+  :global(.st-header .v2-page-header__title) {
+    font-family: var(--v2-font-heading, "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif);
+    font-weight: 500;
+    letter-spacing: -0.02em;
   }
 
   .st-content {
@@ -279,10 +426,10 @@
     width: 100%;
     max-width: 1180px;
     margin: 0 auto;
-    padding: 0 28px 40px;
+    padding: 0 32px 56px;
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 24px;
     scroll-behavior: smooth;
   }
 
@@ -292,23 +439,49 @@
     display: grid;
     grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
     grid-auto-flow: dense;
-    gap: 14px;
+    gap: 28px 36px;
   }
 
   :global(.ui-card.metric-card),
   :global(.ui-stat.stat-cell) {
     min-width: 0;
+    border: 0;
+    border-top: 1px solid var(--border);
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    padding: 20px 0 8px;
   }
 
   :global(.ui-card.metric-card) {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    min-height: 132px;
+    gap: 12px;
+    min-height: 124px;
   }
 
   :global(.ui-stat.stat-cell) {
-    min-height: 132px;
+    min-height: 124px;
+  }
+
+  :global(.ui-stat.stat-cell .ui-stat__label) {
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 400;
+  }
+
+  :global(.ui-stat.stat-cell .ui-stat__value) {
+    font-family: var(--v2-font-heading, "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif);
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
+    font-size: clamp(28px, 3vw, 40px);
+  }
+
+  :global(.ui-stat.stat-cell .ui-stat__value small) {
+    font-family: var(--v2-font-body, var(--font-ui));
+    font-weight: 400;
   }
 
   :global(.ui-card.metric-card.wide) {
@@ -324,9 +497,9 @@
   .label {
     color: var(--text-muted);
     font-size: 12px;
-    font-weight: 650;
-    line-height: 1.2;
-    letter-spacing: 0;
+    font-weight: 400;
+    line-height: 1.3;
+    letter-spacing: 0.02em;
   }
 
   .value {
@@ -335,16 +508,17 @@
     align-items: baseline;
     gap: 6px;
     color: var(--text-primary);
-    font-family: var(--font-mono);
+    font-family: var(--v2-font-heading, "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif);
     font-variant-numeric: tabular-nums;
-    font-size: 32px;
-    font-weight: 760;
+    font-size: 36px;
+    font-weight: 500;
     line-height: 1;
     overflow-wrap: anywhere;
   }
 
   .value.hero-value {
-    font-size: clamp(44px, 7vw, 68px);
+    font-size: clamp(52px, 7.5vw, 80px);
+    letter-spacing: -0.025em;
   }
 
   .hint,
@@ -358,18 +532,17 @@
   }
 
   .mono {
-    font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
 
   :global(.ui-card.donut-card) {
-    align-items: center;
+    align-items: flex-start;
   }
 
   .donut {
     position: relative;
-    width: 108px;
-    height: 108px;
+    width: 112px;
+    height: 112px;
     display: grid;
     place-items: center;
   }
@@ -377,8 +550,9 @@
   .donut-num {
     position: absolute;
     color: var(--text-primary);
-    font-size: 18px;
-    font-weight: 760;
+    font-family: var(--v2-font-heading, "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif);
+    font-size: 20px;
+    font-weight: 500;
   }
 
   .status-chart,
@@ -390,42 +564,57 @@
   }
 
   .status-chart {
-    height: 160px;
+    height: 164px;
   }
 
   .trend-chart {
-    height: 180px;
+    height: 184px;
   }
 
   .flat-list,
   .sessions {
     min-width: 0;
     display: grid;
-    gap: 8px;
+    gap: 0;
   }
 
   .tag-cloud {
     min-width: 0;
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 10px 18px;
   }
 
   :global(.tag-chip) {
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    border-radius: 0;
+    background: transparent;
+    padding: 2px 0;
+    min-height: auto;
+    color: var(--text-secondary);
+    font-weight: 400;
     white-space: normal;
     overflow: visible;
     text-overflow: clip;
     overflow-wrap: anywhere;
   }
 
+  :global(.tag-chip small) {
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
   .list-row,
   .session-row {
     min-width: 0;
     display: grid;
-    gap: 10px;
+    gap: 12px;
     align-items: center;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border);
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: 13px;
   }
 
   .list-row {
@@ -433,7 +622,7 @@
   }
 
   .session-row {
-    grid-template-columns: minmax(0, 1fr) 120px 58px;
+    grid-template-columns: minmax(0, 1fr) 84px 42px;
   }
 
   .list-row span:first-child,
@@ -442,34 +631,46 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    color: var(--text-primary);
   }
 
   .collection-grid {
     min-width: 0;
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 8px;
+    gap: 16px 24px;
   }
 
   :global(.ui-card.collection-action) {
     min-width: 0;
-    min-height: 58px;
-    padding: 9px;
+    min-height: 62px;
+    padding: 12px 0;
+    border: 0;
+    border-top: 1px solid var(--border);
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
     display: grid;
-    place-items: center;
-    gap: 3px;
+    justify-items: start;
+    align-content: center;
+    gap: 4px;
     color: var(--text-secondary);
     font: inherit;
+    transition: border-color 140ms ease, color 140ms ease;
   }
 
   :global(.ui-card.collection-action:hover) {
     color: var(--text-primary);
+    border-top-color: var(--text-primary);
+    background: transparent;
+    transform: none;
   }
 
   .collection-count {
     color: var(--text-primary);
-    font-size: 18px;
-    font-weight: 760;
+    font-family: var(--v2-font-heading, "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif);
+    font-size: 22px;
+    font-weight: 500;
   }
 
   .collection-name {
@@ -478,7 +679,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 12px;
+    font-size: 12.5px;
   }
 
   /* ── Responsive ── */

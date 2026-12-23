@@ -1,6 +1,6 @@
 <script lang="ts">
   import { convertFileSrc } from "@tauri-apps/api/core";
-  import Hls from "hls.js";
+  import Hls from "hls.js/dist/hls.light.mjs";
   import { onMount } from "svelte";
   import { displayProfile } from "../../../features/windows-handheld/profile.svelte";
   import { mediaSurface, createMediaPauseGuard } from "../../../features/windows-handheld/mediaSession";

@@ -48,6 +48,8 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 struct FetchResponse {
     status: u16,
     body: String,
+    /// 原始响应字节的 base64（供 Breeze 桥接构造标准 `Response.arrayBuffer()`）。
+    body_base64: String,
     headers: HashMap<String, String>,
     /// HTML 解析后的轻量 DOM 树（JSON 字符串），供 kazumi 风格 XPath 规则使用。
     /// 非 HTML 响应或解析失败时为 None。
@@ -159,7 +161,10 @@ impl FetchBridge {
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))
                 .collect();
-            let body = resp.text().await.map_err(|e| e.to_string())?;
+            let raw_bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+            use base64::Engine as _;
+            let body_base64 = base64::engine::general_purpose::STANDARD.encode(&raw_bytes);
+            let mut body = String::from_utf8_lossy(&raw_bytes).into_owned();
             // 仅对 HTML 响应做 DOM 解析（节省 CPU；JSON/二进制响应跳过）
             let dom = if body.starts_with('<')
                 || resp_headers
@@ -170,6 +175,23 @@ impl FetchBridge {
             } else {
                 None
             };
+            // Breeze 插件会把图片等二进制响应经 fetch().arrayBuffer() 转换成
+            // base64；Rust 侧再额外塞一份 UTF-8 lossy 的 body 会平白复制并
+            // 传输数 MB 无效文本。只对二进制类型清空 body，文本/JSON/HTML
+            // 规则行为保持不变。
+            let content_type = resp_headers
+                .get("content-type")
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if content_type.starts_with("image/")
+                || content_type.starts_with("audio/")
+                || content_type.starts_with("video/")
+                || content_type.starts_with("font/")
+                || content_type.contains("application/octet-stream")
+                || content_type.contains("application/pdf")
+            {
+                body.clear();
+            }
             tracing::info!(
                 rule_id,
                 url,
@@ -180,6 +202,7 @@ impl FetchBridge {
             Ok(FetchResponse {
                 status,
                 body,
+                body_base64,
                 headers: resp_headers,
                 dom,
             })
@@ -420,6 +443,7 @@ fn build_fetch_function<'js>(
                     let obj = Object::new(ctx.clone())?;
                     obj.set("status", resp.status)?;
                     obj.set("body", resp.body)?;
+                    obj.set("bodyBase64", resp.body_base64)?;
                     if let Some(dom) = resp.dom {
                         obj.set("dom", dom)?;
                     }

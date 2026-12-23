@@ -6,7 +6,8 @@
 //! - 状态：连续失败 ≥3 → `Abnormal`，≥1 → `Degraded`，否则 `Healthy`，无记录 → `Unknown`。
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -97,6 +98,8 @@ pub struct HealthRecord {
     pub last_error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_known: Option<LastKnownResult>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub degraded_reason: Option<String>,
 }
 
 impl HealthRecord {
@@ -108,6 +111,7 @@ impl HealthRecord {
             last_latency_ms: None,
             last_error: None,
             last_known: None,
+            degraded_reason: None,
         }
     }
 }
@@ -135,6 +139,8 @@ pub struct SourceHealthInfo {
     pub checked_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_known: Option<LastKnownResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub degraded_reason: Option<String>,
 }
 
 /// 单源探测结果（`rules_probe_health` 返回）。
@@ -154,6 +160,8 @@ pub struct HealthProbeResult {
     pub last_known: Option<LastKnownResult>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub degraded_reason: Option<String>,
 }
 
 /// 待探测源（id + 探测关键词）。
@@ -217,6 +225,7 @@ async fn probe_one_with_timeout(
                     checked_at: now_ts(),
                     last_known: None,
                     error: Some("搜索结果为空（0 条）".to_string()),
+                    degraded_reason: None,
                 }
             } else if items.iter().any(|item| looks_like_challenge(&item.title)) {
                 HealthProbeResult {
@@ -229,6 +238,7 @@ async fn probe_one_with_timeout(
                     checked_at: now_ts(),
                     last_known: None,
                     error: Some("返回疑似验证/错误页面".into()),
+                    degraded_reason: None,
                 }
             } else {
                 HealthProbeResult {
@@ -241,6 +251,7 @@ async fn probe_one_with_timeout(
                     checked_at: now_ts(),
                     last_known: None,
                     error: None,
+                    degraded_reason: None,
                 }
             }
         }
@@ -256,6 +267,7 @@ async fn probe_one_with_timeout(
                 checked_at: now_ts(),
                 last_known: None,
                 error: Some(describe_exec_error(&e)),
+                degraded_reason: None,
             }
         }
         Err(_elapsed) => HealthProbeResult {
@@ -268,6 +280,7 @@ async fn probe_one_with_timeout(
             checked_at: now_ts(),
             last_known: None,
             error: Some(format!("探测超时（>{timeout:?}）")),
+            degraded_reason: None,
         },
     }
 }
@@ -348,7 +361,168 @@ fn scan_rule_files(dir: &Path, out: &mut Vec<DiscoveredRule>) {
     }
 }
 
-/// 全量/子集探测：并发（上限 8），逐源更新 `HealthRecord` 并落盘。
+// ── 并发去重（Single-Flight）──────────────────────────────────────────────
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct ProbeBatchKey {
+    app_data: PathBuf,
+    source_ids: Option<Vec<String>>,
+}
+
+impl ProbeBatchKey {
+    fn new(app_data: &Path, source_ids: Option<&[String]>) -> Self {
+        let normalized = source_ids.map(|ids| {
+            let mut v = ids.to_vec();
+            v.sort();
+            v.dedup();
+            v
+        });
+        Self {
+            app_data: app_data.to_path_buf(),
+            source_ids: normalized,
+        }
+    }
+}
+
+struct InFlightEntry {
+    id: u64,
+    rx: tokio::sync::watch::Receiver<Option<Vec<HealthProbeResult>>>,
+}
+
+#[derive(Default)]
+struct ProbeSingleFlight {
+    state: Mutex<(u64, HashMap<ProbeBatchKey, InFlightEntry>)>,
+}
+
+struct FlightLeaderGuard<'a> {
+    flight: &'a ProbeSingleFlight,
+    key: ProbeBatchKey,
+    id: u64,
+    tx: Option<tokio::sync::watch::Sender<Option<Vec<HealthProbeResult>>>>,
+}
+
+impl<'a> FlightLeaderGuard<'a> {
+    fn finish(mut self, results: &[HealthProbeResult]) {
+        self.flight.remove_if_match(&self.key, self.id);
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(Some(results.to_vec()));
+        }
+    }
+}
+
+impl Drop for FlightLeaderGuard<'_> {
+    fn drop(&mut self) {
+        if self.tx.is_some() {
+            self.flight.remove_if_match(&self.key, self.id);
+        }
+    }
+}
+
+impl ProbeSingleFlight {
+    fn remove_if_match(&self, key: &ProbeBatchKey, id: u64) {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.1.get(key).is_some_and(|entry| entry.id == id) {
+            guard.1.remove(key);
+        }
+    }
+
+    async fn run<F, Fut>(&self, key: ProbeBatchKey, f: F) -> Vec<HealthProbeResult>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Vec<HealthProbeResult>>,
+    {
+        let mut f_opt = Some(f);
+        loop {
+            let leader_or_waiter = {
+                let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(entry) = guard.1.get(&key) {
+                    Err(entry.rx.clone())
+                } else {
+                    guard.0 = guard.0.wrapping_add(1);
+                    let id = guard.0;
+                    let (tx, rx) = tokio::sync::watch::channel(None);
+                    guard.1.insert(key.clone(), InFlightEntry { id, rx });
+                    Ok(FlightLeaderGuard {
+                        flight: self,
+                        key: key.clone(),
+                        id,
+                        tx: Some(tx),
+                    })
+                }
+            };
+
+            match leader_or_waiter {
+                Ok(leader) => {
+                    let runner = f_opt.take().expect("single-flight runner already consumed");
+                    let results = runner().await;
+                    leader.finish(&results);
+                    return results;
+                }
+                Err(mut rx) => {
+                    if let Some(results) = rx.borrow().clone() {
+                        return results;
+                    }
+                    while rx.changed().await.is_ok() {
+                        if let Some(results) = rx.borrow().clone() {
+                            return results;
+                        }
+                    }
+                    // 若领跑任务被取消，则重新竞争执行资格。
+                }
+            }
+        }
+    }
+}
+
+fn global_probe_flight() -> &'static ProbeSingleFlight {
+    static FLIGHT: OnceLock<ProbeSingleFlight> = OnceLock::new();
+    FLIGHT.get_or_init(ProbeSingleFlight::default)
+}
+
+/// 批量失败且全部 0 成功、≥80%（且总数 ≥3）纯属网络/超时/DNS 错误时，判定为整体网络或代理不可用。
+fn detect_batch_network_degradation(results: &[HealthProbeResult]) -> Option<String> {
+    let total = results.len();
+    if total < 3 || results.iter().any(|r| r.ok) {
+        return None;
+    }
+    let net_failures = results
+        .iter()
+        .filter(|r| {
+            matches!(
+                r.error_kind,
+                Some(HealthErrorKind::Network | HealthErrorKind::Timeout | HealthErrorKind::TlsDns)
+            )
+        })
+        .count();
+    if net_failures.saturating_mul(5) >= total.saturating_mul(4) {
+        Some(format!(
+            "NetworkUnreachable: 本次 {net_failures}/{total} 个源因网络/超时/DNS 失败（0 个成功），疑似网络不可用或未配置代理"
+        ))
+    } else {
+        None
+    }
+}
+
+fn apply_batch_results(
+    health: &mut HashMap<String, HealthRecord>,
+    results: &mut [HealthProbeResult],
+) -> Option<String> {
+    let degraded_reason = detect_batch_network_degradation(results);
+    if let Some(reason) = &degraded_reason {
+        tracing::warn!("源健康探测疑似网络/代理不可用（跳过累计 Abnormal）: {reason}");
+    }
+    for r in results.iter_mut() {
+        let rec = health
+            .entry(r.source_id.clone())
+            .or_insert_with(HealthRecord::new);
+        r.last_known = rec.last_known.clone();
+        r.degraded_reason = degraded_reason.clone();
+        record_append_inner(rec, r, r.checked_at, degraded_reason.as_deref());
+    }
+    degraded_reason
+}
+
+/// 全量/子集探测：并发（上限 8），相同范围的并发调用自动合并（single-flight），逐源更新 `HealthRecord` 并落盘。
 pub async fn probe_all(
     engine: &RuleEngine,
     app_data: &Path,
@@ -366,32 +540,41 @@ async fn probe_all_with_timeout(
     source_ids: Option<Vec<String>>,
     timeout: Duration,
 ) -> Vec<HealthProbeResult> {
-    let mut targets = discover_rules(rules_dir);
-    if let Some(ids) = source_ids {
-        let set: HashSet<String> = ids.into_iter().collect();
-        targets.retain(|t| set.contains(&t.id));
-    }
-    let health_path = app_data.join("rules-health.json");
-    let mut health = load_health(&health_path);
-    let mut results = run_probes(targets, MAX_CONCURRENT_PROBES, |t| async move {
-        probe_one_with_timeout(engine, &t.id, &t.keyword, timeout).await
-    })
-    .await;
+    let key = ProbeBatchKey::new(app_data, source_ids.as_deref());
+    global_probe_flight()
+        .run(key, || async move {
+            let mut targets = discover_rules(rules_dir);
+            if let Some(ids) = source_ids {
+                let set: HashSet<String> = ids.into_iter().collect();
+                targets.retain(|t| set.contains(&t.id));
+            }
+            let health_path = app_data.join("rules-health.json");
+            let mut health = load_health(&health_path);
+            let mut results = run_probes(targets, MAX_CONCURRENT_PROBES, |t| async move {
+                probe_one_with_timeout(engine, &t.id, &t.keyword, timeout).await
+            })
+            .await;
 
-    for r in &mut results {
-        let rec = health
-            .entry(r.source_id.clone())
-            .or_insert_with(HealthRecord::new);
-        r.last_known = rec.last_known.clone();
-        record_append(rec, r, r.checked_at);
-    }
-    let _ = save_health(&health_path, &health);
-    results
+            apply_batch_results(&mut health, &mut results);
+            let _ = save_health(&health_path, &health);
+            results
+        })
+        .await
 }
 
 /// 把一次探测结果并入健康记录：追加记录（最多保留 `MAX_RESULT_HISTORY` 条）、
 /// 更新连续失败计数与最近状态。独立抽出便于单测（spec §6.1 测试 13）。
+#[cfg(test)]
 fn record_append(rec: &mut HealthRecord, r: &HealthProbeResult, now: i64) {
+    record_append_inner(rec, r, now, None);
+}
+
+fn record_append_inner(
+    rec: &mut HealthRecord,
+    r: &HealthProbeResult,
+    now: i64,
+    batch_degraded_reason: Option<&str>,
+) {
     rec.results.push_back(ProbeRecord {
         ok: r.ok,
         latency_ms: r.latency_ms,
@@ -412,6 +595,7 @@ fn record_append(rec: &mut HealthRecord, r: &HealthProbeResult, now: i64) {
         }
         rec.consecutive_failures = 0;
         rec.last_error = None;
+        rec.degraded_reason = None;
         rec.last_known = Some(LastKnownResult {
             ok: true,
             latency_ms: r.latency_ms,
@@ -420,7 +604,12 @@ fn record_append(rec: &mut HealthRecord, r: &HealthProbeResult, now: i64) {
             error_kind: r.error_kind,
             http_status: r.http_status,
         });
+    } else if let Some(reason) = batch_degraded_reason {
+        // 批量网络/代理不可用时不累计单源连续失败，避免把所有源误标为 Abnormal。
+        rec.last_error = r.error.clone();
+        rec.degraded_reason = Some(reason.to_string());
     } else {
+        rec.degraded_reason = None;
         rec.consecutive_failures = rec.consecutive_failures.saturating_add(1);
         rec.last_error = r.error.clone();
         if rec.consecutive_failures >= 3 {
@@ -481,6 +670,7 @@ pub fn derive_status_at(rec: Option<&HealthRecord>, now: i64) -> HealthStatus {
         }
         Some(r) if r.consecutive_failures >= 3 => HealthStatus::Abnormal,
         Some(r) if r.consecutive_failures >= 1 => HealthStatus::Degraded,
+        Some(r) if r.degraded_reason.is_some() => HealthStatus::Unknown,
         Some(_) => HealthStatus::Healthy,
     }
 }
@@ -510,6 +700,7 @@ pub fn get_health_info(app: &tauri::AppHandle) -> Result<Vec<SourceHealthInfo>, 
                 http_status: rec.and_then(|r| r.results.back().and_then(|v| v.http_status)),
                 checked_at: rec.and_then(|r| r.last_checked_at),
                 last_known: rec.and_then(|r| r.last_known.clone()),
+                degraded_reason: rec.and_then(|r| r.degraded_reason.clone()),
             }
         })
         .collect())
@@ -848,6 +1039,7 @@ mod tests {
                     checked_at: i,
                     last_known: None,
                     error: None,
+                    degraded_reason: None,
                 },
                 i,
             );
@@ -971,6 +1163,7 @@ mod tests {
                         checked_at: now_ts(),
                         last_known: None,
                         error: None,
+                        degraded_reason: None,
                     }
                 }
             }
@@ -981,5 +1174,199 @@ mod tests {
         let max = max_seen.load(Ordering::SeqCst);
         assert!(max <= MAX_CONCURRENT_PROBES, "并发上限应 ≤8，实际 {max}");
         assert!(max >= 5, "应体现并发（非串行），实际 {max}");
+    }
+
+    #[tokio::test]
+    async fn batch_connect_timeout_does_not_mark_sources_abnormal() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/hang"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(Duration::from_secs(30))
+                    .set_body_string("late"),
+            )
+            .mount(&server)
+            .await;
+        let hang_url = format!("{}/hang", server.uri());
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut inputs = Vec::new();
+        for i in 0..4 {
+            let file = format!("hang-{i}.json");
+            write_rule(
+                dir.path(),
+                "anime",
+                &file,
+                &format!(
+                    "async function search(k,p) {{ await fetch('{hang_url}'); return [{{ title: k, url: 'https://example.com/x' }}]; }}"
+                ),
+                "超时关键词",
+            );
+            inputs.push(RuleInput::File {
+                path: dir.path().join("anime").join(file),
+                origin: RuleOrigin::Builtin,
+            });
+        }
+
+        let engine = test_engine();
+        let loaded = engine.load_rules(inputs).await;
+        assert!(loaded
+            .iter()
+            .all(|r| r.status == crate::rules::schema::RuleStatus::Ready));
+
+        let app_data = tempfile::tempdir().unwrap();
+        let mut last_results = Vec::new();
+        for _ in 0..3 {
+            last_results = probe_all_with_timeout(
+                &engine,
+                app_data.path(),
+                dir.path(),
+                None,
+                Duration::from_millis(150),
+            )
+            .await;
+        }
+        assert_eq!(last_results.len(), 4);
+        assert!(last_results.iter().all(|r| !r.ok));
+        assert!(last_results.iter().all(|r| {
+            r.degraded_reason
+                .as_deref()
+                .is_some_and(|s| s.contains("NetworkUnreachable"))
+        }));
+
+        let saved = load_health(&app_data.path().join("rules-health.json"));
+        for i in 0..4 {
+            let rec = &saved[&format!("hang-{i}")];
+            assert_eq!(rec.consecutive_failures, 0, "全批超时不应累加连续失败");
+            assert_ne!(derive_status(Some(rec)), HealthStatus::Abnormal);
+            assert_eq!(derive_status(Some(rec)), HealthStatus::Unknown);
+            assert!(rec
+                .degraded_reason
+                .as_deref()
+                .is_some_and(|s| s.contains("NetworkUnreachable")));
+        }
+    }
+
+    #[tokio::test]
+    async fn mixed_results_still_increment_failing_source_failures() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/slow"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(Duration::from_secs(30))
+                    .set_body_string("late"),
+            )
+            .mount(&server)
+            .await;
+        let slow_url = format!("{}/slow", server.uri());
+
+        let dir = tempfile::tempdir().unwrap();
+        write_rule(
+            dir.path(),
+            "anime",
+            "slow.json",
+            &format!(
+                "async function search(k,p) {{ await fetch('{slow_url}'); return [{{ title: k, url: 'https://example.com/x' }}]; }}"
+            ),
+            "慢关键词",
+        );
+        for i in 0..2 {
+            write_rule(
+                dir.path(),
+                "anime",
+                &format!("ok-{i}.json"),
+                "function search(k,p){ return [{ title: k, url: 'https://example.com/' + k }]; }",
+                "快关键词",
+            );
+        }
+
+        let engine = test_engine();
+        let loaded = engine
+            .load_rules(vec![
+                RuleInput::File {
+                    path: dir.path().join("anime/slow.json"),
+                    origin: RuleOrigin::Builtin,
+                },
+                RuleInput::File {
+                    path: dir.path().join("anime/ok-0.json"),
+                    origin: RuleOrigin::Builtin,
+                },
+                RuleInput::File {
+                    path: dir.path().join("anime/ok-1.json"),
+                    origin: RuleOrigin::Builtin,
+                },
+            ])
+            .await;
+        assert!(loaded
+            .iter()
+            .all(|r| r.status == crate::rules::schema::RuleStatus::Ready));
+
+        let app_data = tempfile::tempdir().unwrap();
+        let results = probe_all_with_timeout(
+            &engine,
+            app_data.path(),
+            dir.path(),
+            None,
+            Duration::from_millis(200),
+        )
+        .await;
+        assert_eq!(results.len(), 3);
+        assert!(results.iter().all(|r| r.degraded_reason.is_none()));
+
+        let saved = load_health(&app_data.path().join("rules-health.json"));
+        assert_eq!(saved["slow"].consecutive_failures, 1);
+        assert_eq!(saved["ok-0"].consecutive_failures, 0);
+        assert_eq!(saved["ok-1"].consecutive_failures, 0);
+        assert_eq!(derive_status(Some(&saved["ok-0"])), HealthStatus::Healthy);
+    }
+
+    #[tokio::test]
+    async fn concurrent_duplicate_probe_all_coalesces() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let flight = Arc::new(ProbeSingleFlight::default());
+        let executions = Arc::new(AtomicUsize::new(0));
+        let key = ProbeBatchKey::new(Path::new("virtual-app-data"), None);
+
+        let run_once = || {
+            let flight = flight.clone();
+            let executions = executions.clone();
+            let key = key.clone();
+            tokio::spawn(async move {
+                flight
+                    .run(key, || async move {
+                        executions.fetch_add(1, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(80)).await;
+                        vec![HealthProbeResult {
+                            source_id: "s1".into(),
+                            ok: true,
+                            latency_ms: 80,
+                            stage: "search".into(),
+                            error_kind: None,
+                            http_status: None,
+                            checked_at: 42,
+                            last_known: None,
+                            error: None,
+                            degraded_reason: None,
+                        }]
+                    })
+                    .await
+            })
+        };
+
+        let (a, b) = tokio::join!(run_once(), run_once());
+        let ra = a.unwrap();
+        let rb = b.unwrap();
+        assert_eq!(
+            executions.load(Ordering::SeqCst),
+            1,
+            "并发重复调用应只执行一次"
+        );
+        assert_eq!(ra.len(), 1);
+        assert_eq!(rb.len(), 1);
+        assert_eq!(ra[0].source_id, rb[0].source_id);
+        assert_eq!(ra[0].checked_at, rb[0].checked_at);
     }
 }
