@@ -357,7 +357,7 @@ pub fn launch_game(
     let protocol_uri = resolve_platform_launch_uri(&game.exe_path, game.launch_uri.as_deref());
     if let Some(uri) = protocol_uri {
         let session_id = db.start_play_session(&id)?;
-        if let Err(e) = open::that(uri) {
+        if let Err(e) = launch_platform_uri(uri) {
             let _ = db.end_play_session(&id, &session_id, 0);
             return Err(format!("平台启动失败: {}", e));
         }
@@ -666,9 +666,188 @@ pub(crate) fn is_platform_launch_uri(value: &str) -> bool {
     let lower = value.trim().to_ascii_lowercase();
     lower.starts_with("steam://")
         || lower.starts_with("com.epicgames.launcher://")
+        || lower.starts_with("wegame://")
         || lower.starts_with("uplay://")
         || lower.starts_with("origin://")
+        || lower.starts_with("origin2://")
         || lower.starts_with("goggalaxy://")
+        || lower.starts_with("battlenet://")
+        || lower.starts_with("xbox-app://")
+        || lower.starts_with("riotclient://")
+}
+
+fn is_safe_id_token(token: &str) -> bool {
+    !token.is_empty()
+        && token.len() <= 128
+        && token
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+fn parse_wegame_launch_id(uri: &str) -> Option<&str> {
+    let rest = uri
+        .trim()
+        .strip_prefix("wegame://launch/")
+        .or_else(|| uri.trim().strip_prefix("WEGAME://launch/"))?;
+    let id = rest.trim_matches('/').split(['?', '#']).next()?;
+    if is_safe_id_token(id) {
+        Some(id)
+    } else {
+        None
+    }
+}
+
+fn parse_gog_game_id(uri: &str) -> Option<&str> {
+    let lower_prefix = "goggalaxy://opengameview/";
+    let trimmed = uri.trim();
+    if trimmed.len() <= lower_prefix.len()
+        || !trimmed[..lower_prefix.len()].eq_ignore_ascii_case(lower_prefix)
+    {
+        return None;
+    }
+    let id = trimmed[lower_prefix.len()..]
+        .trim_matches('/')
+        .split(['?', '#'])
+        .next()?;
+    if !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) {
+        Some(id)
+    } else {
+        None
+    }
+}
+
+fn parse_battlenet_code(uri: &str) -> Option<&str> {
+    let prefix = "battlenet://";
+    let trimmed = uri.trim();
+    if trimmed.len() <= prefix.len() || !trimmed[..prefix.len()].eq_ignore_ascii_case(prefix) {
+        return None;
+    }
+    let code = trimmed[prefix.len()..]
+        .trim_matches('/')
+        .split(['?', '#'])
+        .next()?;
+    if is_safe_id_token(code) {
+        Some(code)
+    } else {
+        None
+    }
+}
+
+fn parse_riot_launch_args(uri: &str) -> Option<(String, String)> {
+    let prefix = "riotclient://";
+    let trimmed = uri.trim();
+    if trimmed.len() <= prefix.len() || !trimmed[..prefix.len()].eq_ignore_ascii_case(prefix) {
+        return None;
+    }
+    let rest = &trimmed[prefix.len()..];
+    let (prod_part, query_part) = rest.split_once('?').unwrap_or((rest, ""));
+    let product = prod_part.trim_matches('/');
+    if !is_safe_id_token(product) {
+        return None;
+    }
+    let patchline = query_part
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("patchline="))
+        .filter(|v| is_safe_id_token(v))
+        .unwrap_or("live");
+    Some((product.to_string(), patchline.to_string()))
+}
+
+fn parse_xbox_aumid(uri: &str) -> Option<&str> {
+    let prefix = "xbox-app://";
+    let trimmed = uri.trim();
+    if trimmed.len() <= prefix.len() || !trimmed[..prefix.len()].eq_ignore_ascii_case(prefix) {
+        return None;
+    }
+    let aumid = trimmed[prefix.len()..].trim();
+    let valid = !aumid.is_empty()
+        && aumid.len() <= 256
+        && aumid.contains('!')
+        && aumid
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '!'));
+    if valid {
+        Some(aumid)
+    } else {
+        None
+    }
+}
+
+/// 统一分发第三方平台启动 URI：
+/// - 对提供原生 CLI 参数的平台（WeGame / GOG Galaxy / Battle.net / Riot / Xbox）优先走安全参数数组直接拉起；
+/// - 其余协议（Steam / Epic / Ubisoft / EA 等）交由系统注册表协议打开。
+fn launch_platform_uri(uri: &str) -> Result<(), String> {
+    let trimmed = uri.trim();
+
+    if let Some(game_id) = parse_wegame_launch_id(trimmed) {
+        if let Some(wg_dir) = crate::platform_scanners::find_wegame_install_path() {
+            let launcher = [wg_dir.join("tgp_daemon.exe"), wg_dir.join("wegame.exe")]
+                .into_iter()
+                .find(|p| p.is_file());
+            if let Some(exe) = launcher {
+                std::process::Command::new(&exe)
+                    .arg(format!("/StartFor={game_id}"))
+                    .current_dir(&wg_dir)
+                    .spawn()
+                    .map_err(|e| format!("无法拉起 WeGame 客户端 ({}): {e}", exe.display()))?;
+                return Ok(());
+            }
+        }
+        return open::that(trimmed)
+            .map_err(|e| format!("未找到本机 WeGame 客户端且协议打开失败: {e}"));
+    }
+
+    if let Some(game_id) = parse_gog_game_id(trimmed) {
+        if let Some(galaxy) = crate::platform_scanners::find_gog_galaxy_exe() {
+            std::process::Command::new(&galaxy)
+                .arg("/command=runGame")
+                .arg(format!("/gameId={game_id}"))
+                .spawn()
+                .map_err(|e| format!("无法拉起 GOG Galaxy: {e}"))?;
+            return Ok(());
+        }
+        return open::that(trimmed).map_err(|e| e.to_string());
+    }
+
+    if let Some(code) = parse_battlenet_code(trimmed) {
+        if let Some(bnet) = crate::platform_scanners::find_battlenet_exe() {
+            std::process::Command::new(&bnet)
+                .arg(format!("--exec=launch {code}"))
+                .spawn()
+                .map_err(|e| format!("无法拉起战网客户端: {e}"))?;
+            return Ok(());
+        }
+        return open::that(trimmed).map_err(|e| e.to_string());
+    }
+
+    if let Some((product, patchline)) = parse_riot_launch_args(trimmed) {
+        let riot_exe = crate::platform_scanners::find_riot_client_exe()
+            .ok_or_else(|| "未检测到 RiotClientServices.exe，请确认拳头客户端已安装".to_string())?;
+        std::process::Command::new(&riot_exe)
+            .arg(format!("--launch-product={product}"))
+            .arg(format!("--launch-patchline={patchline}"))
+            .spawn()
+            .map_err(|e| format!("无法拉起拳头客户端: {e}"))?;
+        return Ok(());
+    }
+
+    if let Some(aumid) = parse_xbox_aumid(trimmed) {
+        #[cfg(windows)]
+        {
+            std::process::Command::new("explorer.exe")
+                .arg(format!(r"shell:AppsFolder\{aumid}"))
+                .spawn()
+                .map_err(|e| format!("无法通过 AppsFolder 启动 Xbox 游戏: {e}"))?;
+            return Ok(());
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = aumid;
+            return Err("Xbox / Microsoft Store 游戏仅支持在 Windows 上启动".to_string());
+        }
+    }
+
+    open::that(trimmed).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -773,5 +952,50 @@ mod launch_path_tests {
         );
         assert_eq!(ok, Ok(("sess-2".to_string(), 4242, vec![301])));
         assert!(!rollback_called);
+    }
+
+    #[test]
+    fn third_party_protocol_parsers_validate_and_reject_unsafe_tokens() {
+        use super::{
+            is_platform_launch_uri, parse_battlenet_code, parse_gog_game_id,
+            parse_riot_launch_args, parse_wegame_launch_id, parse_xbox_aumid,
+        };
+
+        assert!(is_platform_launch_uri("wegame://launch/2002122"));
+        assert!(is_platform_launch_uri(
+            "origin2://game/launch/?offerIds=123"
+        ));
+        assert!(is_platform_launch_uri("battlenet://Pro"));
+        assert!(is_platform_launch_uri(
+            "xbox-app://Microsoft.Foo_8wekyb3d8bbwe!App"
+        ));
+        assert!(is_platform_launch_uri(
+            "riotclient://valorant?patchline=live"
+        ));
+
+        assert_eq!(
+            parse_wegame_launch_id("wegame://launch/2002122"),
+            Some("2002122")
+        );
+        assert_eq!(
+            parse_wegame_launch_id("wegame://launch/2002122 & calc"),
+            None
+        );
+        assert_eq!(
+            parse_gog_game_id("goggalaxy://openGameView/1207658924"),
+            Some("1207658924")
+        );
+        assert_eq!(parse_gog_game_id("goggalaxy://openGameView/abc"), None);
+        assert_eq!(parse_battlenet_code("battlenet://Pro/"), Some("Pro"));
+        assert_eq!(
+            parse_riot_launch_args("riotclient://league_of_legends?patchline=live"),
+            Some(("league_of_legends".to_string(), "live".to_string()))
+        );
+        assert_eq!(
+            parse_xbox_aumid("xbox-app://Microsoft.624F8B84B80_8wekyb3d8bbwe!ForzaHorizon5"),
+            Some("Microsoft.624F8B84B80_8wekyb3d8bbwe!ForzaHorizon5")
+        );
+        assert_eq!(parse_xbox_aumid("xbox-app://missing-bang"), None);
+        assert_eq!(parse_xbox_aumid("xbox-app://foo!bar;calc"), None);
     }
 }

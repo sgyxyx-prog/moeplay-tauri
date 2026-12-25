@@ -38,10 +38,11 @@ pub struct RuleEngineState(pub Arc<RuleEngine>);
 /// 构建一个无 GUI 依赖的引擎（CI `rules-health` headless bin 用）。
 pub fn new_headless() -> RuleEngine {
     RuleEngine::new(
-        reqwest::Client::builder()
-            .user_agent(concat!("moeplay/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .expect("failed to build headless rule engine http client"),
+        crate::http_client::apply_global_proxy(
+            reqwest::Client::builder().user_agent(concat!("moeplay/", env!("CARGO_PKG_VERSION"))),
+        )
+        .build()
+        .expect("failed to build headless rule engine http client"),
     )
 }
 

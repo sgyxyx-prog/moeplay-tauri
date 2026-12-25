@@ -40,7 +40,8 @@
     loading = true;
     error = null;
     try {
-      games = await getGames();
+      const loadedGames = await getGames();
+      games = Array.isArray(loadedGames) ? loadedGames : [];
       selectedId = selectedId || games[0]?.id || "";
       await refresh();
     } catch (e) {
@@ -51,10 +52,16 @@
   }
 
   async function refresh() {
-    if (!selectedId) return;
+    if (!selectedId) {
+      candidates = [];
+      snapshots = [];
+      return;
+    }
     try {
-      candidates = await detectSaveCandidates(selectedId);
-      snapshots = await listSaveSnapshots(selectedId);
+      const nextCandidates = await detectSaveCandidates(selectedId);
+      const nextSnapshots = await listSaveSnapshots(selectedId);
+      candidates = Array.isArray(nextCandidates) ? nextCandidates : [];
+      snapshots = Array.isArray(nextSnapshots) ? nextSnapshots : [];
     } catch (e) {
       error = String(e);
     }

@@ -89,18 +89,25 @@
   const generalRows = $derived(buildRows(jobs, downloads));
 
   async function refreshLegacy() {
-    try { downloads = await getDownloads() as DownloadProjection[]; } catch { downloads = []; }
-    try { animeDownloads = await animeGetDownloads(); } catch { animeDownloads = []; }
     try {
-      offlineChapters = (await offlineApi.list()).map((chapter) => chapter.error ? chapter : { ...chapter, error: offlineFailure(chapter.offlineChapterKey) });
+      const raw = await getDownloads();
+      downloads = Array.isArray(raw) ? (raw as DownloadProjection[]) : [];
+    } catch { downloads = []; }
+    try {
+      const rawAnime = await animeGetDownloads();
+      animeDownloads = Array.isArray(rawAnime) ? rawAnime : [];
+    } catch { animeDownloads = []; }
+    try {
+      const rawOffline = await offlineApi.list();
+      offlineChapters = (Array.isArray(rawOffline) ? rawOffline : []).map((chapter) => chapter.error ? chapter : { ...chapter, error: offlineFailure(chapter.offlineChapterKey) });
       const stats = await offlineApi.stats();
-      offlineBytes = stats.bytes;
+      offlineBytes = stats?.bytes ?? 0;
       offlineError = "";
     } catch (error) { offlineChapters = []; offlineError = String(error); }
   }
 
   async function refresh() {
-    await Promise.all([refreshLegacy(), jobsStore.load()]);
+    await Promise.allSettled([refreshLegacy(), jobsStore.load()]);
   }
 
   function requestedQuotaBytes(): number | undefined {
@@ -166,8 +173,11 @@
 
   onMount(() => {
     void (async () => {
-      await refresh();
-      initialLoading = false;
+      try {
+        await refresh();
+      } finally {
+        initialLoading = false;
+      }
     })();
     const id = window.setInterval(refresh, 1200);
     return () => {

@@ -1,26 +1,103 @@
 <script lang="ts">
-  import Icon from "../../components/Icon.svelte";
   type Kind = "game" | "anime" | "comic" | "novel" | "book" | "album";
   let { title, kind }: { title: string; kind: Kind } = $props();
   const labels: Record<Kind, string> = { game: "游戏", anime: "番剧", comic: "漫画", novel: "小说", book: "书籍", album: "专题" };
-  const icons: Record<Kind, string> = { game: "gamepad", anime: "film", comic: "image", novel: "book", book: "book", album: "collection" };
+
+  function fnvHash(value: string): number {
+    let hash = 2166136261;
+    for (let i = 0; i < value.length; i += 1) {
+      hash ^= value.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return hash >>> 0;
+  }
+
+  const tone = $derived(fnvHash(title.trim() || kind) % 6);
+  const monogram = $derived(Array.from(title.trim())[0]?.toUpperCase() || labels[kind][0]);
 </script>
 
-<span class="work-fallback" data-kind={kind} title={title} aria-hidden="true">
-  <span class="orb"></span>
+<span class="work-fallback" data-kind={kind} data-tone={tone} title={title} aria-hidden="true">
+  <span class="spine-rule"></span>
   <span class="fallback-label">{labels[kind]}</span>
-  <span class="fallback-emblem"><Icon name={icons[kind]} size={42} stroke={1.15} /></span>
-  <span class="fallback-line"></span>
+  <span class="fallback-monogram">{monogram}</span>
+  <span class="fallback-title-mark">{title}</span>
 </span>
 
 <style>
-  .work-fallback {position:relative;isolation:isolate;width:100%;height:100%;display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;box-sizing:border-box;overflow:hidden;padding:12%;background:linear-gradient(145deg,#1a2442,#3e4b77 58%,#ab96bd);color:#fff;text-align:left;}
-  .work-fallback[data-kind="anime"] {background:linear-gradient(145deg,#15294d,#5367a3 58%,#e5b7c4);}
-  .work-fallback[data-kind="comic"] {background:linear-gradient(145deg,#172d45,#337b8b 58%,#b9d6c6);}
-  .work-fallback[data-kind="novel"],.work-fallback[data-kind="book"] {background:linear-gradient(145deg,#322a49,#8d6382 58%,#dbc2a6);}
-  .work-fallback[data-kind="album"] {background:linear-gradient(145deg,#1c2846,#645684 58%,#bdb7d8);}
-  .orb {position:absolute;z-index:-1;width:95%;aspect-ratio:1;right:-34%;top:-20%;border:1px solid #ffffff85;border-radius:50%;box-shadow:0 0 0 18px #ffffff16,0 0 0 38px #ffffff13;transform:rotate(-20deg);}
-  .fallback-label {font-size:clamp(11px,.9vw,15px);font-weight:760;letter-spacing:.18em;opacity:.9;}
-  .fallback-emblem {align-self:center;width:92px;max-width:50%;aspect-ratio:1;display:grid;place-items:center;border:1px solid #ffffff76;border-radius:50%;background:#ffffff15;box-shadow:0 0 0 17px #ffffff0d;color:#ffffffeb;}
-  .fallback-line {width:26%;height:2px;background:#ffffffd6;border-radius:9px;}
+  /* Japanese Bunkobon / Criterion physical-edition matte ink cover — zero neon gradients or AI gloss. */
+  .work-fallback {
+    position: relative;
+    isolation: isolate;
+    container-type: size;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: space-between;
+    box-sizing: border-box;
+    overflow: hidden;
+    padding: 14px 16px 16px 20px;
+    color: #f0eee9;
+    text-align: left;
+    background: #1b1c20;
+    --wf-spine: rgba(255, 255, 255, 0.22);
+    --wf-ink: rgba(240, 238, 233, 0.88);
+  }
+  .work-fallback[data-tone="0"] { background: #191d24; --wf-spine: #5b78a8; }
+  .work-fallback[data-tone="1"] { background: #23181b; --wf-spine: #a85568; }
+  .work-fallback[data-tone="2"] { background: #16201e; --wf-spine: #4e8c7f; }
+  .work-fallback[data-tone="3"] { background: #211d18; --wf-spine: #a88959; }
+  .work-fallback[data-tone="4"] { background: #1d1a24; --wf-spine: #7f6aa8; }
+  .work-fallback[data-tone="5"] { background: #221b18; --wf-spine: #a86c54; }
+
+  .spine-rule {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 4px;
+    background: var(--wf-spine);
+    opacity: 0.85;
+  }
+  .fallback-label {
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.12em;
+    color: rgba(240, 238, 233, 0.46);
+  }
+  .fallback-monogram {
+    align-self: center;
+    font-family: "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif;
+    font-size: clamp(28px, 34cqh, 76px);
+    font-weight: 500;
+    line-height: 1;
+    color: var(--wf-ink);
+    letter-spacing: -0.02em;
+  }
+  .fallback-title-mark {
+    font-size: 11px;
+    color: rgba(240, 238, 233, 0.34);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding-top: 8px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  @container (max-height: 185px) {
+    .work-fallback { padding: 11px 14px 12px 18px; }
+    .fallback-title-mark { display: none; }
+    .fallback-monogram {
+      flex: 1;
+      display: grid;
+      place-items: center;
+      font-size: clamp(28px, 38cqh, 52px);
+    }
+  }
+  @container (max-width: 90px) {
+    .work-fallback { padding: 4px; justify-content: center; }
+    .spine-rule, .fallback-label, .fallback-title-mark { display: none; }
+    .fallback-monogram { font-size: clamp(20px, 46cqh, 30px); }
+  }
 </style>

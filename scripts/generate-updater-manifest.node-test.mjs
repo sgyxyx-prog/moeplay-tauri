@@ -42,3 +42,32 @@ test("refuses to publish without exactly one signed updater artifact", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moeplay-updater-empty-"));
   assert.throws(() => findUpdaterArtifact(dir, "1.2.3"), /Expected one/);
 });
+
+test("supports custom self-hosted HTTPS downloadBaseUrl and release notes", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moeplay-updater-site-"));
+  const artifact = path.join(dir, "MoeGame_1.2.3_x64-setup.exe");
+  fs.writeFileSync(artifact, "installer");
+  fs.writeFileSync(`${artifact}.sig`, "untrusted comment: signature\nRUSIGNATURE");
+  const manifest = createUpdaterManifest({
+    version: "1.2.3",
+    artifactPath: artifact,
+    signaturePath: `${artifact}.sig`,
+    downloadBaseUrl: "https://moeplay.sgy0719.top:8443/downloads/1.2.3/",
+    notes: "掌机模式重构与多端自动更新修复",
+    publishedAt: "2026-01-01T00:00:00.000Z",
+  });
+  assert.equal(manifest.notes, "掌机模式重构与多端自动更新修复");
+  assert.equal(
+    manifest.platforms["windows-x86_64"].url,
+    "https://moeplay.sgy0719.top:8443/downloads/1.2.3/MoeGame_1.2.3_x64-setup.exe",
+  );
+  assert.throws(
+    () => createUpdaterManifest({
+      version: "1.2.3",
+      artifactPath: artifact,
+      signaturePath: `${artifact}.sig`,
+      downloadBaseUrl: "http://insecure.example/downloads/1.2.3",
+    }),
+    /HTTPS/,
+  );
+});

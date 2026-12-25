@@ -53,6 +53,16 @@
     return (game.name?.trim()?.[0] ?? "?").toUpperCase();
   }
 
+  function posterTone(game: Game): number {
+    let hash = 2166136261;
+    const key = game.name?.trim() || game.id;
+    for (let i = 0; i < key.length; i += 1) {
+      hash ^= key.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0) % 6;
+  }
+
   function focusCurrent() {
     if (!active) return;
     requestAnimationFrame(() => {
@@ -164,10 +174,11 @@
           onfocus={() => onSelect(item.index)}
           onkeydown={(event) => onCardKeydown(event, item.index)}
         >
-          <span class="hh-game-wheel__poster">
+          <span class="hh-game-wheel__poster" class:is-monogram={!fileSrc(coverOf(item.game))} data-tone={!fileSrc(coverOf(item.game)) ? posterTone(item.game) : undefined}>
             {#if fileSrc(coverOf(item.game))}
               <img src={fileSrc(coverOf(item.game))!} alt="" draggable="false" loading={absoluteOffset < 2 ? "eager" : "lazy"} />
             {:else}
+              <span class="hh-game-wheel__frame" aria-hidden="true"></span>
               <span class="hh-game-wheel__monogram">{monogram(item.game)}</span>
             {/if}
             <span class="hh-game-wheel__wash"></span>
@@ -199,9 +210,9 @@
 
 <style>
   .hh-game-wheel {
-    --wheel-accent: var(--v2-color-accent, #c9b896);
-    --wheel-ink: var(--v2-color-text, #f0ede6);
-    --wheel-line: var(--v2-color-border, rgba(240, 237, 230, .12));
+    --wheel-accent: #ffffff;
+    --wheel-ink: #f5f5f7;
+    --wheel-line: rgba(255, 255, 255, .1);
     position: relative;
     display: flex;
     min-height: 0;
@@ -210,7 +221,7 @@
     overflow: hidden;
     border-top: 1px solid var(--wheel-line);
     border-bottom: 1px solid var(--wheel-line);
-    background: rgba(16, 16, 18, .88);
+    background: #0b0b0d;
   }
   .hh-game-wheel__head { z-index: 5; display: flex; align-items: end; justify-content: space-between; gap: 12px; padding: 8px 12px 5px; }
   .hh-game-wheel__kicker { color: var(--wheel-accent); font: 600 10px/1 var(--v2-font-body, var(--font-ui, system-ui)); letter-spacing: .04em; }
@@ -224,14 +235,21 @@
   .hh-game-wheel__card { --offset: 0; --abs: 0; position: absolute; bottom: 26px; left: 50%; z-index: calc(20 - var(--abs)); width: clamp(102px, 13vw, 162px); aspect-ratio: 2 / 3; padding: 0; border: 0; background: transparent; color: var(--v2-color-text-secondary, #aba59b); cursor: pointer; opacity: calc(1 - var(--abs) * .18); transform: translateX(calc(-50% + var(--offset) * clamp(76px, 9.6vw, 124px))) translateY(calc(var(--abs) * 10px)) rotateY(calc(var(--offset) * -7deg)) rotateZ(calc(var(--offset) * 1.1deg)) scale(calc(1 - var(--abs) * .12)); transform-origin: center bottom; filter: saturate(calc(1 - var(--abs) * .18)) brightness(calc(1 - var(--abs) * .14)); transition: transform 200ms ease, opacity 180ms ease, filter 180ms ease; }
   .hh-game-wheel__card.focused { z-index: 30; color: var(--wheel-ink); opacity: 1; filter: saturate(1) brightness(1); transform: translateX(-50%) translateY(-6px) rotateY(0) rotateZ(0) scale(1); }
   .hh-game-wheel__card:focus-visible { outline: none; }
-  .hh-game-wheel__poster { position: absolute; inset: 0; display: block; overflow: hidden; border: 0; border-radius: 3px; background: var(--v2-color-surface-raised, #161619); box-shadow: none; }
+  .hh-game-wheel__poster { position: absolute; inset: 0; display: block; overflow: hidden; border: 0; border-radius: 6px; background: #18181b; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
+  .hh-game-wheel__poster.is-monogram { background: #191d24; border-left: 4px solid #5b78a8; }
+  .hh-game-wheel__poster.is-monogram[data-tone="1"] { background: #23181b; border-left: 4px solid #a85568; }
+  .hh-game-wheel__poster.is-monogram[data-tone="2"] { background: #16201e; border-left: 4px solid #4e8c7f; }
+  .hh-game-wheel__poster.is-monogram[data-tone="3"] { background: #211d18; border-left: 4px solid #a88959; }
+  .hh-game-wheel__poster.is-monogram[data-tone="4"] { background: #1d1a24; border-left: 4px solid #7f6aa8; }
+  .hh-game-wheel__poster.is-monogram[data-tone="5"] { background: #221b18; border-left: 4px solid #a86c54; }
+  .hh-game-wheel__frame { display: none; }
   .hh-game-wheel__card.focused .hh-game-wheel__poster,
-  .hh-game-wheel__card:focus-visible .hh-game-wheel__poster { border: 0; outline: 2px solid var(--wheel-ink); outline-offset: 3px; box-shadow: none; }
+  .hh-game-wheel__card:focus-visible .hh-game-wheel__poster { box-shadow: 0 0 0 2px #0b0b0d, 0 0 0 4px #ffffff; outline: none; }
   .hh-game-wheel__poster img { display: block; width: 100%; height: 100%; object-fit: cover; }
-  .hh-game-wheel__wash { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 58%, rgba(11, 11, 12, .78)); }
-  .hh-game-wheel__ready { position: absolute; bottom: 7px; left: 8px; display: flex; align-items: center; padding: 2px 5px; border-radius: 2px; background: rgba(11, 11, 12, .78); color: var(--wheel-accent); font: 600 9px/1 var(--v2-font-body, var(--font-ui, system-ui)); letter-spacing: .03em; }
-  .hh-game-wheel__favorite { position: absolute; top: 6px; right: 6px; display: grid; width: 21px; height: 21px; place-items: center; border-radius: 2px; background: rgba(11, 11, 12, .82); color: var(--wheel-accent); }
-  .hh-game-wheel__monogram { position: absolute; inset: 0; display: grid; place-items: center; color: var(--v2-color-text-muted, #78736a); font: 700 3.6rem/1 var(--v2-font-heading, var(--font-display, serif)); }
+  .hh-game-wheel__wash { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 62%, rgba(11, 11, 13, .76)); }
+  .hh-game-wheel__ready { position: absolute; bottom: 8px; left: 9px; display: flex; align-items: center; padding: 2px 6px; border-radius: 4px; background: rgba(11, 11, 13, .82); color: rgba(245, 245, 247, 0.8); font: 500 9px/1 var(--v2-font-body, var(--font-ui, system-ui)); }
+  .hh-game-wheel__favorite { position: absolute; top: 8px; right: 8px; display: grid; width: 22px; height: 22px; place-items: center; border-radius: 4px; background: rgba(11, 11, 13, .78); color: #ffffff; }
+  .hh-game-wheel__monogram { position: absolute; inset: 0; display: grid; place-items: center; color: rgba(240, 238, 233, 0.86); font: 500 3.6rem/1 var(--v2-font-heading, var(--font-display, serif)); }
   .hh-game-wheel__card > strong { position: absolute; right: -16%; bottom: -21px; left: -16%; overflow: hidden; color: inherit; font: 600 10px/1.1 var(--v2-font-body, var(--font-ui, system-ui)); text-align: center; text-overflow: ellipsis; white-space: nowrap; }
   .hh-game-wheel__empty { display: flex; flex: 1; min-height: 0; align-items: center; justify-content: center; gap: 14px; padding: 20px; }
   .hh-game-wheel__empty > span { display: grid; width: 52px; height: 52px; place-items: center; border: 1px solid var(--wheel-line); border-radius: 2px; color: var(--wheel-accent); }

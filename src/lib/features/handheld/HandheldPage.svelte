@@ -137,6 +137,8 @@
   /* ---- 焦点模型：分区索引 + 每分区焦点位置记忆 ---- */
 
   let sectionIdx = $state(0);
+  let userPickedChannel = $state(false);
+  let hasStoredChannel = $state(false);
   let focusMap = $state<Record<string, number>>({});
   let gameSystemIdx = $state(0);
   let padConnected = $state(false);
@@ -451,8 +453,14 @@
       raw,
       gameSystemOptions.filter((item) => item.id !== "all").map((item) => item.id),
     );
+    const rawObj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
+    hasStoredChannel = Boolean(rawObj && typeof rawObj.channel === "string" && rawObj.channel.length > 0);
     const channelIndex = sections.findIndex((item) => item.id === memory.channel);
     if (channelIndex >= 0) sectionIdx = channelIndex;
+    if (!hasStoredChannel && recentItems.length === 0 && gameCount > 0) {
+      const gamesIndex = sections.findIndex((item) => item.id === "games");
+      if (gamesIndex >= 0) sectionIdx = gamesIndex;
+    }
     const systemIndex = gameSystemOptions.findIndex((item) => item.id === memory.gameSystemId);
     if (systemIndex >= 0) gameSystemIdx = systemIndex;
     focusMap = { ...focusMap, ...memory.focusByView };
@@ -514,7 +522,15 @@
     persistMemory();
   }
 
+  $effect(() => {
+    if (!userPickedChannel && !hasStoredChannel && section?.id === "recent" && recentItems.length === 0 && gameCount > 0) {
+      const gamesIndex = sections.findIndex((item) => item.id === "games");
+      if (gamesIndex >= 0) sectionIdx = gamesIndex;
+    }
+  });
+
   function selectSection(idx: number) {
+    userPickedChannel = true;
     sectionIdx = idx;
     revealCategoryRail();
     persistMemory();

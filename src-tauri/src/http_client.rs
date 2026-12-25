@@ -3,10 +3,12 @@
 // 默认强制启用 TLS 证书校验，仅在显式设置 MOEGAME_INSECURE_TLS=1 时关闭。
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
 static GLOBAL_PROXY: RwLock<Option<String>> = RwLock::new(None);
+static PROXY_GENERATION: AtomicU64 = AtomicU64::new(1);
 static WARNED_INVALID_PROXIES: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
 fn validate_proxy_url(raw: &str) -> Result<(String, reqwest::Proxy), String> {
@@ -48,6 +50,7 @@ pub fn set_global_proxy(proxy: Option<&str>) -> Result<(), String> {
     };
     let mut guard = GLOBAL_PROXY.write().unwrap_or_else(|e| e.into_inner());
     *guard = next;
+    PROXY_GENERATION.fetch_add(1, Ordering::AcqRel);
     Ok(())
 }
 
@@ -57,6 +60,60 @@ pub fn get_global_proxy() -> Option<String> {
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .clone()
+}
+
+/// 返回全局代理配置的版本号（每次变更递增），供连接池客户端按需重建。
+pub fn global_proxy_generation() -> u64 {
+    PROXY_GENERATION.load(Ordering::Acquire)
+}
+
+/// 将全局代理（若已配置）与 TLS 策略应用到任意 `reqwest::ClientBuilder`。
+pub fn apply_global_proxy(mut builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    builder = builder.danger_accept_invalid_certs(insecure_tls_enabled());
+    if let Some(raw) = get_global_proxy() {
+        match validate_proxy_url(&raw) {
+            Ok((_normalized, proxy)) => {
+                builder = builder.proxy(proxy);
+            }
+            Err(err) => {
+                warn_invalid_proxy_once(&raw, &err);
+            }
+        }
+    }
+    builder
+}
+
+/// 代理感知的共享 `reqwest::Client` 缓存：代理未变化时复用连接池，代理变更后自动热重建。
+pub struct ProxyAwareClient {
+    inner: RwLock<Option<(u64, reqwest::Client)>>,
+    factory: fn() -> reqwest::Client,
+}
+
+impl ProxyAwareClient {
+    pub const fn new(factory: fn() -> reqwest::Client) -> Self {
+        Self {
+            inner: RwLock::new(None),
+            factory,
+        }
+    }
+
+    pub fn get(&self) -> reqwest::Client {
+        let gen = global_proxy_generation();
+        if let Some((cached_gen, client)) = self
+            .inner
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            if *cached_gen == gen {
+                return client.clone();
+            }
+        }
+        let client = (self.factory)();
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        *guard = Some((gen, client.clone()));
+        client
+    }
 }
 
 /// Canonical application User-Agent, derived from the package version.

@@ -156,7 +156,7 @@ export interface Game {
   exe_path: string;
   install_dir?: string;
   game_type?: string;
-  library_source?: "steam" | "epic" | string;
+  library_source?: "steam" | "epic" | "wegame" | "hoyoplay" | "kuro" | "gog" | "ubisoft" | "ea" | "battlenet" | "xbox" | "riot" | string;
   library_id?: string;
   launch_uri?: string;
   last_imported_at?: string;

@@ -13,6 +13,15 @@ use tauri::State;
 pub enum PlatformImportSource {
     Steam,
     Epic,
+    Wegame,
+    Hoyoplay,
+    Kuro,
+    Gog,
+    Ubisoft,
+    Ea,
+    Battlenet,
+    Xbox,
+    Riot,
 }
 
 impl PlatformImportSource {
@@ -20,6 +29,15 @@ impl PlatformImportSource {
         match self {
             Self::Steam => "steam",
             Self::Epic => "epic",
+            Self::Wegame => "wegame",
+            Self::Hoyoplay => "hoyoplay",
+            Self::Kuro => "kuro",
+            Self::Gog => "gog",
+            Self::Ubisoft => "ubisoft",
+            Self::Ea => "ea",
+            Self::Battlenet => "battlenet",
+            Self::Xbox => "xbox",
+            Self::Riot => "riot",
         }
     }
 }
@@ -41,6 +59,8 @@ pub struct PlatformImportStatus {
     pub steam_can_sync_account: bool,
     pub epic_manifest_path: Option<String>,
     pub epic_manifest_available: bool,
+    #[serde(default)]
+    pub platforms: Vec<crate::platform_scanners::DetectedPlatformInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -463,25 +483,57 @@ fn merge_platform_candidates(
     merged
 }
 
+fn scanned_game_to_candidate(
+    game: crate::platform_scanners::ScannedPlatformGame,
+) -> PlatformGameCandidate {
+    PlatformGameCandidate {
+        source: game.source,
+        library_id: game.library_id,
+        name: game.name,
+        install_dir: game.install_dir.map(|p| p.to_string_lossy().to_string()),
+        launch_uri: game.launch_target,
+        cover_url: game.cover_url,
+        icon_url: game.icon_url,
+        store_url: game.store_url,
+        playtime_minutes: None,
+        last_played: None,
+        achievements_total: None,
+        achievements_unlocked: None,
+        installed: true,
+        shared: false,
+        selected: true,
+        skip_reason: None,
+    }
+}
+
 fn scan_local_platform_candidates(source: &str) -> PlatformScanResult {
     let mut skipped = Vec::new();
-    let candidates = match source {
-        "epic" => crate::integration::scan_epic_games(),
-        _ => crate::integration::scan_steam_games(),
-    }
-    .into_iter()
-    .filter_map(|game| {
-        let name = game.name.clone();
-        let id = game.app_id.clone();
-        let candidate = imported_game_to_candidate(game);
-        if candidate.is_none() {
-            skipped.push(format!("{}: 缺少平台启动 ID，已跳过", name));
-        } else if id.as_deref().unwrap_or_default().trim().is_empty() {
-            skipped.push(format!("{}: 缺少平台 ID，已跳过", name));
+    let candidates: Vec<PlatformGameCandidate> = match source {
+        "steam" | "epic" => {
+            let raw = if source == "epic" {
+                crate::integration::scan_epic_games()
+            } else {
+                crate::integration::scan_steam_games()
+            };
+            raw.into_iter()
+                .filter_map(|game| {
+                    let name = game.name.clone();
+                    let id = game.app_id.clone();
+                    let candidate = imported_game_to_candidate(game);
+                    if candidate.is_none() {
+                        skipped.push(format!("{}: 缺少平台启动 ID，已跳过", name));
+                    } else if id.as_deref().unwrap_or_default().trim().is_empty() {
+                        skipped.push(format!("{}: 缺少平台 ID，已跳过", name));
+                    }
+                    candidate
+                })
+                .collect()
         }
-        candidate
-    })
-    .collect();
+        other => crate::platform_scanners::scan_third_party_platform(other)
+            .into_iter()
+            .map(scanned_game_to_candidate)
+            .collect(),
+    };
 
     if source == "steam" {
         return scan_steam_local_full_candidates(candidates, skipped);
@@ -854,6 +906,7 @@ pub async fn get_platform_import_status(
     };
     let epic_manifest_path =
         crate::integration::epic_manifests_dir().map(|p| p.to_string_lossy().to_string());
+    let platforms = crate::platform_scanners::all_platform_statuses();
 
     Ok(PlatformImportStatus {
         steam_path,
@@ -863,6 +916,7 @@ pub async fn get_platform_import_status(
         steam_can_sync_account: steam_id.is_some() && key_ok,
         epic_manifest_available: epic_manifest_path.is_some(),
         epic_manifest_path,
+        platforms,
     })
 }
 
@@ -903,11 +957,11 @@ pub async fn scan_platform_library(
     secret_store: State<'_, SecretStore>,
 ) -> Result<PlatformScanResult, String> {
     let source_name = source.as_str();
-    if source_name == "epic" {
-        let mut result = scan_local_platform_candidates("epic");
+    if source_name != "steam" {
+        let mut result = scan_local_platform_candidates(source_name);
         result.mode = "local".to_string();
         if result.candidates.is_empty() && result.skipped.is_empty() {
-            result.skipped.push("未发现 Epic 本机安装清单".to_string());
+            result.skipped.push(platform_empty_scan_hint(source_name));
         }
         return Ok(result);
     }
@@ -1229,10 +1283,11 @@ pub fn import_steam_game(
 
 // ===== M6 自动入库刮削管线 =====
 
-/// 对指定目录执行完整自动入库管线：检测 → 去重 → 标题推断 → 入库
+/// 对指定目录执行完整自动入库管线：检测 → 标题推断 → 去重 → 入库 → 后台有界刮削
 #[tauri::command]
 pub fn run_auto_scrape_pipeline(
     db: State<'_, Database>,
+    app_handle: tauri::AppHandle,
     dir: String,
     auto_scrape: Option<bool>,
 ) -> Result<crate::auto_scrape::PipelineState, String> {
@@ -1240,8 +1295,12 @@ pub fn run_auto_scrape_pipeline(
     if !path.is_dir() {
         return Err("指定路径不是有效目录".into());
     }
+    let should_scrape = auto_scrape.unwrap_or_else(|| db.get_settings().auto_scrape);
     let mut state = crate::auto_scrape::PipelineState::default();
-    crate::auto_scrape::run_full_pipeline(&db, &path, auto_scrape.unwrap_or(true), &mut state);
+    let imported = crate::auto_scrape::run_full_pipeline(&db, &path, should_scrape, &mut state);
+    if should_scrape && !imported.is_empty() {
+        crate::auto_scrape::spawn_auto_scrape_games(Some(app_handle), imported);
+    }
     Ok(state)
 }
 
@@ -1566,6 +1625,15 @@ fn import_steam_games(
 fn normalize_platform_source(platform: &str) -> String {
     match platform.trim().to_ascii_lowercase().as_str() {
         "epic" | "epic games" => "epic".to_string(),
+        "wegame" | "tgp" | "tencent wegame" => "wegame".to_string(),
+        "hoyoplay" | "mihoyo" | "hoyoverse" | "hyp" => "hoyoplay".to_string(),
+        "kuro" | "krlauncher" | "kuro games" => "kuro".to_string(),
+        "gog" | "gog galaxy" => "gog".to_string(),
+        "ubisoft" | "uplay" | "ubisoft connect" => "ubisoft".to_string(),
+        "ea" | "ea app" | "origin" => "ea".to_string(),
+        "battlenet" | "battle.net" | "blizzard" => "battlenet".to_string(),
+        "xbox" | "microsoft store" | "gamepass" => "xbox".to_string(),
+        "riot" | "riot client" | "riot games" => "riot".to_string(),
         _ => "steam".to_string(),
     }
 }
@@ -1581,6 +1649,16 @@ fn platform_launch_uri(source: &str, library_id: &str) -> Option<String> {
             "com.epicgames.launcher://apps/{}?action=launch&silent=true",
             id
         )),
+        "wegame" => Some(format!("wegame://launch/{}", id)),
+        "gog" => Some(format!("goggalaxy://openGameView/{}", id)),
+        "ubisoft" => Some(format!("uplay://launch/{}/0", id)),
+        "ea" => Some(format!("origin2://game/launch/?offerIds={}", id)),
+        "battlenet" => Some(format!("battlenet://{}", id)),
+        "xbox" if id.contains('!') => Some(format!("xbox-app://{}", id)),
+        "riot" => {
+            let (product, patchline) = id.split_once('.').unwrap_or((id, "live"));
+            Some(format!("riotclient://{}?patchline={}", product, patchline))
+        }
         _ => None,
     }
 }
@@ -1588,7 +1666,34 @@ fn platform_launch_uri(source: &str, library_id: &str) -> Option<String> {
 fn platform_display_name(source: &str) -> String {
     match source {
         "epic" => "Epic".to_string(),
+        "wegame" => "WeGame".to_string(),
+        "hoyoplay" => "HoYoPlay".to_string(),
+        "kuro" => "Kuro".to_string(),
+        "gog" => "GOG".to_string(),
+        "ubisoft" => "Ubisoft".to_string(),
+        "ea" => "EA".to_string(),
+        "battlenet" => "Battle.net".to_string(),
+        "xbox" => "Xbox".to_string(),
+        "riot" => "Riot".to_string(),
         _ => "Steam".to_string(),
+    }
+}
+
+fn platform_empty_scan_hint(source: &str) -> String {
+    match source {
+        "epic" => "未发现 Epic 本机安装清单".to_string(),
+        "wegame" => {
+            "未发现 WeGame 本机已安装游戏（已扫描 WeGameApps\\rail_apps 与注册表）".to_string()
+        }
+        "hoyoplay" => "未发现 HoYoPlay（米哈游启动器）本机游戏".to_string(),
+        "kuro" => "未发现库洛游戏（鸣潮 / 战双）本机安装".to_string(),
+        "gog" => "未发现 GOG 本机已安装游戏".to_string(),
+        "ubisoft" => "未发现 Ubisoft Connect 本机已安装游戏".to_string(),
+        "ea" => "未发现 EA App / Origin 本机已安装游戏".to_string(),
+        "battlenet" => "未发现 Battle.net（战网）本机已安装游戏".to_string(),
+        "xbox" => "未发现 Xbox / PC Game Pass 本机游戏".to_string(),
+        "riot" => "未发现 Riot Client 本机已安装游戏".to_string(),
+        _ => "未发现该平台本机已安装游戏".to_string(),
     }
 }
 
@@ -1599,6 +1704,15 @@ fn platform_store_url(source: &str, library_id: &str) -> Option<String> {
             library_id
         )),
         "epic" => Some("https://store.epicgames.com/library".to_string()),
+        "wegame" => Some(format!("https://www.wegame.com.cn/store/{}", library_id)),
+        "gog" => Some("https://www.gog.com/".to_string()),
+        "ubisoft" => Some("https://store.ubisoft.com/".to_string()),
+        "ea" => Some("https://www.ea.com/games".to_string()),
+        "battlenet" => Some("https://shop.battle.net/".to_string()),
+        "xbox" => Some("https://www.xbox.com/games/pc".to_string()),
+        "riot" => Some("https://www.riotgames.com/".to_string()),
+        "hoyoplay" => Some("https://www.mihoyo.com/".to_string()),
+        "kuro" => Some("https://mc.kurogames.com/".to_string()),
         _ => None,
     }
 }
@@ -1743,8 +1857,14 @@ fn apply_platform_import_fields(
     }
 
     if let Some(uri) = launch_uri.filter(|uri| !uri.trim().is_empty()) {
-        game.launch_uri = Some(uri.to_string());
-        game.exe_path = uri.to_string();
+        if super::is_platform_launch_uri(uri) {
+            game.launch_uri = Some(uri.to_string());
+            game.exe_path = uri.to_string();
+        } else {
+            // 直启可执行文件（如 HoYoPlay / 库洛 / DRM-free GOG）：写入真实 exe_path 以支持原生时长追踪
+            game.launch_uri = None;
+            game.exe_path = uri.to_string();
+        }
     } else if let Some(exe) = exe_path.filter(|exe| !exe.trim().is_empty()) {
         game.exe_path = exe.to_string();
     }
@@ -2189,8 +2309,75 @@ mod platform_import_tests {
         assert!(super::super::is_platform_launch_uri(
             "com.epicgames.launcher://apps/Foo?action=launch&silent=true"
         ));
+        assert!(super::super::is_platform_launch_uri(
+            "wegame://launch/2002122"
+        ));
+        assert!(super::super::is_platform_launch_uri("uplay://launch/720/0"));
+        assert!(super::super::is_platform_launch_uri(
+            "origin2://game/launch/?offerIds=Origin.OFR.50.0001"
+        ));
+        assert!(super::super::is_platform_launch_uri(
+            "goggalaxy://openGameView/1207658924"
+        ));
+        assert!(super::super::is_platform_launch_uri("battlenet://Pro"));
+        assert!(super::super::is_platform_launch_uri(
+            "xbox-app://Microsoft.624F8B84B80_8wekyb3d8bbwe!ForzaHorizon5"
+        ));
+        assert!(super::super::is_platform_launch_uri(
+            "riotclient://valorant?patchline=live"
+        ));
         assert!(!super::super::is_platform_launch_uri(
             "C:/Games/Foo/game.exe"
         ));
+    }
+
+    #[test]
+    fn third_party_platform_fields_support_protocol_and_direct_exe() {
+        let mut wg = Game::new("黑神话：悟空".to_string(), String::new());
+        apply_platform_import_fields(
+            &mut wg,
+            "wegame",
+            Some("2002122"),
+            Some("wegame://launch/2002122"),
+            Some(r"E:\WeGameApps\rail_apps\黑神话：悟空(2002122)"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+        assert_eq!(wg.library_source.as_deref(), Some("wegame"));
+        assert_eq!(wg.game_type.as_deref(), Some("WeGame"));
+        assert_eq!(wg.launch_uri.as_deref(), Some("wegame://launch/2002122"));
+        assert_eq!(wg.exe_path, "wegame://launch/2002122");
+        assert!(wg
+            .metadata
+            .stores
+            .iter()
+            .any(|s| s.url == "https://www.wegame.com.cn/store/2002122"));
+
+        let mut hoyo = Game::new("原神".to_string(), String::new());
+        apply_platform_import_fields(
+            &mut hoyo,
+            "hoyoplay",
+            Some("hk4e_cn"),
+            Some(r"D:\Games\Genshin Impact\YuanShen.exe"),
+            Some(r"D:\Games\Genshin Impact"),
+            None,
+            Some("https://ys.mihoyo.com/"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+        assert_eq!(hoyo.library_source.as_deref(), Some("hoyoplay"));
+        assert_eq!(hoyo.game_type.as_deref(), Some("HoYoPlay"));
+        assert!(hoyo.launch_uri.is_none());
+        assert_eq!(hoyo.exe_path, r"D:\Games\Genshin Impact\YuanShen.exe");
     }
 }

@@ -4,7 +4,7 @@
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 // ── 常量 ──────────────────────────────────────────────────────────────────
@@ -32,20 +32,23 @@ impl Default for ComicState {
 
 // ── 共享 HTTP 客户端（复用连接池，TLS 兼容哔咔镜像）────────────────────
 
-static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static CLIENT: crate::http_client::ProxyAwareClient = crate::http_client::ProxyAwareClient::new(
+    || {
+        crate::http_client::apply_global_proxy(
+            reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(15))
+                .connect_timeout(std::time::Duration::from_secs(10)),
+        )
+        .build()
+        .unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "Failed to build custom HTTP client, falling back to default");
+            reqwest::Client::new()
+        })
+    },
+);
 
-fn client() -> &'static reqwest::Client {
-    CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(15))
-            .connect_timeout(std::time::Duration::from_secs(10))
-            .danger_accept_invalid_certs(crate::http_client::insecure_tls_enabled())
-            .build()
-            .unwrap_or_else(|e| {
-                tracing::warn!(error = %e, "Failed to build custom HTTP client, falling back to default");
-                reqwest::Client::new()
-            })
-    })
+fn client() -> reqwest::Client {
+    CLIENT.get()
 }
 
 // ── HMAC 签名 ─────────────────────────────────────────────────────────────

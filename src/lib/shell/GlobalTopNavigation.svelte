@@ -22,6 +22,8 @@
     toolsOpen: boolean;
     taskActiveCount: number;
     taskFailedCount: number;
+    updateAvailableVersion?: string | null;
+    onOpenUpdate?: () => void;
   }
 </script>
 
@@ -43,6 +45,8 @@
     toolsOpen,
     taskActiveCount,
     taskFailedCount,
+    updateAvailableVersion = null,
+    onOpenUpdate,
   }: GlobalTopNavigationProps = $props();
 
   let menuOpen = $state(false);
@@ -147,6 +151,20 @@
   </nav>
 
   <div class="utility-navigation" aria-label="全局功能">
+    {#if updateAvailableVersion && onOpenUpdate}
+      <button
+        type="button"
+        class="utility-button update-pill-button"
+        data-nav-action="update"
+        aria-label={`发现新版本 ${updateAvailableVersion}，点击更新`}
+        title={`发现新版本 v${updateAvailableVersion}`}
+        onclick={onOpenUpdate}
+      >
+        <Icon name="download" size={14} stroke={1.8} />
+        <span class="utility-label">更新 v{updateAvailableVersion}</span>
+      </button>
+    {/if}
+
     <button type="button" class="utility-button search-button" data-nav-action="search" aria-label="全局搜索" title="搜索 (/ 或 Ctrl+K)" onclick={onSearch}>
       <Icon name="search" size={14} stroke={1.6} />
       <span class="utility-label search-placeholder">搜索</span>
@@ -211,13 +229,21 @@
     align-items: center;
     gap: clamp(16px, 2.4vw, 32px);
     width: 100%;
-    height: 60px;
+    height: 100%;
+    min-height: 60px;
     margin: 0;
     padding: 0 clamp(24px, 3.2vw, 48px);
     border: 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--nav-ink) 10%, transparent);
     border-radius: 0;
-    background: linear-gradient(180deg, color-mix(in srgb, var(--bg-deep) 82%, transparent), transparent);
-    box-shadow: none;
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-void, #080809) 92%, transparent) 0%,
+      color-mix(in srgb, var(--bg-deep, #0b0b0c) 82%, transparent) 100%
+    );
+    backdrop-filter: blur(22px) saturate(140%);
+    -webkit-backdrop-filter: blur(22px) saturate(140%);
+    box-shadow: 0 1px 0 rgba(0, 0, 0, 0.35);
     color: var(--nav-ink);
     font-family: var(--v2-font-body, var(--font-ui));
     box-sizing: border-box;
@@ -273,39 +299,43 @@
 
   .content-link {
     position: relative;
-    min-height: 32px;
+    min-height: 34px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: 0 2px;
+    padding: 0 8px;
     border: 0;
-    border-radius: 0;
+    border-radius: 3px;
     background: transparent;
     color: var(--nav-ink);
-    opacity: 0.56;
-    font-size: 13px;
+    opacity: 0.64;
+    font-size: 13.5px;
     font-weight: 450;
     letter-spacing: 0.05em;
     white-space: nowrap;
-    transition: opacity var(--v2-motion-fast, 120ms) var(--v2-ease-standard, ease);
+    transition: opacity var(--v2-motion-fast, 120ms) var(--v2-ease-standard, ease), background-color 140ms ease, color 140ms ease;
   }
 
   .content-link:hover {
-    opacity: 0.92;
+    opacity: 0.96;
+    background: color-mix(in srgb, var(--nav-ink) 6%, transparent);
   }
 
   .content-link.active {
     opacity: 1;
+    font-weight: 550;
   }
 
   .content-link.active::after {
     content: "";
     position: absolute;
     left: 50%;
-    bottom: 2px;
-    width: 14px;
-    height: 1px;
-    background: currentColor;
+    bottom: 1px;
+    width: 20px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--nav-accent, currentColor);
+    box-shadow: 0 0 10px color-mix(in srgb, var(--nav-accent, currentColor) 55%, transparent);
     transform: translateX(-50%);
   }
 
@@ -314,7 +344,7 @@
     display: flex;
     justify-content: flex-end;
     align-items: center;
-    gap: clamp(12px, 1.4vw, 20px);
+    gap: clamp(6px, 0.9vw, 12px);
   }
 
   .utility-button {
@@ -324,20 +354,22 @@
     align-items: center;
     justify-content: center;
     gap: 5px;
-    padding: 0 2px;
-    border: 0;
-    border-radius: 0;
+    padding: 0 9px;
+    border: 1px solid transparent;
+    border-radius: 3px;
     background: transparent;
     color: var(--nav-ink);
-    opacity: 0.58;
+    opacity: 0.78;
     font-size: 12px;
     font-weight: 450;
     white-space: nowrap;
-    transition: opacity var(--v2-motion-fast, 120ms) var(--v2-ease-standard, ease);
+    transition: opacity var(--v2-motion-fast, 120ms) var(--v2-ease-standard, ease), background-color 140ms ease, border-color 140ms ease;
   }
 
   .utility-button:hover {
     opacity: 1;
+    background: color-mix(in srgb, var(--nav-ink) 8%, transparent);
+    border-color: color-mix(in srgb, var(--nav-ink) 12%, transparent);
   }
 
   .fullscreen-button.active {
@@ -359,6 +391,21 @@
     font-size: 12px;
     font-weight: 450;
     letter-spacing: 0.04em;
+  }
+
+  .update-pill-button {
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(216, 191, 140, 0.42);
+    background: rgba(216, 191, 140, 0.14);
+    color: #f3e4c3;
+    opacity: 0.96;
+  }
+
+  .update-pill-button:hover {
+    background: rgba(216, 191, 140, 0.24);
+    border-color: #e6cfa1;
+    color: #fff8ea;
   }
 
   .search-button {

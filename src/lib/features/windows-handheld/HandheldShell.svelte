@@ -52,6 +52,14 @@
   let keyboardMessage = $state("");
   let keyboardState = $state<WindowsKeyboardState | null>(null);
   let layout = $state<GamepadLayout>("xbox");
+  let now = $state(new Date());
+  const clockLabel = $derived(now.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false }));
+  const totalFavorites = $derived(handheldContentStore.library.filter(item => item.favorite).length);
+  const totalGamesCount = $derived(handheldContentStore.library.filter(item => item.kind === "game").length);
+  const totalPlayHours = $derived.by(() => {
+    const secs = handheldContentStore.library.reduce((sum, item) => sum + (item.metadata?.totalSeconds ?? 0), 0);
+    return Math.round((secs / 3600) * 10) / 10;
+  });
   const tab = $derived(handheldSession.tab);
   const snapshot = $derived(handheldSession.current);
   const browse = $derived(uiStore.currentView === "home");
@@ -69,8 +77,8 @@
     return [...items].sort(snapshot.sort === "title" ? (a, b) => a.title.localeCompare(b.title, "zh-CN") : (a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
   });
   const visibleColumns = $derived(rows.length === 1 ? 1 : Math.min(galleryColumns, rows.length));
-  const visibleRowHeight = $derived(rows.length <= 4 ? Math.max(250, Math.min(650, Math.round(size.height * .58)))
-    : galleryRowHeight);
+  const visibleRowHeight = $derived(rows.length <= 4 ? Math.max(360, Math.min(540, Math.round(size.height * .48)))
+    : Math.max(350, Math.round(cardWidth * 1.48)));
   const selected = $derived(rows.find(item => item.id === snapshot.selectedId) ?? rows[0] ?? null);
   const featured = $derived(panelItem ? handheldContentStore.library.find(item => item.id === panelItem?.id) ?? panelItem : tab === "library" && snapshot.libraryView === "albums" ? albumFocusedItem : selected);
   const accentSource = $derived(tab === "library" && snapshot.libraryView === "albums" && snapshot.albumId
@@ -79,7 +87,7 @@
   $effect(() => {
     const source = accentSource;
     let current = true;
-    accentColor = "#7362cb";
+    accentColor = "#ffffff";
     if (source) void loadAdaptiveChromaPalette(source).then(palette => {
       if (current && palette.source === "media") accentColor = `rgb(${palette.accent.r},${palette.accent.g},${palette.accent.b})`;
     }).catch(() => {});
@@ -178,6 +186,18 @@
     handheldSession.patch({ query: text, kind });
     searchRequest++;
   }
+  function runQuickSearch(keyword: string, nextKind: ContentKind | "all") {
+    switchTab("discover");
+    handheldSession.patch({ query: keyword, kind: nextKind });
+    searchRequest++;
+  }
+  function exitToDesktop() {
+    if (panel) dismissPanel();
+    displayProfile.update({ mode: "desktop" });
+  }
+  function triggerUpdateCheck() {
+    window.dispatchEvent(new CustomEvent("moeplay:open-update-dialog"));
+  }
   async function runPrimary() {
     if (!featured || !primary?.enabled) return;
     const action = primary;
@@ -213,6 +233,7 @@
     const releaseLayout = observeHandheldLayout(root, value => { size = value; });
     const releaseSession = observeSessionSuspension();
     const releaseContent = handheldContentStore.start();
+    const clockTimer = window.setInterval(() => { now = new Date(); }, 30_000);
     void catalogStore.load().catch(error => uiStore.notify(`专题读取失败：${String(error)}`, "error"));
     const rememberInput = (event: FocusEvent) => { if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) lastTextInput = event.target; };
     root.addEventListener("focusin", rememberInput);
@@ -227,7 +248,7 @@
     shellScope = attachGamepad({ ...directions, launch: activate, back, favorite: () => { if (browse && (tab === "continue" || tab === "library") && featured) showPanel("wheel"); }, activate: () => showPanel("search"), pageLeft: () => cycleTab(-1), pageRight: () => cycleTab(1), categoryLeft: () => cycleKind(-1), categoryRight: () => cycleKind(1), start: () => showPanel("quick") }, { id: "windows-handheld-shell", priority: 40, enabled: true });
     panelScope = attachGamepad({ ...directions, launch: activate, back, start: back }, { id: "windows-handheld-panel", priority: 200, overlay: true, enabled: false });
     return () => {
-      disposed = true; releaseLayout(); releaseSession(); releaseContent(); releaseKeyboard(); shellScope?.(); panelScope?.();
+      disposed = true; window.clearInterval(clockTimer); releaseLayout(); releaseSession(); releaseContent(); releaseKeyboard(); shellScope?.(); panelScope?.();
       root.removeEventListener("focusin", rememberInput);
       window.removeEventListener("gamepadconnected", refreshLayout); window.removeEventListener("gamepaddisconnected", refreshLayout);
       if (panel) closeOverlay(panelId(panel));
@@ -237,51 +258,111 @@
 
 <div bind:this={root} class="handheld-shell" class:compact={metrics.compact} class:light={displayProfile.profile.lightEffects} data-testid="windows-handheld-shell" style={`--hh-body:${metrics.body}px;--hh-aux:${metrics.auxiliary}px;--hh-target:${metrics.target}px;--hh-gap:${metrics.gap}px;--hh-keyboard:${inset}px;--hh-accent:${accentColor}`}>
   <header class="header">
-    <span class="brand">Moe<span>Play</span></span>
-    <nav aria-label="掌机主栏目">{#each tabs as item}<button class:active={tab === item.id && browse} aria-current={tab === item.id && browse ? "page" : undefined} onclick={() => switchTab(item.id)}>{item.label}</button>{/each}</nav>
-    <button class="icon-button" aria-label="搜索内容" onclick={() => showPanel("search")}><Icon name="search" size={21} /></button>
-    <button class="icon-button" aria-label="快捷面板" onclick={() => showPanel("quick")}><Icon name="settings" size={21} /></button>
+    <span class="brand">萌游</span>
+    <nav aria-label="掌机主栏目">
+      <kbd class="nav-shoulder" aria-hidden="true">{glyph("pageLeft")}</kbd>
+      {#each tabs as item}<button class:active={tab === item.id && browse} aria-current={tab === item.id && browse ? "page" : undefined} onclick={() => switchTab(item.id)}>{item.label}</button>{/each}
+      <kbd class="nav-shoulder" aria-hidden="true">{glyph("pageRight")}</kbd>
+    </nav>
+    <span class="header-clock" aria-hidden="true">{clockLabel}</span>
+    <button class="icon-button" aria-label="搜索内容" onclick={() => showPanel("search")}><Icon name="search" size={19} /></button>
+    <button class="icon-button" aria-label="快捷面板" onclick={() => showPanel("quick")}><Icon name="settings" size={19} /></button>
+    <button class="desktop-exit-btn" aria-label="切回桌面模式" title="切回桌面模式" onclick={exitToDesktop}><Icon name="monitor" size={17} /><span>桌面</span></button>
   </header>
   <main class="body" class:inner={!browse}>
     {#if !browse}
       <div class="inner-heading"><button onclick={back}>← 返回{tabs.find(t => t.id === tab)?.label}</button><span>{getViewLabel(uiStore.currentView)}</span><button onpointerdown={e => e.preventDefault()} onclick={keyboard}>打开键盘</button></div>
       <div class="route-content">{@render children()}</div>
     {:else if tab === "mine"}
-      <div class="section-heading"><div><h1>我的</h1></div><span>内容与偏好都留在这里</span></div>
-      <div class="tools">
-        <button class="tool-tile" onclick={() => { switchTab("library"); handheldSession.patch({ filter: "all", kind: "all" }); }}><span class="tool-icon"><Icon name="clock" size={26} /></span><span class="tool-copy"><strong>完整历史与内容库</strong><small>按最近使用排序</small></span><Icon name="arrowRight" size={18} /></button>
-        <button class="tool-tile" onclick={() => { switchTab("library"); handheldSession.patch({ filter: "favorites", kind: "all" }); }}><span class="tool-icon"><Icon name="heart" size={26} /></span><span class="tool-copy"><strong>收藏</strong><small>已收藏的游戏与媒体</small></span><Icon name="arrowRight" size={18} /></button>
-        <button class="tool-tile" onclick={() => void gameStore.importGame()}><span class="tool-icon"><Icon name="plus" size={26} /></span><span class="tool-copy"><strong>导入本地游戏</strong><small>选择本机可执行文件</small></span><Icon name="arrowRight" size={18} /></button>
-        {#each [{view:"steam-import",label:"平台导入",sub:"Steam 游戏库",icon:"steam"},{view:"tasks",label:"任务",sub:`${taskActiveCount} 项进行中 · ${taskFailedCount} 项失败`,icon:"download"},{view:"sources",label:"来源",sub:"搜索、解析与可用状态",icon:"layers"},{view:"downloads",label:"离线与下载",sub:"本机下载任务",icon:"folder"},{view:"backup",label:"游戏存档备份",sub:"现有存档备份与恢复",icon:"save"},{view:"settings",label:"设置与同步",sub:"WebDAV、显示与手柄",icon:"settings"}] as tool}<button class="tool-tile" onclick={() => navigateTo(tool.view)}><span class="tool-icon"><Icon name={tool.icon} size={26} /></span><span class="tool-copy"><strong>{tool.label}</strong><small>{tool.sub}</small></span><Icon name="arrowRight" size={18} /></button>{/each}
+      <div class="system-split">
+        <div class="system-menu">
+          <div class="menu-group">
+            <span class="menu-group-label">内容与库</span>
+            <button class="menu-row" onclick={() => { switchTab("library"); handheldSession.patch({ filter: "all", kind: "all" }); }}><Icon name="clock" size={18} /><strong>完整历史与内容库</strong><small>按最近使用排序</small><Icon name="chevronRight" size={16} /></button>
+            <button class="menu-row" onclick={() => { switchTab("library"); handheldSession.patch({ filter: "favorites", kind: "all" }); }}><Icon name="heart" size={18} /><strong>收藏</strong><small>已收藏的游戏与媒体</small><Icon name="chevronRight" size={16} /></button>
+            <button class="menu-row" onclick={() => void gameStore.importGame()}><Icon name="plus" size={18} /><strong>导入本地游戏</strong><small>选择本机可执行文件</small><Icon name="chevronRight" size={16} /></button>
+            <button class="menu-row" onclick={() => navigateTo("steam-import")}><Icon name="steam" size={18} /><strong>平台导入</strong><small>Steam · WeGame · 多平台</small><Icon name="chevronRight" size={16} /></button>
+          </div>
+          <div class="menu-group">
+            <span class="menu-group-label">系统与维护</span>
+            {#each [{view:"tasks",label:"任务",sub:`${taskActiveCount} 项进行中 · ${taskFailedCount} 项失败`,icon:"download"},{view:"sources",label:"来源",sub:"搜索、解析与可用状态",icon:"layers"},{view:"downloads",label:"离线与下载",sub:"本机下载任务",icon:"folder"},{view:"backup",label:"游戏存档备份",sub:"现有存档备份与恢复",icon:"save"},{view:"settings",label:"设置与同步",sub:"WebDAV、显示与手柄",icon:"settings"}] as tool}
+              <button class="menu-row" onclick={() => navigateTo(tool.view)}><Icon name={tool.icon} size={18} /><strong>{tool.label}</strong><small>{tool.sub}</small><Icon name="chevronRight" size={16} /></button>
+            {/each}
+          </div>
+        </div>
+        <aside class="system-overview" aria-label="系统概览">
+          <h1>我的</h1>
+          <div class="overview-metrics">
+            <div><strong>{handheldContentStore.library.length}</strong><span>馆藏总数</span></div>
+            <div><strong>{totalGamesCount}</strong><span>游戏库</span></div>
+            <div><strong>{totalFavorites}</strong><span>已收藏</span></div>
+            <div><strong>{totalPlayHours}h</strong><span>总游玩</span></div>
+          </div>
+          <dl class="overview-meta">
+            <div><dt>当前界面</dt><dd>Windows 掌机</dd></div>
+            <div><dt>更新渠道</dt><dd>国内直连（自动回退 GitHub）</dd></div>
+            <div><dt>运行任务</dt><dd>{taskActiveCount} 进行中 · {taskFailedCount} 失败</dd></div>
+          </dl>
+          <div class="overview-actions">
+            <button class="primary" onclick={exitToDesktop}><Icon name="monitor" size={16} />切回桌面</button>
+            <button onclick={triggerUpdateCheck}><Icon name="download" size={16} />检查更新</button>
+          </div>
+        </aside>
       </div>
     {:else if tab === "continue"}
-      <EditorialContinue items={rows} {selected} availableWidth={size.width} recentOffset={snapshot.recentScrollOffset} onrecentScroll={offset => handheldSession.patch({ recentScrollOffset: offset })} onselect={select} onopen={item => void handheldContentStore.activate(item)} onmore={() => showPanel("wheel")} onalbum={openAlbum} onlibrary={() => switchTab("library")} onsearch={() => showPanel("search")} onimport={() => void gameStore.importGame()} />
+      <EditorialContinue items={rows} fallbackItems={handheldContentStore.library.slice(0, 8)} {selected} availableWidth={size.width} recentOffset={snapshot.recentScrollOffset} onrecentScroll={offset => handheldSession.patch({ recentScrollOffset: offset })} onselect={select} onopen={item => void handheldContentStore.activate(item)} onmore={() => showPanel("wheel")} onalbum={openAlbum} onlibrary={() => switchTab("library")} onsearch={() => showPanel("search")} onimport={() => void gameStore.importGame()} />
     {:else if tab === "library" && snapshot.libraryView === "albums"}
       {#if !snapshot.albumId}<div class="library-switch"><button onclick={() => handheldSession.patch({ libraryView: "all" })}>全部作品</button><button class="active">我的专题</button></div>{/if}
       <AlbumView items={handheldContentStore.library} activeAlbumId={snapshot.albumId} activeMemberId={snapshot.albumMemberId} compact={size.height < 560} onalbum={id => { albumFocusedItem = null; handheldSession.patch({ albumId: id, albumMemberId: null }); }} onmember={id => handheldSession.patch({ albumMemberId: id })} onselect={item => { albumFocusedItem = item; if (item) select(item); }} onopen={item => void handheldContentStore.activate(item)} onsearch={searchFor} />
     {:else}
-      <div class="section-heading" class:short-heading={size.height < 560}><div><h1>{tab === "library" ? "全部作品" : "发现"}</h1></div><span>{tab === "discover" ? snapshot.query || "按名称搜索作品" : `${rows.length} 项内容`}</span></div>
-      {#if tab === "library"}<div class="library-switch"><button class="active">全部作品</button><button onclick={() => handheldSession.patch({ libraryView: "albums" })}>我的专题 · {catalogStore.albums.length}</button></div>{/if}
-      <div class="filters">
-        <div class="kind-tabs" aria-label="内容分类">{#each kinds as kind}<button class:active={snapshot.kind === kind.id} aria-pressed={snapshot.kind === kind.id} onclick={() => handheldSession.patch({ kind: kind.id, scrollOffset: 0 })}>{kind.label}</button>{/each}</div>
-        {#if tab !== "discover"}<label><span class="sr-only">筛选</span><select aria-label="内容筛选" value={snapshot.filter} onchange={e => handheldSession.patch({ filter: e.currentTarget.value as typeof snapshot.filter })}><option value="all">所有内容</option><option value="favorites">收藏</option><option value="local">本机可用</option></select></label><label><span class="sr-only">排序</span><select aria-label="内容排序" value={snapshot.sort} onchange={e => handheldSession.patch({ sort: e.currentTarget.value as typeof snapshot.sort })}><option value="recent">最近使用</option><option value="title">名称排序</option></select></label>{:else}<button onclick={() => showPanel("search")}>搜索</button>{/if}
+      <div class="section-heading" class:short-heading={size.height < 560}>
+        <div class="heading-left">
+          <h1>{tab === "library" ? "藏馆" : "发现"}</h1>
+          {#if tab === "library"}
+            <div class="library-switch"><button class="active">全部作品</button><button onclick={() => handheldSession.patch({ libraryView: "albums" })}>我的专题 · {catalogStore.albums.length}</button></div>
+          {/if}
+        </div>
+        <span>{tab === "discover" ? snapshot.query || "" : `${rows.length} 项内容`}</span>
       </div>
+      {#if tab === "library"}
+        <div class="filters">
+          <div class="kind-tabs" aria-label="内容分类">{#each kinds as kind}<button class:active={snapshot.kind === kind.id} aria-pressed={snapshot.kind === kind.id} onclick={() => handheldSession.patch({ kind: kind.id, scrollOffset: 0 })}>{kind.label}</button>{/each}</div>
+          <label><span class="sr-only">筛选</span><select aria-label="内容筛选" value={snapshot.filter} onchange={e => handheldSession.patch({ filter: e.currentTarget.value as typeof snapshot.filter })}><option value="all">所有内容</option><option value="favorites">收藏</option><option value="local">本机可用</option></select></label>
+          <label><span class="sr-only">排序</span><select aria-label="内容排序" value={snapshot.sort} onchange={e => handheldSession.patch({ sort: e.currentTarget.value as typeof snapshot.sort })}><option value="recent">最近使用</option><option value="title">名称排序</option></select></label>
+        </div>
+      {/if}
       {#if tab === "discover"}
-        <div class="discovery"><Discovery query={snapshot.query} kind={snapshot.kind} request={searchRequest} onsearch={() => showPanel("search")} /></div>
+        <div class="discovery"><Discovery query={snapshot.query} kind={snapshot.kind} request={searchRequest} onsearch={() => showPanel("search")} onquicksearch={runQuickSearch} onnavigate={view => navigateTo(view)} /></div>
       {:else if rows.length}
         <div class="collection" class:dense={displayProfile.profile.density === "compact"} class:single={rows.length === 1}>
           <div class="list-area"><VirtualList bind:this={list} items={rows} itemKey={item => item.id} columns={visibleColumns} estimateSize={visibleRowHeight} focusId={selected?.id} initialScrollOffset={snapshot.scrollOffset} onselect={item => select(item)} onscroll={offset => handheldSession.patch({ scrollOffset: offset })} label="全部作品封面网格">
             {#snippet children(item)}
               <div class="gallery-card" class:selected={selected?.id === item.id}>
                 <button class="content-row" class:selected={selected?.id === item.id} data-focus-key={item.id} aria-label={item.title + "，" + item.progressLabel} onclick={() => select(item)} ondblclick={() => void handheldContentStore.activate(item)} onfocus={() => select(item)}>
-                  <span class="gallery-art">{#if item.cover?.src && !failedImages.includes(item.cover.src)}<img src={item.cover.src} alt="" loading="lazy" decoding="async" onerror={() => imageFailed(item.cover!.src)} />{:else}<WorkFallback title={item.title} kind={item.kind} />{/if}</span>
-                  <span class="row-copy"><small>{labels[item.kind]}{item.favorite ? " · 已收藏" : ""}</small><strong>{item.title}</strong><span>{item.progressLabel}</span></span>
+                  <span class="gallery-art">
+                    {#if item.cover?.src && !failedImages.includes(item.cover.src)}<img src={item.cover.src} alt="" loading="lazy" decoding="async" onerror={() => imageFailed(item.cover!.src)} />{:else}<WorkFallback title={item.title} kind={item.kind} />{/if}
+                  </span>
+                  <span class="row-copy"><strong>{item.title}</strong><span>{item.progressLabel}{item.favorite ? " · 已收藏" : ""}</span></span>
                 </button>
-                {#if selected?.id === item.id}<button class="card-action" disabled={!item.actions.some(action => (action.id === "open" || action.id === "launch") && action.enabled)} onclick={() => void handheldContentStore.activate(item)}><Icon name="play" size={16} />{item.primaryLabel}</button>{/if}
               </div>
             {/snippet}
           </VirtualList></div>
         </div>
+        {#if selected && rows.length > 1 && size.height >= 640}
+          <section class="library-spotlight" aria-label="当前选中作品概览">
+            <div class="spotlight-copy">
+              <h3>{selected.title}</h3>
+              <p class="spotlight-meta">
+                {labels[selected.kind]}{#if selected.metadata?.developer} · {selected.metadata.developer}{/if}{#if selected.metadata?.releaseYear} · {selected.metadata.releaseYear}{/if}{#if selected.metadata?.rating && selected.metadata.rating > 0} · {selected.metadata.rating.toFixed(1)} 分{/if} · {selected.progressLabel}{#if selected.metadata?.tags?.length} · {selected.metadata.tags.slice(0, 3).join(" / ")}{/if}
+              </p>
+            </div>
+            <div class="spotlight-actions">
+              <button class="primary" disabled={!selected.actions.some(action => (action.id === "open" || action.id === "launch") && action.enabled)} onclick={() => void handheldContentStore.activate(selected)}><Icon name="play" size={15} />{selected.primaryLabel}</button>
+              <button onclick={() => void handheldContentStore.openDetails(selected)}>详情</button>
+              <button onclick={() => showPanel("wheel")}>操作</button>
+            </div>
+          </section>
+        {/if}
       {:else}
         <div class="empty"><span class="empty-symbol" aria-hidden="true">◈</span><h2>这里还没有内容</h2><p>{snapshot.filter === "local" ? "仅展示已确认在本机可用的内容。" : "游玩、观看或阅读后，可以从这里接着继续。"}</p><div><button class="primary" onclick={() => switchTab("library")}>打开藏馆</button><button onclick={() => void gameStore.importGame()}>导入游戏</button><button onclick={() => showPanel("search")}>搜索内容</button></div></div>
       {/if}
@@ -305,137 +386,801 @@
 </div>
 
 <style>
-  .handheld-shell {width:100%;height:100%;min-width:0;min-height:0;display:flex;flex-direction:column;padding-bottom:var(--hh-keyboard);box-sizing:border-box;font:500 var(--hh-body)/1.5 var(--font-ui,sans-serif);overflow:hidden;position:relative;}
-  .light :global(*) {animation:none!important;}
-  .header {display:flex;align-items:center;flex-shrink:0;} nav {display:flex;flex:1;}
-  button,select,input {font:inherit;} button,select {min-height:var(--hh-target);padding:8px 18px;cursor:pointer;} button:disabled {opacity:.5;cursor:default;}
-  .body {flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;}
-  .body > :global(.album-index),.body > :global(.album-detail) {flex:1;min-height:0;}
-  .section-heading {display:flex;align-items:end;justify-content:space-between;gap:16px;}
-  h1 {margin:0;font-weight:760;} h2 {font-size:clamp(22px,2.2vw,40px);line-height:1.25;margin:10px 0;}
-  .section-heading>span {font-size:var(--hh-aux);max-width:45%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
-  .library-switch {display:flex;align-items:center;flex:none;}
-  .filters {display:flex;align-items:center;flex-shrink:0;}.kind-tabs {display:flex;flex:1;min-width:0;overflow:auto;}
-  .filters select {font-size:var(--hh-aux);padding:8px;}
-  .list-area {min-height:0;overflow:hidden;}
-  .row-copy {min-width:0;}.row-copy strong,.row-copy small,.row-copy>span {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-  .row-copy small,.row-copy>span {font-size:var(--hh-aux);}
-  .panel-actions {display:flex;gap:10px;flex-wrap:wrap;}
-  p {color:var(--hh-muted);font-size:var(--hh-aux);}
-  .hints {display:flex;align-items:center;gap:20px;padding:4px calc(var(--hh-gap)*2);font-size:var(--hh-aux);flex-shrink:0;}
-  .hints>span {display:flex;gap:7px;align-items:center;white-space:nowrap;}
-  kbd {min-width:23px;text-align:center;font:650 12px/22px var(--font-ui,sans-serif);padding:0 4px;}
-  .hints button {margin-left:auto;font-size:var(--hh-aux);}
-  .empty {margin:auto;max-width:680px;text-align:center;}.empty-symbol {font-size:48px;}.empty>div {display:flex;justify-content:center;gap:12px;flex-wrap:wrap;}
-  .tools {display:grid;gap:var(--hh-gap);overflow:auto;}.tools button {text-align:left;padding:20px;}.tools small {display:block;margin-top:8px;font-size:var(--hh-aux);}
-  .discovery {flex:1;min-height:0;}.inner {padding:0;gap:0;}.inner-heading {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 16px;font-size:var(--hh-aux);flex-shrink:0;}
-  .inner-heading button {font-size:var(--hh-aux);}.route-content {position:relative;flex:1;min-height:0;overflow:hidden;contain:layout paint;isolation:isolate;z-index:1;}
-  .field {display:flex;flex-direction:column;gap:12px;margin:0 0 20px;}.field input:not([type=range]) {min-height:48px;border-radius:10px;padding:12px;width:100%;box-sizing:border-box;}
-  .field input[type=range] {min-height:44px;width:100%;accent-color:var(--hh-action);}.check {display:flex;gap:12px;align-items:center;min-height:48px;}.check input {width:24px;height:24px;}
-  .keyboard-settings {display:flex;gap:8px;flex-wrap:wrap;margin-top:20px;}.keyboard-settings button {font-size:14px;}
-  .quick-controls {display:grid;align-content:start;gap:10px;}.quick-controls .field {gap:5px;margin:0;}.quick-controls p {margin:0;}.quick-links {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}.quick-links button {padding-inline:8px;}
-  .local-results,.album-picks {display:grid;gap:5px;max-height:34vh;overflow:auto;margin:14px 0;padding:10px 0;}
-  .local-results button,.album-picks button {display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;text-align:left;}
-  .local-results strong {flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
-  .sr-only {position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);}
-  :global(.handheld-drawer) {bottom:var(--hh-keyboard,0)!important;font-size:var(--hh-body,18px);max-height:100dvh;}
-  .compact .shoulder-hint {display:none;}.compact .filters {gap:4px;}.compact .kind-tabs {flex:1 1 auto;}.compact .kind-tabs button {padding-inline:9px;}.compact .hints {gap:10px;padding:4px 10px;}.compact :global(.handheld-drawer) {width:100%!important;max-width:100%!important;}
-  @media(max-height:550px) {.filters {gap:4px;}.filters select {max-width:110px;}}
-  @media(prefers-reduced-motion:reduce) {.handheld-shell * {scroll-behavior:auto!important;}}
-  /* 清透掌机视觉层。动态 --hh-accent 由壳层统一下发。 */
-  .handheld-shell {--hh-muted:#657085;--hh-action:color-mix(in srgb,var(--hh-accent) 70%,#403198);--accent:var(--hh-action);--accent-ring:color-mix(in srgb,var(--hh-action) 46%,transparent);--bg-void:#f2f3f7;background:linear-gradient(155deg,#f8f9fc,#f2f3f7 58%,#eceef5);color:#202535;}
-  .handheld-shell.light {background:#f4f5fa;}
-  .header {background:#151d30;border-bottom:1px solid #35415d;backdrop-filter:blur(14px);padding:8px calc(var(--hh-gap)*1.75);gap:12px;}
-  .light .header,.light .hints {backdrop-filter:none;}
-  .brand {font-size:22px;color:#d4caff;letter-spacing:-.045em;white-space:nowrap;}.brand span {color:#f5f6fc;}
-  .header nav {justify-content:center;gap:4px;}
-  .header nav button {border-radius:999px;min-height:44px;padding:8px 19px;font-weight:720;background:transparent;color:#cbd1e0;}
-  .header nav button.active,.header nav button.active:hover {color:#251f45;background:#eeeaff;box-shadow:none;}
-  .handheld-shell button,.handheld-shell select {border-radius:12px;color:#202535;background:#ffffffbc;border:1px solid #d8dae7;}
-  .handheld-shell button:hover {background:#f0eefb;}
-  .handheld-shell .header nav button {border:0;background:transparent;color:#cbd1e0;}
-  .handheld-shell .header nav button.active,.handheld-shell .header nav button.active:hover {background:#eeeaff;color:#251f45;}
-  .handheld-shell .icon-button {background:#ffffff1a;border:1px solid #ffffff45;color:#f2f3fb;}
-  .handheld-shell button:focus-visible,.handheld-shell select:focus-visible,.handheld-shell input:focus-visible {outline:3px solid #5849b4;outline-offset:2px;}
-  .icon-button {display:grid;place-items:center;padding:0;min-width:var(--hh-target);background:#fff;}
-  .body {padding:calc(var(--hh-gap)*1.1) calc(var(--hh-gap)*1.75);gap:calc(var(--hh-gap)*.85);}
-  .section-heading {min-height:48px;}.section-heading h1 {font-size:clamp(25px,2.5vw,40px);letter-spacing:-.035em;}
-  .section-heading>span {color:#697186;}
-  .library-switch {border:0;padding:0;gap:5px;}.library-switch button {min-height:44px;border-radius:999px;background:transparent;border-color:transparent;padding-inline:18px;}
-  .library-switch button.active {background:#e8e5f8;color:#4f4299;border:1px solid #bbb3e6;font-weight:740;}
-  .filters {gap:10px;}.kind-tabs {gap:5px;}.kind-tabs button {background:transparent;border-color:transparent;border-radius:999px;min-height:44px;padding:7px 17px;color:#596377;}
-  .kind-tabs button.active {color:#4e3f9d;background:#e8e5f8;border-color:#bbb3e6;}
-  .filters select {background:#fff;border-color:#d6d9e6;color:#273047;} option {background:#fff;color:#273047;}
-  .collection {display:block;flex:1;min-height:0;}.list-area {height:100%;}.list-area :global(.wh-virtual-list) {--wh-gap:14px;}
-  .gallery-card {position:relative;width:100%;height:100%;overflow:hidden;border:1px solid #dce0ed;border-radius:16px;background:#fff;box-shadow:0 3px 12px #343f6210;box-sizing:border-box;}
-  .gallery-card.selected {border:2px solid var(--hh-action);box-shadow:0 8px 22px #5d52a62c;}
-  .content-row,.content-row.selected {width:100%;height:100%;min-height:0;display:flex;flex-direction:column;align-items:stretch;gap:0;text-align:left;padding:7px;border:0;border-radius:14px;background:transparent;box-shadow:none;}
-  .content-row:hover,.content-row.selected:hover {background:transparent;}
-  .gallery-art {display:grid;place-items:center;flex:1;min-height:0;overflow:hidden;border-radius:11px;background:#24304b;color:#fff;}
-  .gallery-art img {width:100%;height:100%;object-fit:cover;border-radius:0;}
-  .row-copy {height:64px;flex:none;padding:6px 2px 0;display:flex;flex-direction:column;gap:0;box-sizing:border-box;}
-  .row-copy small {color:#6252b4;font-size:12px;}.row-copy strong {color:#273047;font-weight:740;}.row-copy>span {color:#687386;}
-  .card-action {position:absolute;top:calc(100% - 111px);right:12px;min-height:44px;max-width:calc(100% - 24px);display:flex;align-items:center;gap:4px;padding:6px 10px;color:#fff!important;background:var(--hh-action)!important;border:0!important;border-radius:10px!important;font-size:13px;font-weight:730;box-shadow:0 4px 12px #3d318665;}
-  .handheld-shell .primary {background:var(--hh-action);color:#fff;border:1px solid transparent;border-radius:12px;font-weight:740;}
-  .handheld-shell .primary:hover {background:color-mix(in srgb,var(--hh-action) 82%,#261b67);}
-  .tools {grid-template-columns:repeat(3,minmax(0,1fr));}.tools button {background:#fff;border-color:#e1e3ee;border-radius:16px;box-shadow:0 3px 14px #2d38570d;}
-  .tools small {color:#697186;}.empty-symbol {color:#7464c4;}.empty p,.handheld-shell p {color:#657085;}
-  .hints {min-height:54px;background:#151d30;border-top:1px solid #35415d;backdrop-filter:blur(14px);gap:18px;color:#e4e8f1;}
-  .hints kbd {border:1px solid #7f89a1;color:#e9e5ff;border-radius:7px;background:#36405a;}
-  .handheld-shell .hints button {border:0;background:transparent;color:#e9e5ff;}
-  .inner-heading {background:#f4f5fa;color:#202535;border-bottom:1px solid #e1e3ef;}
-  .handheld-shell .field input:not([type=range]),.handheld-shell .field select {background:#fff;color:#202535;border-color:#d5d9e7;}
-  :global(.handheld-drawer) {background:#fbfbff!important;color:#202535!important;border-left:1px solid #dfe1eb!important;box-shadow:-16px 0 42px #34385c2e;width:min(540px,48vw)!important;}
-  :global(.handheld-drawer button),:global(.handheld-drawer select),:global(.handheld-drawer input) {color:#202535;background:#fff;border-color:#d5d9e7;border-radius:12px;}
-  :global(.handheld-drawer .v2-drawer__close) {width:44px;min-width:44px;min-height:44px;border:1px solid #dce0e9;border-radius:12px;background:#f2f3f8;color:#263049;}
-  :global(.handheld-drawer .primary) {background:var(--hh-action)!important;color:#fff!important;}
-  .local-results,.album-picks {border-top:1px solid #dfe1ec;}.local-results>span {color:#594aae;font-weight:700;}.local-results small,.album-picks small {color:#657085;}
-  .local-results button,.album-picks button {min-height:52px;border-radius:12px;background:#fff;}
-  @media(max-width:960px) {.header {gap:5px;padding:7px 10px;}.header nav button {padding:7px 11px;}.brand {display:none;}.body:not(.inner) {padding:10px;gap:8px;}.gallery-card {border-radius:13px;}.tools {grid-template-columns:repeat(2,minmax(0,1fr));}}
-  @media(max-height:550px) {.hints {min-height:44px;}.section-heading {min-height:36px;}.header nav button {min-height:44px;}.short-heading {display:none;}.filters {min-width:0;}.filters label {flex:none;}.filters select {max-width:96px;}.compact .kind-tabs button {padding-inline:8px;}.quick-controls {gap:5px;}.quick-controls .field input[type=range] {min-height:32px;}.quick-controls .check {min-height:36px;}.quick-controls p {font-size:12px;}}
-  /* The media canvas and its controls share one accent, material and focus language. */
-  .handheld-shell {--hh-muted:#aeb8cb;--hh-action:color-mix(in srgb,var(--hh-accent) 48%,#b5a6ef);--accent:var(--hh-action);--accent-ring:color-mix(in srgb,var(--hh-action) 48%,transparent);--bg-void:#0e1523;background:radial-gradient(circle at 78% -30%,#2d3651 0,transparent 42%),#0e1523;color:#f2f3f8;}
-  .handheld-shell.light {background:#0e1523;}
-  .header {background:#101827eb;border-color:#ffffff1a;padding:9px calc(var(--hh-gap)*1.7);}
-  .brand {color:#d9cffb;font-size:21px;letter-spacing:-.06em;}
-  .header nav {gap:5px;}.header nav button,.handheld-shell .header nav button {color:#b9c3d5;min-width:68px;}
-  .header nav button.active,.header nav button.active:hover,.handheld-shell .header nav button.active,.handheld-shell .header nav button.active:hover {background:#dcd4f0;color:#1a1d2b;box-shadow:none;}
-  .handheld-shell button,.handheld-shell select {background:#202a3a;border-color:#ffffff25;color:#eff0f8;}
-  .handheld-shell button:hover {background:#303b50;}
-  .handheld-shell .icon-button {background:#ffffff0d;border-color:#ffffff2c;color:#f1f2fa;}
-  .handheld-shell button:focus-visible,.handheld-shell select:focus-visible,.handheld-shell input:focus-visible {outline:3px solid #d9caff;outline-offset:2px;}
-  .body {padding:calc(var(--hh-gap)*1.1) calc(var(--hh-gap)*1.7);gap:calc(var(--hh-gap)*.78);}
-  .section-heading h1 {color:#f5f2fb;font-size:clamp(27px,2.5vw,40px);}.section-heading>span {color:#aeb8c9;}
-  .library-switch {gap:4px;}.library-switch button {color:#b9c2d2;}.library-switch button.active {background:#dcd4f0;color:#202234;border-color:#dcd4f0;}
-  .kind-tabs button {color:#aab5c8;}.kind-tabs button.active {background:#dcd4f0;color:#222238;border-color:#dcd4f0;}
-  .filters select {background:#1e293b;border-color:#ffffff30;color:#f3f3f8;} option {background:#1e293b;color:#f3f3f8;}
-  .collection {min-width:0;}.list-area :global(.wh-virtual-list) {--wh-gap:14px;scrollbar-color:#566279 transparent;}
-  .gallery-card {background:#1a2433;border-color:#ffffff24;border-radius:13px;box-shadow:none;}
-  .gallery-card.selected {border:2px solid var(--hh-action);box-shadow:0 0 0 2px #b5a6ef35;}
-  .content-row,.content-row.selected {padding:5px;border-radius:11px;}
-  .gallery-art {border-radius:8px;background:#29334a;}
-  .row-copy {height:70px;padding:8px 6px 0;}.row-copy small {color:#c2b4f0;}.row-copy strong {color:#f4f2fa;}.row-copy>span {color:#b4bfd1;}
-  .card-action {top:calc(100% - 122px);background:#efebfc!important;color:#211c30!important;box-shadow:0 4px 18px #05091655;}
-  .collection.single .gallery-card {max-width:100%;}
-  .collection.single .content-row {flex-direction:row;align-items:stretch;gap:20px;}
-  .collection.single .gallery-art {width:min(40%,390px);flex:none;}
-  .collection.single .row-copy {height:auto;min-width:0;flex:1;justify-content:center;gap:10px;padding:14px 20px 70px 0;}
-  .collection.single .row-copy strong {font-size:clamp(25px,3vw,42px);white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;}
-  .collection.single .card-action {top:auto;bottom:22px;right:24px;}
-  .handheld-shell .primary {background:#dcd4f0;color:#1b1c2b;border-color:#dcd4f0;}.handheld-shell .primary:hover {background:#ede8fb;}
-  .tools {grid-template-columns:repeat(3,minmax(0,1fr));align-content:start;}.tools button {background:#1b2637;border-color:#ffffff20;box-shadow:none;color:#f3f3f8;}
-  .tools .tool-tile {display:flex;align-items:center;gap:16px;min-height:140px;padding:19px;text-align:left;}
-  .tool-icon {width:52px;height:52px;flex:none;display:grid;place-items:center;border:1px solid #e0d2fb38;border-radius:14px;background:#d7c9f214;color:#dacafb;}
-  .tool-copy {flex:1;min-width:0;display:flex;flex-direction:column;gap:6px;}.tool-copy strong {color:#f5f3fa;font-size:18px;line-height:1.3;}.tools small {margin:0;color:#b4bfd0;}.tool-tile> :global(svg:last-child) {color:#a9b3c6;}
-  .empty {width:min(100%,720px);padding:24px;box-sizing:border-box;border:1px solid #ffffff1b;border-radius:18px;background:#1a2433;color:#f4f2fa;}
-  .empty-symbol {color:#d2c4f1;}.empty p,.handheld-shell p {color:#b5bfd0;}
-  .hints {background:#101827;border-color:#ffffff1a;color:#d6dce9;}.hints kbd {background:#28354a;border-color:#67758b;color:#e8e0fc;}
-  .inner-heading {background:#151f2f;color:#f2f2f8;border-color:#ffffff1e;}
-  :global(.handheld-drawer) {background:#f4f1ed!important;color:#242737!important;border-left-color:#ded6e1!important;box-shadow:-18px 0 50px #03071280;}
-  :global(.handheld-drawer button),:global(.handheld-drawer select),:global(.handheld-drawer input) {color:#242737;background:#fffefa;border-color:#d9d3df;}
-  :global(.handheld-drawer .primary) {background:#514375!important;color:#fff!important;}
-  .local-results,.album-picks {border-color:#d9d3df;}.local-results>span {color:#514375;}.local-results button,.album-picks button {background:#fffefa;}
-  @media(max-width:960px) {.header {padding:7px 10px;}.body:not(.inner) {padding:10px;}.gallery-card {border-radius:10px;}.collection.single .content-row {gap:10px;}.collection.single .gallery-art {width:35%;}.collection.single .row-copy {padding:8px 7px 62px 0;}.collection.single .row-copy strong {font-size:22px;}}
-  @media(max-width:960px) {.tools {grid-template-columns:repeat(2,minmax(0,1fr));}.tools .tool-tile {min-height:98px;padding:12px;gap:10px;}.tool-icon {width:42px;height:42px;}.tool-copy strong {font-size:15px;}}
-  @media(max-height:550px) {.body:not(.inner) {gap:5px;}.section-heading {min-height:36px;}.collection.single .row-copy {gap:3px;}.collection.single .row-copy strong {font-size:19px;}.collection.single .card-action {bottom:8px;right:9px;}}
+  /* Authentic PS5 / SteamOS / Nintendo Switch hardware OS styling — zero AI gold-glass tropes. */
+  .handheld-shell {
+    --hh-muted: rgba(245, 245, 247, 0.5);
+    --hh-action: #ffffff;
+    --accent: #ffffff;
+    --accent-ring: rgba(255, 255, 255, 0.45);
+    --bg-void: #0b0b0d;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding-bottom: var(--hh-keyboard);
+    box-sizing: border-box;
+    font: 500 var(--hh-body)/1.5 var(--font-ui, sans-serif);
+    overflow: hidden;
+    position: relative;
+    background: #0b0b0d;
+    color: #f5f5f7;
+  }
+  .light :global(*) { animation: none !important; }
+
+  button, select, input { font: inherit; }
+  button, select { min-height: var(--hh-target); padding: 8px 16px; cursor: pointer; }
+  button:disabled { opacity: 0.42; cursor: default; }
+
+  .handheld-shell button,
+  .handheld-shell select {
+    background: #16161a;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 6px;
+    color: #f5f5f7;
+    transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+  .handheld-shell button:hover {
+    background: #222228;
+    border-color: rgba(255, 255, 255, 0.28);
+  }
+  .handheld-shell button:focus-visible,
+  .handheld-shell select:focus-visible,
+  .handheld-shell input:focus-visible {
+    outline: 2px solid #ffffff;
+    outline-offset: 2px;
+  }
+  .handheld-shell .primary {
+    background: #ffffff;
+    border-color: #ffffff;
+    color: #0b0b0d;
+    font-weight: 660;
+  }
+  .handheld-shell .primary:hover {
+    background: #e5e5ea;
+    border-color: #e5e5ea;
+  }
+
+  /* Quiet, weightless console top bar (PS5 / SteamOS style) */
+  .header {
+    position: relative;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+    gap: 10px;
+    padding: 6px calc(var(--hh-gap) * 1.7);
+    background: rgba(11, 11, 13, 0.92);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .brand {
+    font-family: "Shippori Mincho", "Noto Serif SC", Georgia, serif;
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    color: #ffffff;
+    white-space: nowrap;
+  }
+  .header nav {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+  .nav-shoulder {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 26px;
+    height: 22px;
+    padding: 0 5px;
+    margin-inline: 6px;
+    border-radius: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.04);
+    color: rgba(245, 245, 247, 0.44);
+    font-family: var(--font-mono, monospace);
+    font-size: 10px;
+    font-weight: 600;
+  }
+  .handheld-shell .header nav button {
+    position: relative;
+    min-height: 40px;
+    min-width: 64px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: rgba(245, 245, 247, 0.52);
+    font-size: 15px;
+    font-weight: 560;
+  }
+  .handheld-shell .header nav button:hover {
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.06);
+  }
+  .handheld-shell .header nav button.active,
+  .handheld-shell .header nav button.active:hover {
+    color: #ffffff;
+    font-weight: 700;
+    background: transparent;
+  }
+  .handheld-shell .header nav button.active::after {
+    content: "";
+    position: absolute;
+    left: 16px;
+    right: 16px;
+    bottom: 2px;
+    height: 2px;
+    border-radius: 2px;
+    background: #ffffff;
+  }
+  .header-clock {
+    font-family: var(--font-mono, monospace);
+    font-size: 13px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    color: rgba(245, 245, 247, 0.6);
+    padding-inline: 8px;
+    white-space: nowrap;
+  }
+  .handheld-shell .icon-button {
+    display: grid;
+    place-items: center;
+    padding: 0;
+    min-width: var(--hh-target);
+    min-height: 40px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: rgba(245, 245, 247, 0.72);
+  }
+  .handheld-shell .icon-button:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: #ffffff;
+  }
+  .handheld-shell .desktop-exit-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 0 12px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #f5f5f7;
+    font-size: 13px;
+    font-weight: 560;
+    white-space: nowrap;
+  }
+  .handheld-shell .desktop-exit-btn:hover {
+    background: rgba(255, 255, 255, 0.16);
+    border-color: rgba(255, 255, 255, 0.32);
+  }
+
+  /* Main content stage */
+  .body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: calc(var(--hh-gap) * 1.05) calc(var(--hh-gap) * 1.7);
+    gap: calc(var(--hh-gap) * 0.72);
+  }
+  .body > :global(.album-index),
+  .body > :global(.album-detail) {
+    flex: 1;
+    min-height: 0;
+  }
+  .inner { padding: 0; gap: 0; }
+  .inner-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 16px;
+    font-size: var(--hh-aux);
+    flex-shrink: 0;
+    background: #111114;
+    color: #f5f5f7;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .inner-heading button { font-size: var(--hh-aux); min-height: 36px; padding: 4px 12px; }
+  .route-content {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    contain: layout paint;
+    isolation: isolate;
+    z-index: 1;
+  }
+
+  /* Library & Discovery headers */
+  .section-heading {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 40px;
+  }
+  .heading-left {
+    display: flex;
+    align-items: baseline;
+    gap: 20px;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+  h1 {
+    margin: 0;
+    font-family: "Shippori Mincho", "Noto Serif SC", Georgia, serif;
+    font-size: clamp(24px, 2.2vw, 34px);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: #ffffff;
+  }
+  h2 { font-size: clamp(20px, 2vw, 32px); line-height: 1.25; margin: 10px 0; }
+  .section-heading > span {
+    font-size: 13px;
+    color: rgba(245, 245, 247, 0.44);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .library-switch {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+  }
+  .handheld-shell .library-switch button {
+    position: relative;
+    min-height: 36px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: rgba(245, 245, 247, 0.48);
+    font-size: 14px;
+    font-weight: 560;
+  }
+  .handheld-shell .library-switch button:hover {
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.05);
+  }
+  .handheld-shell .library-switch button.active {
+    color: #ffffff;
+    font-weight: 680;
+    background: rgba(255, 255, 255, 0.1);
+  }
+
+  .filters {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .kind-tabs {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    gap: 4px;
+    overflow: auto;
+  }
+  .handheld-shell .kind-tabs button {
+    min-height: 36px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: rgba(245, 245, 247, 0.54);
+    font-size: 14px;
+    font-weight: 540;
+  }
+  .handheld-shell .kind-tabs button:hover {
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.06);
+  }
+  .handheld-shell .kind-tabs button.active {
+    background: #ffffff;
+    color: #0b0b0d;
+    font-weight: 680;
+  }
+  .filters select {
+    min-height: 36px;
+    padding: 0 12px;
+    font-size: 13px;
+    background: #141417;
+    border-color: rgba(255, 255, 255, 0.12);
+    color: #f5f5f7;
+  }
+  option { background: #141417; color: #f5f5f7; }
+
+  /* SteamOS / Switch Poster Grid — crisp flat physical cases, double-gap solid white focus ring */
+  .collection { display: block; flex: 1; min-height: 0; min-width: 0; }
+  .list-area { height: 100%; min-height: 0; overflow: hidden; }
+  .list-area :global(.wh-virtual-list) {
+    --wh-gap: 16px;
+    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+  }
+  .gallery-card {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    padding: 4px;
+    box-sizing: border-box;
+    background: transparent;
+  }
+  .handheld-shell .content-row,
+  .handheld-shell .content-row.selected {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    text-align: left;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+  }
+  .handheld-shell .content-row:hover,
+  .handheld-shell .content-row.selected:hover {
+    background: transparent;
+    border-color: transparent;
+  }
+  .gallery-art {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    border-radius: 6px;
+    background: #18181b;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+    transition: box-shadow 150ms ease, transform 180ms ease;
+  }
+  .gallery-card:hover .gallery-art {
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.3);
+  }
+  .gallery-card.selected .gallery-art {
+    box-shadow: 0 0 0 2px #0b0b0d, 0 0 0 4px #ffffff;
+  }
+  .gallery-art img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .row-copy {
+    flex: none;
+    min-width: 0;
+    padding: 10px 2px 2px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .row-copy strong,
+  .row-copy > span {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .row-copy strong {
+    font-size: 14px;
+    font-weight: 600;
+    color: rgba(245, 245, 247, 0.78);
+  }
+  .gallery-card.selected .row-copy strong { color: #ffffff; }
+  .row-copy > span {
+    font-size: 12px;
+    color: rgba(245, 245, 247, 0.42);
+  }
+  .collection.single .content-row {
+    flex-direction: row;
+    align-items: stretch;
+    gap: 24px;
+  }
+  .collection.single .gallery-art {
+    width: min(38%, 360px);
+    flex: none;
+  }
+  .collection.single .row-copy {
+    flex: 1;
+    justify-content: center;
+    gap: 8px;
+    padding: 12px;
+  }
+  .collection.single .row-copy strong {
+    font-size: clamp(24px, 3vw, 40px);
+    white-space: normal;
+  }
+
+  /* Quiet hairline-divided bottom inspector bar — native hardware footer, NOT a floating box */
+  .library-spotlight {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 14px 0 2px;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+  }
+  .spotlight-copy {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .spotlight-copy h3 {
+    margin: 0;
+    font-family: "Shippori Mincho", "Noto Serif SC", Georgia, serif;
+    font-size: clamp(18px, 1.5vw, 22px);
+    font-weight: 600;
+    color: #ffffff;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .spotlight-meta {
+    margin: 0;
+    font-size: 13px;
+    color: rgba(245, 245, 247, 0.52);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .spotlight-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .spotlight-actions button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 40px;
+    padding: 0 18px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 620;
+  }
+
+  /* Genuine Console Split-Pane System Menu (Switch / PS5 / SteamOS Settings Architecture) */
+  .system-split {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1.45fr) minmax(280px, 0.95fr);
+    gap: 28px;
+    overflow: hidden;
+  }
+  .system-menu {
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+    padding-right: 6px;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+  }
+  .menu-group {
+    display: flex;
+    flex-direction: column;
+  }
+  .menu-group-label {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    color: rgba(245, 245, 247, 0.42);
+    padding: 0 12px 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  }
+  .handheld-shell .menu-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+    min-height: 54px;
+    padding: 0 12px;
+    border: 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 0;
+    background: transparent;
+    color: #f5f5f7;
+    text-align: left;
+  }
+  .handheld-shell .menu-row:hover,
+  .handheld-shell .menu-row:focus-visible {
+    background: rgba(255, 255, 255, 0.08);
+    border-radius: 6px;
+    outline: none;
+  }
+  .handheld-shell .menu-row:focus-visible {
+    box-shadow: inset 3px 0 0 #ffffff;
+  }
+  .menu-row strong {
+    font-size: 15px;
+    font-weight: 560;
+    color: #f5f5f7;
+    white-space: nowrap;
+  }
+  .menu-row small {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    font-size: 13px;
+    color: rgba(245, 245, 247, 0.44);
+    text-align: right;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .menu-row > :global(svg:first-child) { color: rgba(245, 245, 247, 0.62); flex: none; }
+  .menu-row > :global(svg:last-child) { color: rgba(245, 245, 247, 0.34); flex: none; }
+
+  .system-overview {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 24px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: #121215;
+    min-height: 0;
+    overflow: auto;
+  }
+  .overview-metrics {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px 14px;
+    padding: 18px 0;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .overview-metrics strong {
+    display: block;
+    font-family: var(--font-mono, monospace);
+    font-size: 26px;
+    font-weight: 600;
+    line-height: 1.1;
+    color: #ffffff;
+    font-variant-numeric: tabular-nums;
+  }
+  .overview-metrics span {
+    display: block;
+    margin-top: 4px;
+    font-size: 12px;
+    color: rgba(245, 245, 247, 0.46);
+  }
+  .overview-meta {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .overview-meta > div {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 13px;
+  }
+  .overview-meta dt { color: rgba(245, 245, 247, 0.44); }
+  .overview-meta dd { margin: 0; color: rgba(245, 245, 247, 0.86); text-align: right; }
+  .overview-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .overview-actions button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 44px;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 620;
+  }
+
+  .discovery { flex: 1; min-height: 0; }
+  .empty {
+    margin: auto;
+    width: min(100%, 560px);
+    padding: 32px;
+    text-align: center;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 10px;
+    background: #121215;
+    color: #f5f5f7;
+  }
+  .empty-symbol { font-size: 36px; color: rgba(245, 245, 247, 0.4); }
+  .empty > div { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+  p { color: var(--hh-muted); font-size: var(--hh-aux); }
+
+  /* PlayStation / Switch minimal monochrome bottom prompt strip */
+  .hints {
+    position: relative;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    min-height: 46px;
+    padding: 0 calc(var(--hh-gap) * 1.7);
+    font-size: 13px;
+    flex-shrink: 0;
+    background: #0b0b0d;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    color: rgba(245, 245, 247, 0.62);
+  }
+  .hints > span { display: flex; gap: 7px; align-items: center; white-space: nowrap; }
+  .hints kbd {
+    min-width: 22px;
+    height: 22px;
+    padding: 0 6px;
+    text-align: center;
+    font: 600 11px/20px var(--font-mono, monospace);
+    border-radius: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    background: rgba(255, 255, 255, 0.06);
+    color: #ffffff;
+  }
+  .handheld-shell .hints button {
+    margin-left: auto;
+    min-height: 32px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: rgba(245, 245, 247, 0.72);
+    font-size: 13px;
+  }
+  .handheld-shell .hints button:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: #ffffff;
+  }
+
+  /* SteamOS Quick Access Menu Drawer */
+  .panel-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+  .field { display: flex; flex-direction: column; gap: 10px; margin: 0 0 18px; }
+  .field input:not([type=range]) { min-height: 46px; border-radius: 6px; padding: 10px 12px; width: 100%; box-sizing: border-box; }
+  .field input[type=range] { min-height: 40px; width: 100%; accent-color: #ffffff; }
+  .check { display: flex; gap: 12px; align-items: center; min-height: 44px; cursor: pointer; color: #f5f5f7; }
+  .check input[type="checkbox"] {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 20px;
+    height: 20px;
+    flex: none;
+    margin: 0;
+    border-radius: 4px;
+    border: 1.5px solid rgba(255, 255, 255, 0.36);
+    background: #16161a;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+  }
+  .check input[type="checkbox"]:checked {
+    background: #ffffff;
+    border-color: #ffffff;
+  }
+  .check input[type="checkbox"]:checked::after {
+    content: "";
+    width: 5px;
+    height: 10px;
+    border: solid #0b0b0d;
+    border-width: 0 2px 2px 0;
+    transform: rotate(42deg) translate(-0.5px, -1px);
+  }
+  .keyboard-settings { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 18px; }
+  .keyboard-settings button { font-size: 13px; }
+  .quick-controls { display: grid; align-content: start; gap: 12px; }
+  .quick-controls .field { gap: 6px; margin: 0; }
+  .quick-controls p { margin: 0; }
+  .quick-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 4px; }
+  .quick-links button { padding-inline: 10px; }
+  .quick-links button:last-child {
+    background: #ffffff !important;
+    color: #0b0b0d !important;
+    border-color: #ffffff !important;
+    font-weight: 660;
+  }
+  .local-results, .album-picks {
+    display: grid;
+    gap: 6px;
+    max-height: 34vh;
+    overflow: auto;
+    margin: 14px 0;
+    padding: 12px 0;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+  }
+  .local-results > span { color: rgba(245, 245, 247, 0.62); font-size: 13px; font-weight: 600; }
+  .local-results button, .album-picks button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    min-height: 48px;
+    text-align: left;
+  }
+  .local-results strong { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .local-results small, .album-picks small { color: rgba(245, 245, 247, 0.48); }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+
+  :global(.handheld-drawer) {
+    bottom: var(--hh-keyboard, 0) !important;
+    font-size: var(--hh-body, 16px);
+    max-height: 100dvh;
+    width: min(460px, 44vw) !important;
+    background: #111114 !important;
+    color: #f5f5f7 !important;
+    border-left: 1px solid rgba(255, 255, 255, 0.1) !important;
+    box-shadow: -20px 0 60px rgba(0, 0, 0, 0.72);
+  }
+  :global(.handheld-drawer button),
+  :global(.handheld-drawer select),
+  :global(.handheld-drawer input:not([type="range"]):not([type="checkbox"])) {
+    color: #f5f5f7 !important;
+    background: #18181c !important;
+    border: 1px solid rgba(255, 255, 255, 0.14) !important;
+    border-radius: 6px;
+  }
+  :global(.handheld-drawer select option) { background: #141417; color: #f5f5f7; }
+  :global(.handheld-drawer button:hover) { background: #24242b !important; border-color: rgba(255, 255, 255, 0.3) !important; }
+  :global(.handheld-drawer .v2-drawer__close) {
+    width: 40px;
+    min-width: 40px;
+    min-height: 40px;
+    border-radius: 6px;
+  }
+  :global(.handheld-drawer .primary) {
+    background: #ffffff !important;
+    color: #0b0b0d !important;
+    border-color: #ffffff !important;
+    font-weight: 660;
+  }
+
+  .compact .shoulder-hint { display: none; }
+  .compact .filters { gap: 4px; }
+  .compact .kind-tabs { flex: 1 1 auto; }
+  .compact .kind-tabs button { padding-inline: 9px; }
+  .compact .hints { gap: 10px; padding: 0 10px; }
+  .compact :global(.handheld-drawer) { width: 100% !important; max-width: 100% !important; }
+
+  @media (max-width: 960px) {
+    .header { padding: 6px 10px; gap: 6px; }
+    .brand, .nav-shoulder, .header-clock, .desktop-exit-btn span { display: none; }
+    .handheld-shell .desktop-exit-btn { min-width: var(--hh-target); padding: 0; justify-content: center; }
+    .handheld-shell .header nav button { min-width: 0; padding: 0 10px; font-size: 14px; }
+    .body:not(.inner) { padding: 10px; }
+    .system-split { grid-template-columns: 1fr; overflow: auto; }
+    .system-overview { order: -1; padding: 16px; }
+    .library-spotlight { padding: 10px 0 0; gap: 10px; }
+  }
+  @media (max-height: 550px) {
+    .body:not(.inner) { gap: 5px; }
+    .hints { min-height: 40px; }
+    .section-heading { min-height: 32px; }
+    .short-heading { display: none; }
+    .filters select { max-width: 104px; }
+    .quick-controls { gap: 6px; }
+    .quick-controls .field input[type=range] { min-height: 32px; }
+    .quick-controls .check { min-height: 36px; }
+    .quick-controls p { font-size: 12px; }
+    .system-overview { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .handheld-shell * { scroll-behavior: auto !important; transition: none !important; }
+  }
 </style>

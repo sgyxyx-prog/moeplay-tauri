@@ -13,8 +13,10 @@
     steamLoginOpenid,
     syncSteamAchievements,
     validateSteamApiKey,
+    type DetectedPlatformInfo,
     type PlatformGameCandidate,
     type PlatformImportResult,
+    type PlatformImportSource,
     type PlatformImportStatus,
     type PlatformScanResult,
     type SteamSessionGame,
@@ -36,7 +38,10 @@
     steamSessionGamesToPreviewRequest,
   } from "./library/platform-candidates";
 
-  type SectionKey = "steamAccount" | "steamLocal" | "epicLocal";
+  type LocalPlatformKey = PlatformImportSource;
+  type SectionKey = "steamAccount" | LocalPlatformKey;
+  type PlatformFilter = "all" | "detected" | "china" | "global";
+
   type AggregateImportSummary = {
     imported: number;
     updated: number;
@@ -46,6 +51,7 @@
     sections: string[];
     errors: string[];
   };
+
   type CandidateListProps = {
     title: string;
     scan: PlatformScanResult | null;
@@ -59,6 +65,20 @@
     onToggleAll: (section: SectionKey, games: PlatformGameCandidate[]) => void;
     onImport: (section: SectionKey) => Promise<void>;
   };
+
+  const DEFAULT_PLATFORMS: DetectedPlatformInfo[] = [
+    { source: "steam", display_name: "Steam", group: "global", detected: false, install_path: null, hint: "未检测到本机 Steam" },
+    { source: "wegame", display_name: "WeGame", group: "china", detected: false, install_path: null, hint: "未检测到 WeGame 客户端或 WeGameApps 目录" },
+    { source: "epic", display_name: "Epic Games", group: "global", detected: false, install_path: null, hint: "未检测到 Epic Launcher 清单目录" },
+    { source: "hoyoplay", display_name: "HoYoPlay（米哈游）", group: "china", detected: false, install_path: null, hint: "未检测到米哈游启动器（原神 / 星铁 / 绝区零）" },
+    { source: "gog", display_name: "GOG Galaxy", group: "global", detected: false, install_path: null, hint: "未检测到 GOG Galaxy 或已安装 GOG 游戏" },
+    { source: "xbox", display_name: "Xbox / Game Pass", group: "global", detected: false, install_path: null, hint: "未检测到 XboxGames / .GamingRoot 目录" },
+    { source: "ubisoft", display_name: "Ubisoft Connect", group: "global", detected: false, install_path: null, hint: "未检测到 Ubisoft Connect 客户端" },
+    { source: "ea", display_name: "EA App / Origin", group: "global", detected: false, install_path: null, hint: "未检测到 EA App / Origin 客户端" },
+    { source: "battlenet", display_name: "Battle.net（战网）", group: "global", detected: false, install_path: null, hint: "未检测到战网客户端或 Agent 数据库" },
+    { source: "riot", display_name: "Riot Client", group: "global", detected: false, install_path: null, hint: "未检测到拳头客户端（LOL / 无畏契约国际服）" },
+    { source: "kuro", display_name: "库洛游戏（鸣潮/战双）", group: "china", detected: false, install_path: null, hint: "未检测到库洛游戏启动器或鸣潮/战双安装目录" },
+  ];
 
   let status = $state<PlatformImportStatus | null>(null);
   let steamIdInput = $state("");
@@ -75,27 +95,24 @@
   let openingLogin = $state(false);
   let syncingSteam = $state(false);
   let importingAll = $state(false);
+  let scanningAllLocal = $state(false);
   let allImportSummary = $state<AggregateImportSummary | null>(null);
   let allImportError = $state("");
-
-  let scanningSteamLocal = $state(false);
-  let importingSteamLocal = $state(false);
-  let steamLocalScan = $state<PlatformScanResult | null>(null);
-  let steamLocalSelected = $state<Set<string>>(new Set());
-  let steamLocalImport = $state<PlatformImportResult | null>(null);
-  let steamLocalError = $state("");
 
   let steamAccountScan = $state<PlatformScanResult | null>(null);
   let steamAccountSelected = $state<Set<string>>(new Set());
   let steamAccountImport = $state<PlatformImportResult | null>(null);
   let steamAccountError = $state("");
 
-  let scanningEpic = $state(false);
-  let importingEpic = $state(false);
-  let epicScan = $state<PlatformScanResult | null>(null);
-  let epicSelected = $state<Set<string>>(new Set());
-  let epicImport = $state<PlatformImportResult | null>(null);
-  let epicError = $state("");
+  // 多平台本机状态（按 source key 统一管理）
+  let platformFilter = $state<PlatformFilter>("all");
+  let activeLocalPlatform = $state<LocalPlatformKey>("wegame");
+  let localScans = $state<Record<string, PlatformScanResult | null>>({});
+  let localSelected = $state<Record<string, Set<string>>>({});
+  let localImports = $state<Record<string, PlatformImportResult | null>>({});
+  let localErrors = $state<Record<string, string>>({});
+  let localScanning = $state<Record<string, boolean>>({});
+  let localImporting = $state<Record<string, boolean>>({});
 
   let syncingAchievements = $state(false);
   let achievementResult = $state<SyncAchievementsResult | null>(null);
@@ -104,6 +121,52 @@
   let libraryV2Enabled = $state(false);
   let libraryV2Request = $state<PreviewImportRequest | null>(null);
   let libraryV2Title = $state("Library v2 导入预览");
+  let inspectorEl = $state<HTMLDivElement | null>(null);
+
+  const platformList = $derived.by<DetectedPlatformInfo[]>(() => {
+    const raw = status?.platforms?.length
+      ? status.platforms
+      : DEFAULT_PLATFORMS.map((item) => {
+          if (item.source === "steam" && status?.steam_path) {
+            return { ...item, detected: true, install_path: status.steam_path, hint: status.steam_path };
+          }
+          if (item.source === "epic" && status?.epic_manifest_available) {
+            return {
+              ...item,
+              detected: true,
+              install_path: status.epic_manifest_path ?? null,
+              hint: status.epic_manifest_path || item.hint,
+            };
+          }
+          return item;
+        });
+
+    // 已检测到本机客户端的平台优先排在顶部，保留组内阅读顺序
+    return [...raw].sort((a, b) => Number(b.detected) - Number(a.detected));
+  });
+
+  const detectedPlatforms = $derived(platformList.filter((p) => p.detected));
+
+  const filteredPlatforms = $derived.by(() => {
+    if (platformFilter === "detected") return platformList.filter((p) => p.detected);
+    if (platformFilter === "china") return platformList.filter((p) => p.group === "china");
+    if (platformFilter === "global") return platformList.filter((p) => p.group === "global");
+    return platformList;
+  });
+
+  const activePlatformInfo = $derived(
+    platformList.find((p) => p.source === activeLocalPlatform) ?? platformList[0] ?? DEFAULT_PLATFORMS[0],
+  );
+
+  const anyLocalBusy = $derived(
+    scanningAllLocal
+      || Object.values(localScanning).some(Boolean)
+      || Object.values(localImporting).some(Boolean),
+  );
+
+  const hasAnyImportDone = $derived(
+    Boolean(steamAccountImport) || Object.values(localImports).some(Boolean),
+  );
 
   const steamConnectionLabel = $derived.by(() => {
     if (syncingSteam) return "同步中";
@@ -144,10 +207,9 @@
         steamIdInput = event.payload.steam_id;
         steamLoginMessage = "登录成功，正在读取游戏库…";
         openingLogin = false;
-        syncingSteam = true; // 紧接着会话抓取 → moe://steam-session-games 导入
+        syncingSteam = true;
         await saveSteamSettings({ steam_id: event.payload.steam_id });
       }));
-      // Playnite 式：登录后用已认证会话抓到的全库（无需 API Key），直接导入
       cleanups.push(await listen<{ steam_id: string; games: SteamSessionGame[] }>("moe://steam-session-games", async (event) => {
         const games = event.payload.games ?? [];
         openingLogin = false;
@@ -196,11 +258,19 @@
         steam_can_sync_account: false,
         epic_manifest_path: null,
         epic_manifest_available: false,
+        platforms: DEFAULT_PLATFORMS,
       };
       steamIdInput = settingsStore.settings.steam_id || status.steam_id || "";
       apiKeyInput = "";
       steamLoginMessage = steamIdInput ? "已保存 SteamID" : "未连接";
       apiKeyMessage = status.steam_api_key_validated ? "API Key 已验证" : (status.has_steam_api_key ? "已保存 API Key，等待验证" : "");
+
+      // 默认选中本机首个已检测的第三方平台（优先 WeGame 等非 Steam 平台，其次 Steam）
+      const detected = (status.platforms ?? []).filter((p) => p.detected);
+      const preferred = detected.find((p) => p.source !== "steam") ?? detected[0];
+      if (preferred) {
+        activeLocalPlatform = preferred.source as LocalPlatformKey;
+      }
     } catch (e) {
       statusError = String(e);
     } finally {
@@ -280,31 +350,35 @@
     return { steamId };
   }
 
-  function setSelected(section: SectionKey, next: Set<string>) {
-    if (section === "steamAccount") steamAccountSelected = next;
-    else if (section === "steamLocal") steamLocalSelected = next;
-    else epicSelected = next;
+  function platformDisplayName(source: string): string {
+    return platformList.find((p) => p.source === source)?.display_name ?? source;
+  }
+
+  function getSectionSelected(section: SectionKey): Set<string> {
+    if (section === "steamAccount") return steamAccountSelected;
+    return localSelected[section] ?? new Set();
+  }
+
+  function setSectionSelected(section: SectionKey, next: Set<string>) {
+    if (section === "steamAccount") {
+      steamAccountSelected = next;
+    } else {
+      localSelected = { ...localSelected, [section]: next };
+    }
   }
 
   function toggleCandidate(section: SectionKey, game: PlatformGameCandidate) {
-    const current =
-      section === "steamAccount" ? steamAccountSelected :
-      section === "steamLocal" ? steamLocalSelected :
-      epicSelected;
-    const next = new Set(current);
+    const next = new Set(getSectionSelected(section));
     const key = candidateKey(game);
     if (next.has(key)) next.delete(key);
     else next.add(key);
-    setSelected(section, next);
+    setSectionSelected(section, next);
   }
 
   function toggleAll(section: SectionKey, games: PlatformGameCandidate[]) {
-    const current =
-      section === "steamAccount" ? steamAccountSelected :
-      section === "steamLocal" ? steamLocalSelected :
-      epicSelected;
+    const current = getSectionSelected(section);
     const available = games.filter((g) => !g.skip_reason);
-    setSelected(section, current.size === available.length ? new Set() : selectAll(available));
+    setSectionSelected(section, current.size === available.length ? new Set() : selectAll(available));
   }
 
   async function openApiKeyPage() {
@@ -470,75 +544,109 @@
     }
   }
 
-  async function scanSteamLocal() {
-    scanningSteamLocal = true;
-    steamLocalError = "";
-    steamLocalImport = null;
+  async function scanLocalPlatform(source: LocalPlatformKey, selectAfter = true) {
+    if (selectAfter) activeLocalPlatform = source;
+    localScanning = { ...localScanning, [source]: true };
+    localErrors = { ...localErrors, [source]: "" };
+    localImports = { ...localImports, [source]: null };
     try {
-      steamLocalScan = await scanPlatformLibrary("steam", "local");
-      steamLocalSelected = selectAll(steamLocalScan.candidates);
-      if (steamLocalScan.candidates.length === 0) steamLocalError = "未发现本机已安装 Steam 游戏。";
+      const scan = await scanPlatformLibrary(source, "local");
+      localScans = { ...localScans, [source]: scan };
+      localSelected = { ...localSelected, [source]: selectAll(scan.candidates) };
+      if (scan.candidates.length === 0 && scan.skipped.length > 0) {
+        localErrors = { ...localErrors, [source]: scan.skipped[0] };
+      }
+      if (selectAfter) {
+        requestAnimationFrame(() => {
+          inspectorEl?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        });
+      }
+      return scan;
     } catch (e) {
-      steamLocalError = String(e);
+      localErrors = { ...localErrors, [source]: String(e) };
+      return null;
     } finally {
-      scanningSteamLocal = false;
+      localScanning = { ...localScanning, [source]: false };
     }
   }
 
-  async function scanEpicLocal() {
-    scanningEpic = true;
-    epicError = "";
-    epicImport = null;
+  async function scanAllLocalPlatforms() {
+    scanningAllLocal = true;
+    const targets = (detectedPlatforms.length ? detectedPlatforms : platformList)
+      .map((p) => p.source as LocalPlatformKey);
+    let totalFound = 0;
+    let firstWithGames: LocalPlatformKey | null = null;
     try {
-      epicScan = await scanPlatformLibrary("epic", "local");
-      epicSelected = selectAll(epicScan.candidates);
-      if (epicScan.candidates.length === 0) epicError = "未发现 Epic 本机安装游戏。";
-    } catch (e) {
-      epicError = String(e);
+      for (const source of targets) {
+        const scan = await scanLocalPlatform(source, false);
+        const count = scan?.candidates.length ?? 0;
+        if (count > 0) {
+          totalFound += count;
+          if (!firstWithGames) firstWithGames = source;
+        }
+      }
+      if (firstWithGames) {
+        activeLocalPlatform = firstWithGames;
+      }
+      uiStore.notify(
+        totalFound > 0
+          ? `已扫描 ${targets.length} 个平台，发现 ${totalFound} 款本机游戏`
+          : `已扫描 ${targets.length} 个平台，暂未发现新的本机游戏`,
+        totalFound > 0 ? "success" : "info",
+      );
     } finally {
-      scanningEpic = false;
+      scanningAllLocal = false;
     }
   }
 
   async function importSelected(section: SectionKey) {
-    const scan =
-      section === "steamAccount" ? steamAccountScan :
-      section === "steamLocal" ? steamLocalScan :
-      epicScan;
+    const scan = section === "steamAccount" ? steamAccountScan : (localScans[section] ?? null);
     if (!scan) return;
-    const selected =
-      section === "steamAccount" ? steamAccountSelected :
-      section === "steamLocal" ? steamLocalSelected :
-      epicSelected;
+    const selected = getSectionSelected(section);
     const candidates = selectedCandidates(scan.candidates, selected);
     if (!candidates.length) return;
 
-    if (section === "steamLocal") importingSteamLocal = true;
-    else if (section === "epicLocal") importingEpic = true;
-    else syncingSteam = true;
+    if (section === "steamAccount") {
+      syncingSteam = true;
+    } else {
+      localImporting = { ...localImporting, [section]: true };
+    }
 
     try {
-      const source = section === "epicLocal" ? "epic" : "steam";
+      const source: PlatformImportSource = section === "steamAccount" ? "steam" : section;
+      const label = section === "steamAccount" ? "Steam 全库" : `${platformDisplayName(source)} 本机`;
       if (libraryV2Enabled) {
-        const label = section === "steamAccount" ? "Steam 全库" : section === "steamLocal" ? "Steam 本机目录" : "Epic 本机目录";
         openLibraryV2Preview(source, candidates, `${label}导入预览`);
         return;
       }
       const result = await importPlatformLibrary(source, candidates);
-      if (section === "steamLocal") steamLocalImport = result;
-      else if (section === "epicLocal") epicImport = result;
-      else steamAccountImport = result;
+      if (section === "steamAccount") {
+        steamAccountImport = result;
+      } else {
+        localImports = { ...localImports, [section]: result };
+      }
       await refreshLibrary();
-      uiStore.notify(`${source === "steam" ? "Steam" : "Epic"} 导入完成：新增 ${result.imported}，更新 ${result.updated}`, "success");
+      uiStore.notify(`${platformDisplayName(source)} 导入完成：新增 ${result.imported}，更新 ${result.updated}`, "success");
     } catch (e) {
-      if (section === "steamLocal") steamLocalError = String(e);
-      else if (section === "epicLocal") epicError = String(e);
-      else steamAccountError = String(e);
+      if (section === "steamAccount") {
+        steamAccountError = String(e);
+      } else {
+        localErrors = { ...localErrors, [section]: String(e) };
+      }
     } finally {
-      importingSteamLocal = false;
-      importingEpic = false;
-      syncingSteam = false;
+      if (section === "steamAccount") {
+        syncingSteam = false;
+      } else {
+        localImporting = { ...localImporting, [section]: false };
+      }
     }
+  }
+
+  function localSyncTargets(skipSteamLocal: boolean): LocalPlatformKey[] {
+    const base = detectedPlatforms.length ? detectedPlatforms : platformList;
+    return base
+      .map((p) => p.source as LocalPlatformKey)
+      .filter((source) => !(skipSteamLocal && source === "steam"));
   }
 
   async function previewAllAvailable(forceRescan = false) {
@@ -557,35 +665,26 @@
         steamAccountScan = scan;
         steamAccountSelected = new Set(candidates.map(candidateKey));
         combined.push(...candidates);
-      } else {
-        scanningSteamLocal = true;
-        const scan = forceRescan || !steamLocalScan
-          ? await scanPlatformLibrary("steam", "local")
-          : steamLocalScan;
+      }
+
+      for (const source of localSyncTargets(Boolean(ready))) {
+        const cached = localScans[source];
+        const scan = forceRescan || !cached
+          ? await scanLocalPlatform(source, false)
+          : cached;
+        if (!scan) continue;
         const candidates = uniqueCandidates(scan.candidates);
-        steamLocalScan = scan;
-        steamLocalSelected = new Set(candidates.map(candidateKey));
+        localSelected = { ...localSelected, [source]: new Set(candidates.map(candidateKey)) };
         combined.push(...candidates);
       }
 
-      scanningEpic = true;
-      const scan = forceRescan || !epicScan
-        ? await scanPlatformLibrary("epic", "local")
-        : epicScan;
-      const epicCandidates = uniqueCandidates(scan.candidates);
-      epicScan = scan;
-      epicSelected = new Set(epicCandidates.map(candidateKey));
-      combined.push(...epicCandidates);
-
-      if (!openLibraryV2Preview("platform_sync", combined, "一键平台同步预览")) return;
+      if (!openLibraryV2Preview("platform_sync", combined, "一键多平台同步预览")) return;
       uiStore.notify(`Library v2 已生成 ${uniqueCandidates(combined).length} 项 diff，尚未写入游戏库`);
     } catch (e) {
       allImportError = String(e);
     } finally {
       importingAll = false;
       syncingSteam = false;
-      scanningSteamLocal = false;
-      scanningEpic = false;
     }
   }
 
@@ -598,8 +697,6 @@
     allImportSummary = null;
     allImportError = "";
     steamAccountError = "";
-    steamLocalError = "";
-    epicError = "";
 
     try {
       const imported: Array<{ label: string; result: PlatformImportResult }> = [];
@@ -617,41 +714,32 @@
           steamAccountImport = await importPlatformLibrary("steam", candidates);
           imported.push({ label: "Steam 全库", result: steamAccountImport });
         }
-      } else {
-        scanningSteamLocal = true;
-        const scan = forceRescan || !steamLocalScan
-          ? await scanPlatformLibrary("steam", "local")
-          : steamLocalScan;
+      }
+
+      for (const source of localSyncTargets(Boolean(ready))) {
+        const cached = localScans[source];
+        const scan = forceRescan || !cached
+          ? await scanLocalPlatform(source, false)
+          : cached;
+        if (!scan) continue;
         const candidates = uniqueCandidates(scan.candidates);
-        steamLocalScan = scan;
-        steamLocalSelected = new Set(candidates.map(candidateKey));
+        localSelected = { ...localSelected, [source]: new Set(candidates.map(candidateKey)) };
         if (candidates.length) {
-          steamLocalImport = await importPlatformLibrary("steam", candidates);
-          imported.push({ label: "Steam 本地", result: steamLocalImport });
+          const res = await importPlatformLibrary(source, candidates);
+          localImports = { ...localImports, [source]: res };
+          imported.push({ label: platformDisplayName(source), result: res });
         }
       }
 
-      scanningEpic = true;
-      const epicLocal = forceRescan || !epicScan
-        ? await scanPlatformLibrary("epic", "local")
-        : epicScan;
-      const epicCandidates = uniqueCandidates(epicLocal.candidates);
-      epicScan = epicLocal;
-      epicSelected = new Set(epicCandidates.map(candidateKey));
-      if (epicCandidates.length) {
-        epicImport = await importPlatformLibrary("epic", epicCandidates);
-        imported.push({ label: "Epic 本地", result: epicImport });
-      }
-
       if (!imported.length) {
-        allImportError = "未发现可导入的平台游戏。Steam 账号全库需要 SteamID64 与 Web API Key；本次已按要求跳过 Epic 账号全库，仅保留 Epic 本地清单。";
+        allImportError = "未发现可导入的平台游戏。请确认本机已安装 Steam / WeGame / Epic / HoYoPlay 等平台游戏，或在左侧连接 Steam 账号全库。";
         return;
       }
 
       allImportSummary = mergeImportSummary(imported);
       await refreshLibrary();
       uiStore.notify(
-        `平台同步完成：新增 ${allImportSummary.imported}，更新 ${allImportSummary.updated}，跳过 ${allImportSummary.skipped}`,
+        `多平台同步完成：新增 ${allImportSummary.imported}，更新 ${allImportSummary.updated}，跳过 ${allImportSummary.skipped}`,
         "success",
       );
       autoSyncAchievementsQuietly();
@@ -660,8 +748,6 @@
     } finally {
       importingAll = false;
       syncingSteam = false;
-      scanningSteamLocal = false;
-      scanningEpic = false;
     }
   }
 
@@ -697,7 +783,7 @@
     const s = settingsStore.settings;
     if (!status?.steam_api_key_validated || !s.steam_id?.trim()) return;
     syncSteamAchievements()
-      .then(r => {
+      .then((r) => {
         if (r.synced > 0) {
           uiStore.notify(`成就已同步 ${r.synced} 款游戏`, "success");
           gameStore.load();
@@ -710,6 +796,12 @@
     if (!minutes) return "未记录";
     if (minutes < 60) return `${minutes} 分钟`;
     return `${Math.round(minutes / 6) / 10} 小时`;
+  }
+
+  function candidateTitleFor(source: LocalPlatformKey): string {
+    if (source === "steam") return i18n.t("platform_import.candidates_steam_local");
+    if (source === "epic") return i18n.t("platform_import.candidates_epic");
+    return `${platformDisplayName(source)} 本机候选`;
   }
 </script>
 
@@ -729,6 +821,10 @@
           <Button variant="ghost" class="back" press={goLibrary} ariaLabel={i18n.t("platform_import.back_aria")}>
             <Icon name="arrowLeft" size={18} />
           </Button>
+          <Card class="connection" padding="sm">
+            <span>本机平台</span>
+            <strong>{detectedPlatforms.length} / {platformList.length} 已检测</strong>
+          </Card>
           <Card class={`connection ${steamConnectionTone}`} padding="sm">
             <span>Steam</span>
             <strong>{steamConnectionLabel}</strong>
@@ -762,10 +858,10 @@
         <span>{libraryV2Enabled ? i18n.t("platform_import.aggregate_desc_v2") : i18n.t("platform_import.aggregate_desc_legacy")}</span>
       </div>
       <div class="aggregate-actions">
-        <Button variant="secondary" press={() => importAllAvailable(false)} disabled={importingAll || syncingSteam || scanningSteamLocal || scanningEpic}>
+        <Button variant="secondary" press={() => importAllAvailable(false)} disabled={importingAll || syncingSteam || anyLocalBusy}>
           <Icon name="download" size={16} />{importingAll ? i18n.t("platform_import.syncing") : (libraryV2Enabled ? i18n.t("platform_import.preview_all") : i18n.t("platform_import.import_all"))}
         </Button>
-        <Button press={() => importAllAvailable(true)} disabled={importingAll || syncingSteam || scanningSteamLocal || scanningEpic}>
+        <Button press={() => importAllAvailable(true)} disabled={importingAll || syncingSteam || anyLocalBusy}>
           <Icon name="refresh" size={16} />{i18n.t("platform_import.resync")}
         </Button>
       </div>
@@ -896,59 +992,117 @@
           })}
         </Card>
 
-        <Card class="panel steam-local-card" padding="lg">
+        <Card class="panel local-platforms-panel" padding="lg">
           <div class="panel-head">
             <div>
-              <p class="eyebrow">Steam 本地库</p>
-              <h2>{i18n.t("platform_import.local_installed")}</h2>
+              <p class="eyebrow">第三方启动器 / LOCAL LAUNCHERS</p>
+              <h2>本机多平台游戏库</h2>
             </div>
-            <Button variant="secondary" press={scanSteamLocal} disabled={scanningSteamLocal}>
-              <Icon name="search" size={16} />{scanningSteamLocal ? i18n.t("platform_import.scanning") : i18n.t("platform_import.scan")}
+            <Button variant="secondary" press={scanAllLocalPlatforms} disabled={anyLocalBusy}>
+              <Icon name="search" size={16} />{scanningAllLocal ? i18n.t("platform_import.scanning") : "扫描全部已检测"}
             </Button>
           </div>
-          {#if steamLocalError}<div class="banner error">{steamLocalError}</div>{/if}
-          {@render CandidateList({
-            title: i18n.t("platform_import.candidates_steam_local"),
-            scan: steamLocalScan,
-            selected: steamLocalSelected,
-            importing: importingSteamLocal,
-            result: steamLocalImport,
-            section: "steamLocal",
-            onToggle: toggleCandidate,
-            onToggleAll: toggleAll,
-            onImport: importSelected,
-            previewMode: libraryV2Enabled,
-          })}
-        </Card>
 
-        <Card class="panel epic-card" padding="lg">
-          <div class="panel-head">
-            <div>
-              <p class="eyebrow">Epic 本地库</p>
-              <h2>{i18n.t("platform_import.local_installed")}</h2>
-            </div>
-            <Button variant="secondary" press={scanEpicLocal} disabled={scanningEpic}>
-              <Icon name="search" size={16} />{scanningEpic ? i18n.t("platform_import.scanning") : i18n.t("platform_import.scan")}
-            </Button>
+          <div class="platform-filter-bar" role="tablist" aria-label="第三方平台筛选">
+            <button type="button" class="filter-tab" class:active={platformFilter === "all"} onclick={() => (platformFilter = "all")}>
+              全部 ({platformList.length})
+            </button>
+            <button type="button" class="filter-tab" class:active={platformFilter === "detected"} onclick={() => (platformFilter = "detected")}>
+              已检测 ({detectedPlatforms.length})
+            </button>
+            <button type="button" class="filter-tab" class:active={platformFilter === "china"} onclick={() => (platformFilter = "china")}>
+              国服启动器
+            </button>
+            <button type="button" class="filter-tab" class:active={platformFilter === "global"} onclick={() => (platformFilter = "global")}>
+              国际平台
+            </button>
           </div>
-          <div class="path-line">{status?.epic_manifest_path || i18n.t("platform_import.epic_path_missing")}</div>
-          {#if epicError}<div class="banner error">{epicError}</div>{/if}
-          {@render CandidateList({
-            title: i18n.t("platform_import.candidates_epic"),
-            scan: epicScan,
-            selected: epicSelected,
-            importing: importingEpic,
-            result: epicImport,
-            section: "epicLocal",
-            onToggle: toggleCandidate,
-            onToggleAll: toggleAll,
-            onImport: importSelected,
-            previewMode: libraryV2Enabled,
-          })}
+
+          <div class="platform-directory">
+            {#each filteredPlatforms as plat (plat.source)}
+              {@const key = plat.source as LocalPlatformKey}
+              {@const scan = localScans[key]}
+              {@const busy = Boolean(localScanning[key])}
+              <div
+                class="platform-row"
+                class:active={activeLocalPlatform === key}
+                class:undetected={!plat.detected}
+                role="button"
+                tabindex="0"
+                onclick={() => (activeLocalPlatform = key)}
+                onkeydown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    activeLocalPlatform = key;
+                  }
+                }}
+              >
+                <div class="platform-row-main">
+                  <div class="platform-row-title">
+                    <strong>{plat.display_name}</strong>
+                    <span class="plat-status" class:detected={plat.detected}>
+                      {plat.detected ? "已检测" : "未检测"}
+                    </span>
+                    {#if scan}
+                      <span class="plat-count">{scan.candidates.length} 款</span>
+                    {/if}
+                  </div>
+                  <div class="platform-row-hint" title={plat.hint}>{plat.hint}</div>
+                </div>
+                <div class="platform-row-action">
+                  <Button
+                    variant={activeLocalPlatform === key ? "secondary" : "quiet"}
+                    press={(e) => {
+                      e?.stopPropagation?.();
+                      void scanLocalPlatform(key, true);
+                    }}
+                    disabled={busy || scanningAllLocal}
+                  >
+                    <Icon name="search" size={14} />{busy ? i18n.t("platform_import.scanning") : i18n.t("platform_import.scan")}
+                  </Button>
+                </div>
+              </div>
+            {:else}
+              <EmptyState icon="folder" title="当前筛选下暂无平台" description="切换为「全部」可手动扫描任意已安装启动器。" />
+            {/each}
+          </div>
+
+          <div class="inspector-section" bind:this={inspectorEl}>
+            <div class="inspector-meta">
+              <div>
+                <p class="eyebrow">当前平台 · {activePlatformInfo.display_name}</p>
+                <div class="path-line">{activePlatformInfo.hint}</div>
+              </div>
+              <Button
+                variant="secondary"
+                press={() => void scanLocalPlatform(activeLocalPlatform, true)}
+                disabled={Boolean(localScanning[activeLocalPlatform]) || scanningAllLocal}
+              >
+                <Icon name="search" size={15} />{localScanning[activeLocalPlatform] ? i18n.t("platform_import.scanning") : i18n.t("platform_import.scan")}
+              </Button>
+            </div>
+
+            {#if localErrors[activeLocalPlatform]}
+              <div class="banner error">{localErrors[activeLocalPlatform]}</div>
+            {/if}
+
+            {@render CandidateList({
+              title: candidateTitleFor(activeLocalPlatform),
+              scan: localScans[activeLocalPlatform] ?? null,
+              selected: localSelected[activeLocalPlatform] ?? new Set(),
+              importing: Boolean(localImporting[activeLocalPlatform]),
+              result: localImports[activeLocalPlatform] ?? null,
+              section: activeLocalPlatform,
+              onToggle: toggleCandidate,
+              onToggleAll: toggleAll,
+              onImport: importSelected,
+              previewMode: libraryV2Enabled,
+            })}
+          </div>
         </Card>
       </div>
 
-      {#if steamAccountImport || steamLocalImport || epicImport}
+      {#if hasAnyImportDone}
         <Card class="done-bar" padding="md">
           <span>{i18n.t("platform_import.done_refreshed")}</span>
           <Button press={goLibrary}><Icon name="collection" size={16} />{i18n.t("platform_import.view_library")}</Button>
@@ -1044,14 +1198,13 @@
     flex-direction: column;
   }
 
-  /* Halftone grain background layer (utility class lives in tokens-v2.css). */
   .pi-grain { position: absolute; inset: 0; z-index: 0; opacity: 0.015; }
 
   :global(.pi-header) {
     position: relative;
     z-index: 1;
     flex-shrink: 0;
-    padding: 24px 28px 16px;
+    padding: 16px 28px 12px;
     border-bottom: 1px solid rgba(240, 237, 230, 0.09);
   }
   .pi-header-actions {
@@ -1071,7 +1224,7 @@
     font-size: 11px;
     color: var(--text-muted);
     letter-spacing: 0.08em;
-    margin-bottom: 5px;
+    margin: 0 0 5px;
   }
   h2 {
     margin: 0;
@@ -1082,7 +1235,7 @@
     font-size: 18px;
   }
   :global(.ui-card.connection) {
-    min-width: 128px;
+    min-width: 120px;
     display: flex;
     flex-direction: column;
     gap: 3px;
@@ -1099,6 +1252,7 @@
   :global(.ui-card.connection) strong {
     color: var(--text-primary);
     font-size: 13px;
+    font-variant-numeric: tabular-nums;
   }
   :global(.ui-card.connection.ok) strong { color: var(--color-success, #81c784); }
   :global(.ui-card.connection.warn) strong { color: var(--accent); }
@@ -1114,7 +1268,7 @@
     z-index: 1;
   }
   .step-strip {
-    margin: 14px 28px 0;
+    margin: 10px 28px 0;
     padding: 0;
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1126,10 +1280,10 @@
   }
   .step-item {
     min-width: 0;
-    min-height: 54px;
+    min-height: 44px;
     border: 0;
     border-right: 1px solid rgba(240, 237, 230, 0.09);
-    padding: 10px 14px;
+    padding: 8px 14px;
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     gap: 2px 10px;
@@ -1167,7 +1321,7 @@
   }
 
   :global(.ui-card.aggregate-bar) {
-    margin: 14px 28px 0;
+    margin: 10px 28px 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1206,17 +1360,17 @@
   :global(.pi-boundary) {
     flex: 1;
     min-height: 0;
-    margin: 20px 28px;
+    margin: 12px 28px 0;
   }
   .layout {
     flex: 1;
     min-height: 0;
     overflow: auto;
     display: grid;
-    grid-template-columns: minmax(520px, 1.4fr) minmax(360px, 1fr);
+    grid-template-columns: minmax(460px, 1.15fr) minmax(420px, 1.15fr);
     grid-auto-rows: min-content;
-    gap: 18px;
-    padding: 20px 28px 94px;
+    gap: 16px;
+    padding: 14px 28px 84px;
   }
   :global(.ui-card.panel) {
     min-width: 0;
@@ -1227,9 +1381,6 @@
     border-color: rgba(240, 237, 230, 0.09);
     background: var(--bg-surface);
     box-shadow: none;
-  }
-  :global(.ui-card.account-panel) {
-    grid-row: span 2;
   }
   .panel-head {
     display: flex;
@@ -1243,12 +1394,35 @@
   .path-line {
     color: var(--text-muted);
     font-size: 12px;
+    word-break: break-all;
   }
   .status-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 10px;
     font-variant-numeric: tabular-nums;
+  }
+  .status-grid :global(.ui-stat) {
+    padding: 10px 12px;
+    border-radius: 2px;
+    border-color: rgba(240, 237, 230, 0.09);
+    background: var(--bg-deep);
+  }
+  .status-grid :global(.ui-stat__label) {
+    margin-bottom: 5px;
+    font-size: 11px;
+    font-weight: 500;
+  }
+  .status-grid :global(.ui-stat__value) {
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.35;
+  }
+  .status-grid :global(.ui-stat__value span) {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   label span {
     display: block;
@@ -1283,6 +1457,120 @@
   label {
     min-width: 0;
   }
+
+  /* 多平台列表：克制硬件/编辑排布，细线分隔 */
+  .platform-filter-bar {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    border-bottom: 1px solid rgba(240, 237, 230, 0.09);
+    padding-bottom: 2px;
+  }
+  .filter-tab {
+    background: transparent;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    padding: 6px 2px 8px;
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: color 0.15s ease, border-color 0.15s ease;
+  }
+  .filter-tab:hover {
+    color: var(--text-primary);
+  }
+  .filter-tab.active {
+    color: var(--text-primary);
+    border-bottom-color: var(--accent);
+  }
+
+  .platform-directory {
+    display: flex;
+    flex-direction: column;
+    max-height: 208px;
+    overflow: auto;
+    border-bottom: 1px solid rgba(240, 237, 230, 0.09);
+  }
+  .platform-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px;
+    align-items: center;
+    padding: 8px 10px;
+    border-bottom: 1px solid rgba(240, 237, 230, 0.06);
+    border-left: 2px solid transparent;
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease;
+  }
+  .platform-row:last-child {
+    border-bottom: 0;
+  }
+  .platform-row:hover {
+    background: var(--bg-hover);
+  }
+  .platform-row.active {
+    background: var(--bg-hover);
+    border-left-color: var(--accent);
+  }
+  .platform-row.undetected {
+    opacity: 0.7;
+  }
+  .platform-row.undetected.active,
+  .platform-row.undetected:hover {
+    opacity: 1;
+  }
+  .platform-row-main {
+    min-width: 0;
+  }
+  .platform-row-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .platform-row-title strong {
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .plat-status {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .plat-status.detected {
+    color: var(--color-success, #81c784);
+  }
+  .plat-count {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+  }
+  .platform-row-hint {
+    margin-top: 3px;
+    color: var(--text-muted);
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .platform-row-action {
+    flex-shrink: 0;
+  }
+
+  .inspector-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .inspector-meta {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
   .candidate-row input[type="checkbox"] {
     width: 16px;
     height: 16px;
@@ -1354,7 +1642,7 @@
     color: var(--text-primary);
   }
   .candidate-list {
-    max-height: 360px;
+    max-height: 320px;
     overflow: auto;
     display: flex;
     flex-direction: column;
@@ -1441,9 +1729,6 @@
   @media (max-width: 1180px) {
     .layout {
       grid-template-columns: 1fr;
-    }
-    :global(.ui-card.account-panel) {
-      grid-row: auto;
     }
   }
   @media (max-width: 760px) {

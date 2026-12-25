@@ -399,7 +399,16 @@
                 </div>
               </section>
               <section class="ordinary-side" aria-label="漫画阅读摘要">
-                <div class="source-register"><strong>4 个公开来源</strong><small>自动并行检索，保留可用结果</small></div>
+                <div class="source-register">
+                  <strong>4 个公开来源 · 自动镜像容灾</strong>
+                  <small>MangaDex API · 包子漫画多镜像 · DM5 · 1kkk 并行检索</small>
+                  <div class="source-status-dots" aria-hidden="true">
+                    <span class="status-pill"><i class="dot-ok"></i>MangaDex</span>
+                    <span class="status-pill"><i class="dot-ok"></i>包子镜像</span>
+                    <span class="status-pill"><i class="dot-ok"></i>DM5</span>
+                    <span class="status-pill"><i class="dot-ok"></i>1kkk</span>
+                  </div>
+                </div>
                 <div class="reading-count"><strong>{comicStore.readHistory.length ? `已读 ${comicStore.readHistory.length} 本` : "阅读记录尚未建立"}</strong><small>{comicStore.readHistory.length ? "最近打开的作品见上方「继续阅读」。" : "打开任意章节后自动记录。"}</small></div>
               </section>
               <section class="breeze-promo-banner" aria-label="Breeze 漫画插件源">
@@ -938,6 +947,31 @@
     gap: 6px;
     padding: 24px clamp(16px, 2.5vw, 32px);
     border-bottom: 1px solid var(--border, var(--v2-color-border));
+    background: color-mix(in srgb, var(--bg-card, #161619) 42%, transparent);
+  }
+  .source-status-dots {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border: 1px solid var(--border, rgba(240, 237, 230, 0.14));
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--bg-deep, #0b0b0c) 76%, transparent);
+    color: var(--text-secondary, #aba59b);
+    font-size: 11px;
+  }
+  .dot-ok {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #4ade80;
+    box-shadow: 0 0 6px rgba(74, 222, 128, 0.55);
   }
   .reading-count { border-bottom: 0; }
   .source-register strong, .reading-count strong {

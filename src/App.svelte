@@ -6,6 +6,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { LogicalSize } from "@tauri-apps/api/dpi";
   import { onBackButtonPress } from "@tauri-apps/api/app";
+  import { listen as tauriListen } from "@tauri-apps/api/event";
   import { invoke as tauriInvoke } from "@tauri-apps/api/core";
   import { gameStore } from "./lib/stores/games.svelte";
   import { settingsStore } from "./lib/stores/settings.svelte";
@@ -34,6 +35,7 @@
   import { motionStore } from "./lib/stores/motion.svelte";
   import { createJobsStore } from "./lib/features/jobs/store";
   import { invokeCmd } from "./lib/api/core";
+  import { startImportWatcher } from "./lib/api/settings";
   import { checkAndUpdateRules } from "./lib/api/rules";
   import { wallpaperStore } from "./lib/stores/wallpapers.svelte";
   import { workspaceFocusStore } from "./lib/stores/workspaceFocus.svelte";
@@ -110,6 +112,19 @@
   });
 
   const TOOL_VIEWS = new Set(TOOL_ITEMS.map(item => item.view));
+  const TOOL_SUBTITLES: Record<string, string> = {
+    continue: "续玩与统一媒体时间线",
+    discovery: "跨源搜索、推荐与合集",
+    scraper: "多站点补齐封面与资料",
+    tasks: "下载、同步与后台队列",
+    sources: "内置源状态与健康度",
+    downloads: "断点续传与离线资源",
+    backup: "本地快照与云端存档",
+    stats: "时长趋势与完成分布",
+    "steam-import": "导入 Steam / 本地库",
+    emulator: "扫描掌机与模拟器 ROM",
+    diagnostics: "环境自检与脱敏日志",
+  };
   const isToolView = $derived(TOOL_VIEWS.has(uiStore.currentView));
 
   function appWindow() {
@@ -468,6 +483,24 @@
   });
   let showShortcutHelp = $state(false);
   let showUpdateDialog = $state(false);
+  let availableUpdateVersion = $state<string | null>(null);
+  const UPDATE_SNOOZE_KEY = "moeplay-update-snooze-version-v1";
+
+  function readSnoozedUpdateVersion(): string | null {
+    try {
+      return localStorage.getItem(UPDATE_SNOOZE_KEY);
+    } catch {
+      return null;
+    }
+  }
+
+  function snoozeUpdateVersion(version: string) {
+    try {
+      localStorage.setItem(UPDATE_SNOOZE_KEY, version);
+    } catch {
+      /* ignore */
+    }
+  }
 
   $effect(() => {
     if (uiStore.showScrapeDialog) {
@@ -532,16 +565,28 @@
     window.addEventListener("keydown", onKeydown);
     void taskBadgeStore.load();
     const taskBadgeTimer = window.setInterval(() => void taskBadgeStore.refresh(), 5000);
-    const updateTimer = window.setTimeout(async () => {
+    const runBackgroundUpdateCheck = async () => {
       await platformReady.catch(() => {});
       if (!platformStore.capabilities.desktopUpdater) return;
       try {
-        const result = await invokeCmd<{ available: boolean }>("start_update_check_task");
-        if (result.available) showUpdateDialog = true;
+        const result = await invokeCmd<{ available: boolean; latestVersion?: string | null }>("start_update_check_task");
+        if (result.available) {
+          const detectedVersion = result.latestVersion?.trim() || "新版";
+          availableUpdateVersion = detectedVersion;
+          if (readSnoozedUpdateVersion() !== detectedVersion) {
+            showUpdateDialog = true;
+          }
+        }
       } catch {
         // The backend records a redacted failed task; startup remains quiet.
       }
-    }, 5000);
+    };
+    const updateTimer = window.setTimeout(() => void runBackgroundUpdateCheck(), 5000);
+    const updateInterval = window.setInterval(() => void runBackgroundUpdateCheck(), 4 * 60 * 60 * 1000);
+    const onOpenUpdateEvent = () => {
+      if (platformStore.capabilities.desktopUpdater) showUpdateDialog = true;
+    };
+    window.addEventListener("moeplay:open-update-dialog", onOpenUpdateEvent);
     let releaseGamepadMode = () => {};
     const releaseHandheldWatcher = installHandheldWatcher((on) => { handheldActive = on; });
     const offHandheldPrefs = onHandheldPrefsChanged(() => {
@@ -589,11 +634,31 @@
       }, { id: "app-global-gamepad", priority: isAndroid ? -10 : 10 });
       });
     }
+    let unlistenImportEvent: (() => void) | null = null;
+    let importRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+    if (!isMiniWindow && platformStore.capabilities.localGameScan && !(window as any).__MOEPLAY_TEST__) {
+      void tauriListen<{ type?: string; imported?: number }>("import-event", (event) => {
+        const kind = event.payload?.type;
+        if (kind === "game_imported" || (kind === "scan_finished" && (event.payload?.imported ?? 0) > 0)) {
+          if (importRefreshTimer) clearTimeout(importRefreshTimer);
+          importRefreshTimer = setTimeout(() => {
+            void gameStore.load();
+          }, 450);
+        }
+      }).then((fn) => {
+        unlistenImportEvent = fn;
+      }).catch(() => {});
+    }
+
     return () => {
       releaseMotion();
       releaseRouter();
       void androidBackListener?.unregister();
+      unlistenImportEvent?.();
+      if (importRefreshTimer) clearTimeout(importRefreshTimer);
       clearTimeout(updateTimer);
+      clearInterval(updateInterval);
+      window.removeEventListener("moeplay:open-update-dialog", onOpenUpdateEvent);
       clearInterval(taskBadgeTimer);
       unsubscribeTaskBadge();
       window.removeEventListener("keydown", onKeydown);
@@ -636,6 +701,16 @@
       if (!win) return;
       void applyStartupWindowMode(mode, win);
     }
+  });
+
+  let _watcherStarted = false;
+  $effect(() => {
+    if (_watcherStarted || isMiniWindow || !settingsStore.loaded) return;
+    if (!platformStore.capabilities.localGameScan) return;
+    if ((window as any).__MOEPLAY_TEST__) return;
+    if ((settingsStore.settings.watch_dirs?.length ?? 0) === 0) return;
+    _watcherStarted = true;
+    void startImportWatcher().catch(() => {});
   });
 
   const _skipWizard = typeof window !== "undefined" && new URLSearchParams(window.location.search).has("skip_wizard");
@@ -808,6 +883,8 @@
           toolsOpen={toolsDrawerOpen}
           {taskActiveCount}
           {taskFailedCount}
+          updateAvailableVersion={availableUpdateVersion}
+          onOpenUpdate={() => { showUpdateDialog = true; }}
         />
       </div>
     {/if}
@@ -851,10 +928,31 @@
             aria-current={uiStore.currentView === tool.view ? "page" : undefined}
             onclick={() => pickTool(tool.view)}
           >
-            <span class="tool-icon tool-icon--{tool.group}"><Icon name={tool.icon} size={22} /></span>
-            <span class="tool-label">{tool.label}</span>
+            <span class="tool-icon tool-icon--{tool.group}"><Icon name={tool.icon} size={20} /></span>
+            <span class="tool-copy">
+              <span class="tool-label">{tool.label}</span>
+              {#if TOOL_SUBTITLES[tool.view]}<small class="tool-sub">{TOOL_SUBTITLES[tool.view]}</small>{/if}
+            </span>
           </button>
         {/each}
+        <button
+          type="button"
+          class="tool-cell"
+          data-tool-item
+          aria-label="进入 Windows 掌机模式"
+          onclick={() => {
+            closeToolsDrawer();
+            uiStore.setBigPicture(false);
+            displayProfile.update({ mode: "handheld" });
+            navigateTo("home", { focus: "none" });
+          }}
+        >
+          <span class="tool-icon tool-icon--content"><Icon name="gamepad" size={20} /></span>
+          <span class="tool-copy">
+            <span class="tool-label">掌机模式</span>
+            <small class="tool-sub">全屏手柄主机界面</small>
+          </span>
+        </button>
       </div>
     </Drawer>
       {#if workspaceFocusAvailable}
@@ -906,7 +1004,7 @@
     <CommandPalette />
   {/await}
   {#await import("./lib/components/UpdateDialog.svelte") then { default: UpdateDialog }}
-    <UpdateDialog bind:open={showUpdateDialog} />
+    <UpdateDialog bind:open={showUpdateDialog} onSnooze={snoozeUpdateVersion} />
   {/await}
 {/if}
 
@@ -942,12 +1040,14 @@
   .main-content { grid-column: 1; grid-row: 2; min-width: 0; min-height: 0; max-width: 100%; position: relative; z-index: 1; overflow: hidden; isolation: isolate; }
   .view-wrapper { position: absolute; inset: 0; display: flex; min-width: 0; min-height: 0; max-width: 100%; flex-direction: column; overflow: hidden; outline: none; z-index: 1; }
 
-  .tools-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--c-line, var(--border)); border-left: 1px solid var(--c-line, var(--border)); }
-  .tool-cell { min-height: 94px; display: grid; grid-template-columns: 34px 1fr; align-items: center; gap: 12px; padding: 14px 16px; border: 0; border-right: 1px solid var(--c-line, var(--border)); border-bottom: 1px solid var(--c-line, var(--border)); border-radius: 0; background: transparent; color: var(--c-muted, var(--text-secondary)); text-align: left; cursor: pointer; transition: color 160ms ease, background 160ms ease; }
-  .tool-cell:hover, .tool-cell.active { color: var(--c-paper, var(--text-primary)); background: rgba(238,234,224,.04); }
+  .tools-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 14px; }
+  .tool-cell { min-height: 76px; display: grid; grid-template-columns: 38px minmax(0, 1fr); align-items: center; gap: 12px; padding: 14px 16px; border: 1px solid var(--c-line, var(--border)); border-radius: 3px; background: color-mix(in srgb, var(--bg-card, var(--c-surface-2)) 78%, transparent); color: var(--c-muted, var(--text-secondary)); text-align: left; cursor: pointer; transition: color 160ms ease, background 160ms ease, border-color 160ms ease, transform 160ms ease; }
+  .tool-cell:hover, .tool-cell.active { color: var(--c-paper, var(--text-primary)); background: color-mix(in srgb, var(--bg-hover, var(--c-surface-3)) 92%, transparent); }
   .tool-cell.active { box-shadow: inset 2px 0 var(--c-accent, var(--accent)); }
-  .tool-icon { width: 34px; height: 34px; display: grid; place-items: center; border: 1px solid var(--c-line, var(--border)); border-radius: 0; }
-  .tool-label { font: 650 12px/1 var(--font-ui); letter-spacing: .08em; }
+  .tool-icon { width: 38px; height: 38px; display: grid; place-items: center; border: 1px solid var(--c-line, var(--border)); border-radius: 3px; }
+  .tool-copy { display: grid; gap: 4px; min-width: 0; }
+  .tool-label { font: 600 13px/1.15 var(--font-ui); letter-spacing: .04em; color: var(--text-primary); }
+  .tool-sub { font: 400 11px/1.25 var(--font-ui); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tool-cell:focus-visible { outline: 1px solid var(--c-paper, white); outline-offset: -3px; }
 
   @media (orientation: landscape) and (max-height: 600px) {

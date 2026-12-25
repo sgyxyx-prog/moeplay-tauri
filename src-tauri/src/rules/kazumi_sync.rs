@@ -160,14 +160,11 @@ pub(crate) async fn sync_from_bases(
         return result;
     }
 
-    let client = reqwest::Client::builder()
-        .user_agent(concat!(
-            "MoeGame/",
-            env!("CARGO_PKG_VERSION"),
-            " (KazumiRules sync)"
-        ))
-        .build()
-        .unwrap_or_default();
+    let client = crate::http_client::apply_global_proxy(reqwest::Client::builder().user_agent(
+        concat!("MoeGame/", env!("CARGO_PKG_VERSION"), " (KazumiRules sync)"),
+    ))
+    .build()
+    .unwrap_or_default();
     let prefer_mirror = Arc::new(AtomicBool::new(false));
 
     let index = match get_with_sticky_mirror(

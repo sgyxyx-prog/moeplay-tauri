@@ -235,6 +235,15 @@
             {/snippet}
           </FilterBar>
 
+          {#if !query.trim() && results.length === 0}
+            <div class="dc-quick-tags" aria-label="快捷搜索示例">
+              <span>热门词</span>
+              {#each ["Summer Pockets", "ATRI", "千恋万花", "Muv-Luv", "CLANNAD"] as kw (kw)}
+                <button type="button" onclick={() => { query = kw; void search(); }}>{kw}</button>
+              {/each}
+            </div>
+          {/if}
+
           <StateBoundary
             state={searchViewState}
             onRetry={search}
@@ -380,9 +389,38 @@
   .dc-stats { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
   .dc-stats span {
     display: inline-flex; align-items: baseline; gap: 5px;
-    padding: 6px 10px; border: 1px solid rgba(240, 237, 230, 0.09); border-radius: 2px;
-    background: var(--bg-surface); color: var(--text-secondary); font-size: 0.76rem;
+    padding: 6px 12px; border: 1px solid rgba(240, 237, 230, 0.14); border-radius: 3px;
+    background: color-mix(in srgb, var(--bg-void, #080809) 76%, transparent);
+    backdrop-filter: blur(14px);
+    color: var(--text-secondary); font-size: 0.76rem;
     font-variant-numeric: tabular-nums;
+  }
+  .dc-quick-tags {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .dc-quick-tags span {
+    color: var(--text-muted);
+    font-size: 11.5px;
+    letter-spacing: 0.06em;
+  }
+  .dc-quick-tags button {
+    padding: 4px 12px;
+    border: 1px solid rgba(240, 237, 230, 0.14);
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--bg-void, #080809) 74%, transparent);
+    backdrop-filter: blur(12px);
+    color: var(--text-secondary);
+    font-size: 12px;
+    cursor: pointer;
+    transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+  }
+  .dc-quick-tags button:hover {
+    border-color: var(--accent, #c9b896);
+    background: color-mix(in srgb, var(--accent, #c9b896) 14%, var(--bg-void, #080809));
+    color: var(--text-primary);
   }
   .dc-stats strong { color: var(--text-primary); font-size: 0.92rem; font-variant-numeric: tabular-nums; }
 

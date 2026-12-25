@@ -12,6 +12,7 @@ test("Fork builds need no signing secrets; official builds retain signed HTTPS u
   assert.equal(official.bundle.createUpdaterArtifacts, true);
   assert.ok(official.plugins.updater.pubkey);
   assert.deepEqual(official.plugins.updater.endpoints, [
+    "https://moeplay.sgy0719.top:8443/latest.json",
     "https://moeplay.sgy0719.top/latest.json",
     "https://github.com/sgyxyx-prog/moeplay-tauri/releases/latest/download/latest.json",
   ]);

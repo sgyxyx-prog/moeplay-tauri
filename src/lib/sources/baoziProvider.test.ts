@@ -134,4 +134,31 @@ describe("baozi provider", () => {
       { id: "baozi-page-2", url: "https://img.test/2.jpg" },
     ]);
   });
+
+  it("fails over across Baozi mirrors when primary host returns 403", async () => {
+    const tried: string[] = [];
+    const results = await searchBaozi(async (url) => {
+      tried.push(url);
+      if (url.startsWith("https://www.twmanga.com")) {
+        throw new Error("漫画源返回 HTTP 403");
+      }
+      return searchHtml;
+    }, "测试");
+    expect(results).toHaveLength(1);
+    expect(tried.length).toBeGreaterThanOrEqual(2);
+    expect(tried[1]).toContain("www.czmanga.com");
+  });
+
+  it("fails over when a mirror returns a non-Baozi HTTP 200 challenge page", async () => {
+    const tried: string[] = [];
+    const results = await searchBaozi(async (url) => {
+      tried.push(url);
+      if (url.includes("baozimhcn.com")) {
+        return searchHtml;
+      }
+      return "<html><head><title>Just a moment...</title></head><body>Cloudflare</body></html>";
+    }, "测试");
+    expect(results).toHaveLength(1);
+    expect(tried.some((url) => url.includes("baozimhcn.com"))).toBe(true);
+  });
 });

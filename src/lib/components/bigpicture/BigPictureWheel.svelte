@@ -105,6 +105,12 @@
   });
 
   const monogram = (game: Game) => (game.name?.trim()?.[0] ?? "?").toUpperCase();
+  const posterTone = (game: Game) => {
+    let hash = 0;
+    const key = `${game.id}:${game.name}`;
+    for (let i = 0; i < key.length; i += 1) hash = ((hash << 5) - hash + key.charCodeAt(i)) | 0;
+    return Math.abs(hash) % 6;
+  };
   const filterLabel = $derived(
     filterMode === "all" ? "全部作品" : filterMode === "local" ? "本机安装" : "最近游玩",
   );
@@ -140,11 +146,13 @@
         onfocus={() => onSelect(index)}
         onkeydown={(event) => onCardKeydown(event, index)}
       >
-        <span class="bp-poster">
+        <span class="bp-poster" class:is-monogram={!cover} data-tone={!cover ? posterTone(game) : undefined}>
           {#if cover}
             <img src={cover} alt="" draggable="false" />
           {:else}
+            <span class="bp-poster-frame" aria-hidden="true"></span>
             <span class="bp-monogram">{monogram(game)}</span>
+            <span class="bp-poster-meta" aria-hidden="true">{game.metadata?.release_date?.slice(0, 4) || "ARCHIVE"}</span>
           {/if}
         </span>
         <span class="bp-sleeve-caption">
@@ -263,15 +271,46 @@
     transition: border-color 320ms ease, box-shadow 360ms ease;
   }
 
+  .bp-poster.is-monogram {
+    background: linear-gradient(155deg, #171923 0%, #242b3d 54%, #101116 100%);
+  }
+  .bp-poster.is-monogram[data-tone="1"] { background: linear-gradient(155deg, #211519 0%, #3a222c 54%, #120d10 100%); }
+  .bp-poster.is-monogram[data-tone="2"] { background: linear-gradient(155deg, #111d1f 0%, #1e373c 54%, #0c1214 100%); }
+  .bp-poster.is-monogram[data-tone="3"] { background: linear-gradient(155deg, #1f1a13 0%, #382d1f 54%, #12100c 100%); }
+  .bp-poster.is-monogram[data-tone="4"] { background: linear-gradient(155deg, #1b1726 0%, #302644 54%, #100e17 100%); }
+  .bp-poster.is-monogram[data-tone="5"] { background: linear-gradient(155deg, #141e18 0%, #23362a 54%, #0d120f 100%); }
+
+  .bp-poster-frame {
+    position: absolute;
+    inset: 10px;
+    border: 1px solid rgba(244, 239, 230, 0.12);
+    border-radius: 2px;
+    pointer-events: none;
+  }
+
+  .bp-poster-meta {
+    position: absolute;
+    left: 16px;
+    right: 16px;
+    bottom: 15px;
+    display: flex;
+    justify-content: space-between;
+    font: 500 9px/1 var(--font-mono);
+    letter-spacing: 0.2em;
+    color: rgba(216, 191, 140, 0.56);
+    pointer-events: none;
+  }
+
   .bp-reel-card.focus .bp-poster {
-    border-color: rgba(244, 241, 234, 0.48);
+    border-color: rgba(216, 191, 140, 0.62);
     box-shadow:
-      0 28px 60px -18px rgba(0, 0, 0, 0.8),
-      0 8px 20px -8px rgba(0, 0, 0, 0.52);
+      0 28px 60px -18px rgba(0, 0, 0, 0.84),
+      0 0 0 1px rgba(216, 191, 140, 0.28),
+      0 10px 30px -10px rgba(216, 191, 140, 0.16);
   }
 
   .bp-reel[data-active="true"] .bp-reel-card.focus:focus-visible .bp-poster {
-    outline: 1.5px solid #F4F1EA;
+    outline: 1.5px solid #e6cfa1;
     outline-offset: 5px;
   }
 
@@ -287,8 +326,9 @@
     inset: 0;
     display: grid;
     place-items: center;
-    color: rgba(242, 239, 233, 0.42);
+    color: rgba(244, 239, 230, 0.78);
     font: 500 clamp(56px, 6.2vw, 112px)/1 "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif;
+    text-shadow: 0 12px 28px rgba(0, 0, 0, 0.5);
   }
 
   .bp-sleeve-caption {

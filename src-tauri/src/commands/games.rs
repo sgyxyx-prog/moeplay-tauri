@@ -1,7 +1,7 @@
 use crate::db::Database;
 use crate::models::{Game, GameAlias, Tag};
-use std::{fs, path::PathBuf};
-use tauri::State;
+use std::path::{Path, PathBuf};
+use tauri::{Emitter, State};
 
 // ===== Game query =====
 
@@ -22,28 +22,77 @@ pub fn search_games(db: State<'_, Database>, query: String) -> Vec<Game> {
 
 // ===== Game CRUD =====
 
-#[tauri::command]
-pub fn add_game_by_path(db: State<'_, Database>, path: String) -> Result<Game, String> {
-    let path = PathBuf::from(&path);
-    if !path.exists() {
-        return Err("文件不存在".to_string());
+fn add_game_from_local_path(
+    db: &Database,
+    app_handle: &tauri::AppHandle,
+    raw_path: &Path,
+) -> Result<Game, String> {
+    if !raw_path.exists() {
+        return Err("文件或目录不存在".to_string());
     }
 
-    let name = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("未知游戏")
-        .to_string();
+    let (exe_path, install_dir) = if raw_path.is_dir() {
+        let best = crate::archive::find_best_exe(raw_path)
+            .ok_or_else(|| "所选目录中未找到有效的游戏可执行文件".to_string())?;
+        (best.path, raw_path.to_path_buf())
+    } else {
+        let dir = raw_path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        (raw_path.to_path_buf(), dir)
+    };
 
-    let game = Game::new(name, path.to_string_lossy().to_string());
-    db.add_game(game)
+    let exe_str = exe_path.to_string_lossy().to_string();
+    let name = crate::auto_scrape::infer_smart_game_title(&exe_path, Some(&install_dir));
+    let existing = db.get_games();
+    if crate::auto_scrape::is_duplicate(&name, &exe_str, &existing) {
+        return Err(format!("游戏已存在: {name}"));
+    }
+
+    let mut game = Game::new(name, exe_str);
+    game.install_dir = Some(install_dir.to_string_lossy().to_string());
+    if let Some(ec) = crate::locale::EngineLibrary::detect_engine(&install_dir) {
+        game.metadata.engine = Some(format!("{:?}", ec.engine));
+    }
+
+    let added = db.add_game(game)?;
+    let _ = app_handle.emit(
+        "import-event",
+        crate::import::ImportEvent::GameImported {
+            game_id: added.id.clone(),
+            name: added.name.clone(),
+        },
+    );
+
+    if db.get_settings().auto_scrape {
+        crate::auto_scrape::spawn_auto_scrape_games(
+            Some(app_handle.clone()),
+            vec![(added.id.clone(), added.name.clone())],
+        );
+    }
+
+    Ok(added)
 }
 
 #[tauri::command]
-pub fn add_game_by_dialog(db: State<'_, Database>) -> Result<Game, String> {
+pub fn add_game_by_path(
+    db: State<'_, Database>,
+    app_handle: tauri::AppHandle,
+    path: String,
+) -> Result<Game, String> {
+    let path = PathBuf::from(&path);
+    add_game_from_local_path(&db, &app_handle, &path)
+}
+
+#[tauri::command]
+pub fn add_game_by_dialog(
+    db: State<'_, Database>,
+    app_handle: tauri::AppHandle,
+) -> Result<Game, String> {
     #[cfg(any(target_os = "android", target_os = "ios"))]
     {
-        let _ = db;
+        let _ = (db, app_handle);
         Err("游戏文件选择器仅支持桌面端".to_string())
     }
 
@@ -56,16 +105,7 @@ pub fn add_game_by_dialog(db: State<'_, Database>) -> Result<Game, String> {
             .pick_file();
 
         match file {
-            Some(path) => {
-                let name = path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("未知游戏")
-                    .to_string();
-
-                let game = Game::new(name, path.to_string_lossy().to_string());
-                db.add_game(game)
-            }
+            Some(path) => add_game_from_local_path(&db, &app_handle, &path),
             None => Err("已取消".to_string()),
         }
     }
@@ -82,35 +122,37 @@ pub fn update_game(db: State<'_, Database>, game: Game) -> Result<Game, String> 
 }
 
 #[tauri::command]
-pub fn import_games_from_dir(db: State<'_, Database>, dir: String) -> Result<Vec<Game>, String> {
+pub fn import_games_from_dir(
+    db: State<'_, Database>,
+    app_handle: tauri::AppHandle,
+    dir: String,
+) -> Result<Vec<Game>, String> {
     let dir_path = PathBuf::from(&dir);
     if !dir_path.is_dir() {
         return Err("目录不存在".to_string());
     }
 
-    let mut imported = vec![];
-    let extensions = ["exe", "bat", "cmd", "lnk"];
+    let auto_scrape = db.get_settings().auto_scrape;
+    let mut state = crate::auto_scrape::PipelineState::default();
+    let imported_pairs =
+        crate::auto_scrape::run_full_pipeline(&db, &dir_path, auto_scrape, &mut state);
 
-    if let Ok(entries) = fs::read_dir(&dir_path) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file() {
-                if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                    if extensions.contains(&ext.to_lowercase().as_str()) {
-                        let name = path
-                            .file_stem()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or("未知")
-                            .to_string();
-
-                        let game = Game::new(name, path.to_string_lossy().to_string());
-                        if let Ok(g) = db.add_game(game.clone()) {
-                            imported.push(g);
-                        }
-                    }
-                }
-            }
+    let mut imported = Vec::with_capacity(imported_pairs.len());
+    for (id, name) in &imported_pairs {
+        let _ = app_handle.emit(
+            "import-event",
+            crate::import::ImportEvent::GameImported {
+                game_id: id.clone(),
+                name: name.clone(),
+            },
+        );
+        if let Ok(g) = db.get_game(id) {
+            imported.push(g);
         }
+    }
+
+    if auto_scrape && !imported_pairs.is_empty() {
+        crate::auto_scrape::spawn_auto_scrape_games(Some(app_handle), imported_pairs);
     }
 
     Ok(imported)

@@ -110,9 +110,18 @@ pub async fn novel_search(source: String, query: String) -> Result<Vec<NovelBook
         "gutenberg" => search_gutenberg(query).await,
         "wikisource" => search_wikisource(query).await,
         "all" | "" => {
+            let web_cap = std::time::Duration::from_secs(5);
             let (biquge, x80, archive, open_library, standard_ebooks, gutenberg, wikisource) = tokio::join!(
-                search_biquge(query),
-                search_x80(query),
+                async {
+                    tokio::time::timeout(web_cap, search_biquge(query))
+                        .await
+                        .unwrap_or_else(|_| Err("笔趣阁搜索超时".to_string()))
+                },
+                async {
+                    tokio::time::timeout(web_cap, search_x80(query))
+                        .await
+                        .unwrap_or_else(|_| Err("80 小说网搜索超时".to_string()))
+                },
                 search_internet_archive(query),
                 search_open_library(query),
                 search_standard_ebooks(query),
@@ -1577,25 +1586,101 @@ async fn search_gutenberg(query: &str) -> Result<Vec<NovelBook>, String> {
         "{GUTENDEX_API}/books/?search={}&copyright=false",
         urlencoding::encode(query)
     );
-    let payload = novel_client()
-        .get(url)
+    let gutendex_result = api_client()
+        .get(&url)
+        .timeout(std::time::Duration::from_secs(6))
+        .send()
+        .await
+        .and_then(|resp| resp.error_for_status());
+    if let Ok(resp) = gutendex_result {
+        if let Ok(payload) = resp.json::<GutendexList>().await {
+            return Ok(payload
+                .results
+                .into_iter()
+                .filter(|book| book.copyright != Some(true))
+                .take(24)
+                .map(gutendex_book_to_dto)
+                .collect());
+        }
+    }
+    // Gutendex 受 Cloudflare 拦截或不可达时，自动回退至 Project Gutenberg 官方 OPDS 目录
+    search_gutenberg_opds(query).await
+}
+
+async fn search_gutenberg_opds(query: &str) -> Result<Vec<NovelBook>, String> {
+    let url = format!(
+        "https://www.gutenberg.org/ebooks/search.opds/?query={}",
+        urlencoding::encode(query)
+    );
+    let xml = api_client()
+        .get(&url)
         .timeout(std::time::Duration::from_secs(SEARCH_TIMEOUT_SECS))
         .send()
         .await
-        .map_err(|error| format!("Gutendex 搜索失败: {error}"))?
+        .map_err(|error| format!("Gutenberg OPDS 搜索失败: {error}"))?
         .error_for_status()
-        .map_err(|error| format!("Gutendex 搜索失败: {error}"))?
-        .json::<GutendexList>()
+        .map_err(|error| format!("Gutenberg OPDS 搜索失败: {error}"))?
+        .text()
         .await
-        .map_err(|error| format!("Gutendex 响应解析失败: {error}"))?;
+        .map_err(|error| format!("Gutenberg OPDS 读取失败: {error}"))?;
+    Ok(parse_gutenberg_opds(&xml))
+}
 
-    Ok(payload
-        .results
-        .into_iter()
-        .filter(|book| book.copyright != Some(true))
-        .take(24)
-        .map(gutendex_book_to_dto)
-        .collect())
+fn parse_gutenberg_opds(xml: &str) -> Vec<NovelBook> {
+    let entry_re = Regex::new(r"(?s)<entry>(.*?)</entry>").expect("valid entry regex");
+    let id_re = Regex::new(r"ebooks/(\d+)\.opds").expect("valid gutenberg id regex");
+    let title_re = Regex::new(r"(?s)<title[^>]*>(.*?)</title>").expect("valid title regex");
+    let author_re = Regex::new(r"(?s)<author>\s*<name>(.*?)</name>").expect("valid author regex");
+    let mut books = Vec::new();
+    let mut seen = HashSet::new();
+    for cap in entry_re.captures_iter(xml) {
+        let block = &cap[1];
+        let Some(id) = id_re
+            .captures(block)
+            .and_then(|c| c.get(1))
+            .map(|m| m.as_str())
+        else {
+            continue;
+        };
+        if !seen.insert(id.to_string()) {
+            continue;
+        }
+        let title = title_re
+            .captures(block)
+            .and_then(|c| c.get(1))
+            .map(|m| crate::scraper::utils::clean_html(m.as_str()))
+            .unwrap_or_default();
+        if title.is_empty() {
+            continue;
+        }
+        let author = author_re
+            .captures(block)
+            .and_then(|c| c.get(1))
+            .map(|m| crate::scraper::utils::clean_html(m.as_str()))
+            .filter(|v| !v.is_empty());
+        books.push(NovelBook {
+            id: id.to_string(),
+            source: "gutenberg".to_string(),
+            title,
+            author,
+            summary: None,
+            cover_url: Some(format!(
+                "https://www.gutenberg.org/cache/epub/{id}/pg{id}.cover.medium.jpg"
+            )),
+            language: Some("en".to_string()),
+            subjects: vec!["Project Gutenberg".to_string()],
+            public_domain: true,
+            source_url: format!("https://www.gutenberg.org/ebooks/{id}"),
+            download_url: Some(format!(
+                "https://www.gutenberg.org/ebooks/{id}.epub.noimages"
+            )),
+            download_format: Some("EPUB".to_string()),
+        });
+        if books.len() >= 24 {
+            break;
+        }
+    }
+    books
 }
 
 async fn detail_gutenberg(book_id: &str) -> Result<NovelDetail, String> {
@@ -1656,17 +1741,42 @@ async fn read_gutenberg(book_id: &str, chapter_id: &str) -> Result<NovelChapterC
 }
 
 async fn fetch_gutenberg_book(id: u64) -> Result<GutendexBook, String> {
-    novel_client()
+    if let Ok(resp) = api_client()
         .get(format!("{GUTENDEX_API}/books/{id}"))
-        .timeout(std::time::Duration::from_secs(35))
+        .timeout(std::time::Duration::from_secs(10))
         .send()
         .await
-        .map_err(|error| format!("Gutendex 详情请求失败: {error}"))?
-        .error_for_status()
-        .map_err(|error| format!("Gutendex 详情请求失败: {error}"))?
-        .json::<GutendexBook>()
-        .await
-        .map_err(|error| format!("Gutendex 详情解析失败: {error}"))
+        .and_then(|r| r.error_for_status())
+    {
+        if let Ok(book) = resp.json::<GutendexBook>().await {
+            return Ok(book);
+        }
+    }
+    // Gutendex 不可达时回退为 Project Gutenberg 官方直链结构
+    let mut formats = HashMap::new();
+    formats.insert(
+        "text/plain; charset=utf-8".to_string(),
+        format!("https://www.gutenberg.org/cache/epub/{id}/pg{id}.txt"),
+    );
+    formats.insert(
+        "application/epub+zip".to_string(),
+        format!("https://www.gutenberg.org/ebooks/{id}.epub.noimages"),
+    );
+    formats.insert(
+        "image/jpeg".to_string(),
+        format!("https://www.gutenberg.org/cache/epub/{id}/pg{id}.cover.medium.jpg"),
+    );
+    Ok(GutendexBook {
+        id,
+        title: format!("Project Gutenberg #{id}"),
+        authors: Vec::new(),
+        summaries: Vec::new(),
+        subjects: vec!["Project Gutenberg".to_string()],
+        bookshelves: Vec::new(),
+        languages: vec!["en".to_string()],
+        copyright: Some(false),
+        formats,
+    })
 }
 
 fn gutendex_book_to_dto(book: GutendexBook) -> NovelBook {
@@ -1891,7 +2001,7 @@ fn wikisource_page_to_book(page: &Value) -> Option<NovelBook> {
 }
 
 async fn fetch_json(url: &str, timeout_secs: u64) -> Result<Value, String> {
-    novel_client()
+    api_client()
         .get(url)
         .timeout(std::time::Duration::from_secs(timeout_secs))
         .send()
@@ -1904,21 +2014,35 @@ async fn fetch_json(url: &str, timeout_secs: u64) -> Result<Value, String> {
         .map_err(|error| format!("小说源响应解析失败: {error}"))
 }
 
+fn api_client() -> reqwest::Client {
+    // Wikimedia / Gutenberg / Archive / OpenLibrary API 需要明确的应用 UA（通用 Chrome UA 会触发 Wikimedia 429）。
+    static API_CLIENT: crate::http_client::ProxyAwareClient =
+        crate::http_client::ProxyAwareClient::new(|| {
+            crate::http_client::apply_global_proxy(reqwest::Client::builder().user_agent(
+                crate::http_client::app_user_agent_with_context(
+                    "novel (+https://github.com/sgyxyx-prog/moeplay-tauri)",
+                ),
+            ))
+            .build()
+            .unwrap_or_default()
+        });
+    API_CLIENT.get()
+}
+
 fn novel_client() -> reqwest::Client {
     // Some public Chinese web sources close rustls HTTP/2 handshakes before sending a
     // response. Use a browser-shaped UA and HTTP/1.1 without weakening certificate checks.
-    // 共享同一个 client 以复用 TCP/TLS 连接，避免每次请求重建握手（0.19.5 搜索提速）。
-    static SHARED_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
-    SHARED_CLIENT
-        .get_or_init(|| {
-            reqwest::Client::builder()
-                .http1_only()
-                .user_agent(crate::http_client::browser_user_agent())
-                .danger_accept_invalid_certs(crate::http_client::insecure_tls_enabled())
-                .build()
-                .unwrap_or_default()
-        })
-        .clone()
+    static SHARED_CLIENT: crate::http_client::ProxyAwareClient =
+        crate::http_client::ProxyAwareClient::new(|| {
+            crate::http_client::apply_global_proxy(
+                reqwest::Client::builder()
+                    .http1_only()
+                    .user_agent(crate::http_client::browser_user_agent()),
+            )
+            .build()
+            .unwrap_or_default()
+        });
+    SHARED_CLIENT.get()
 }
 
 fn parse_numeric_id(value: &str) -> Result<u64, String> {

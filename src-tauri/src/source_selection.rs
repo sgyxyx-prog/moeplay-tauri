@@ -34,7 +34,7 @@ impl SourceHealth {
     /// Returns the observed success rate, or `None` when no outcome has been recorded yet.
     pub fn success_rate(&self) -> Option<f64> {
         let attempts = self.successful_checks.saturating_add(self.failed_checks);
-        (attempts > 0).then(|| self.successful_checks as f64 / attempts as f64)
+        (attempts > 0).then_some(self.successful_checks as f64 / attempts as f64)
     }
 
     /// Whether automatic selection must currently exclude this source.

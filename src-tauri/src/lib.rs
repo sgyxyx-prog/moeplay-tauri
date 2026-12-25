@@ -32,6 +32,7 @@ pub mod models;
 pub mod nsfw;
 pub mod offline;
 pub mod performance;
+pub mod platform_scanners;
 pub mod process_monitor;
 pub mod providers;
 pub mod recommender;

@@ -941,14 +941,56 @@
         {:else if novelStore.query}
           <AsyncState state="no-results" title={i18n.t("novel.no_results_title")} description={i18n.t("novel.no_results_desc")} />
         {:else}
-          <section class="source-intro">
-            <article><div><h2>{i18n.t("novel.intro_biquge_title")}</h2><p>{i18n.t("novel.intro_biquge_desc")}</p><small>{i18n.t("novel.intro_biquge_meta")}</small></div></article>
-            <article><div><h2>{i18n.t("novel.intro_x80_title")}</h2><p>{i18n.t("novel.intro_x80_desc")}</p><small>{i18n.t("novel.intro_x80_meta")}</small></div></article>
-            <article><div><h2>Project Gutenberg</h2><p>{i18n.t("novel.intro_gutenberg_desc")}</p><small>{i18n.t("novel.intro_gutenberg_meta")}</small></div></article>
-            <article><div><h2>{i18n.t("novel.intro_wikisource_title")}</h2><p>{i18n.t("novel.intro_wikisource_desc")}</p><small>{i18n.t("novel.intro_wikisource_meta")}</small></div></article>
-            <article><div><h2>Internet Archive</h2><p>{i18n.t("novel.intro_internetarchive_desc")}</p><small>{i18n.t("novel.intro_internetarchive_meta")}</small></div></article>
-            <article><div><h2>Open Library</h2><p>{i18n.t("novel.intro_openlibrary_desc")}</p><small>{i18n.t("novel.intro_openlibrary_meta")}</small></div></article>
-            <article><div><h2>Standard Ebooks</h2><p>{i18n.t("novel.intro_standardebooks_desc")}</p><small>{i18n.t("novel.intro_standardebooks_meta")}</small></div></article>
+          <section class="source-intro" aria-label="支持的小说源">
+            <article class="source-card source-card--ready">
+              <button type="button" class="source-card-btn" onclick={() => { selectSource("wikisource"); searchInputEl?.focus(); }}>
+                <div class="source-card-head"><h2>{i18n.t("novel.intro_wikisource_title")}</h2><span class="source-badge source-badge--ok">推荐 · 实测可用</span></div>
+                <p>{i18n.t("novel.intro_wikisource_desc")}</p>
+                <small>{i18n.t("novel.intro_wikisource_meta")}</small>
+              </button>
+            </article>
+            <article class="source-card source-card--ready">
+              <button type="button" class="source-card-btn" onclick={() => { selectSource("gutenberg"); searchInputEl?.focus(); }}>
+                <div class="source-card-head"><h2>Project Gutenberg</h2><span class="source-badge source-badge--ok">OPDS 直连</span></div>
+                <p>{i18n.t("novel.intro_gutenberg_desc")}</p>
+                <small>{i18n.t("novel.intro_gutenberg_meta")}</small>
+              </button>
+            </article>
+            <article class="source-card source-card--ready">
+              <button type="button" class="source-card-btn" onclick={() => { selectSource("internetarchive"); searchInputEl?.focus(); }}>
+                <div class="source-card-head"><h2>Internet Archive</h2><span class="source-badge source-badge--ok">实测可用</span></div>
+                <p>{i18n.t("novel.intro_internetarchive_desc")}</p>
+                <small>{i18n.t("novel.intro_internetarchive_meta")}</small>
+              </button>
+            </article>
+            <article class="source-card source-card--ready">
+              <button type="button" class="source-card-btn" onclick={() => { selectSource("openlibrary"); searchInputEl?.focus(); }}>
+                <div class="source-card-head"><h2>Open Library</h2><span class="source-badge source-badge--ok">实测可用</span></div>
+                <p>{i18n.t("novel.intro_openlibrary_desc")}</p>
+                <small>{i18n.t("novel.intro_openlibrary_meta")}</small>
+              </button>
+            </article>
+            <article class="source-card source-card--ready">
+              <button type="button" class="source-card-btn" onclick={() => { selectSource("standardebooks"); searchInputEl?.focus(); }}>
+                <div class="source-card-head"><h2>Standard Ebooks</h2><span class="source-badge source-badge--ok">精校 EPUB</span></div>
+                <p>{i18n.t("novel.intro_standardebooks_desc")}</p>
+                <small>{i18n.t("novel.intro_standardebooks_meta")}</small>
+              </button>
+            </article>
+            <article class="source-card">
+              <button type="button" class="source-card-btn" onclick={() => { selectSource("x80"); searchInputEl?.focus(); }}>
+                <div class="source-card-head"><h2>{i18n.t("novel.intro_x80_title")}</h2><span class="source-badge source-badge--warn">网文 · 易波动</span></div>
+                <p>{i18n.t("novel.intro_x80_desc")}</p>
+                <small>{i18n.t("novel.intro_x80_meta")}</small>
+              </button>
+            </article>
+            <article class="source-card">
+              <button type="button" class="source-card-btn" onclick={() => { selectSource("biquge"); searchInputEl?.focus(); }}>
+                <div class="source-card-head"><h2>{i18n.t("novel.intro_biquge_title")}</h2><span class="source-badge source-badge--warn">网文 · 需视网络</span></div>
+                <p>{i18n.t("novel.intro_biquge_desc")}</p>
+                <small>{i18n.t("novel.intro_biquge_meta")}</small>
+              </button>
+            </article>
             <aside><Icon name="shield" size={18} /><p>{i18n.t("novel.intro_legal")}</p></aside>
           </section>
         {/if}
@@ -1233,25 +1275,61 @@
     font: normal 400 0.72rem/1 var(--v2-font-body, var(--font-ui));
   }
 
-  .source-intro { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0 36px; background: transparent; border: 0; }
+  .source-intro { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; background: transparent; border: 0; }
   .source-intro article {
     min-height: 0;
-    display: block;
-    padding: 24px 0;
-    border-bottom: 1px solid var(--border);
+    display: flex;
+    border: 1px solid var(--border);
+    border-radius: var(--v2-radius-card, 3px);
+    background: color-mix(in srgb, var(--bg-card, #161619) 62%, transparent);
+    transition: border-color 160ms ease, background 160ms ease, transform 160ms ease;
+  }
+  .source-intro article:hover {
+    border-color: color-mix(in srgb, var(--accent, #c9b896) 55%, var(--border-hover));
+    background: color-mix(in srgb, var(--bg-hover, #1f1f24) 82%, transparent);
+    transform: translateY(-1px);
+  }
+  .source-card-btn {
+    width: 100%;
+    padding: 20px 22px;
+    border: 0;
     background: transparent;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .source-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .source-badge {
+    flex: 0 0 auto;
+    padding: 2px 8px;
+    border-radius: 2px;
+    font: 500 10.5px/1.4 var(--v2-font-body, var(--font-ui));
+    letter-spacing: 0.02em;
+  }
+  .source-badge--ok {
+    border: 1px solid rgba(74, 222, 128, 0.34);
+    background: rgba(74, 222, 128, 0.1);
+    color: #86efac;
+  }
+  .source-badge--warn {
+    border: 1px solid rgba(251, 191, 36, 0.28);
+    background: rgba(251, 191, 36, 0.08);
+    color: #fcd34d;
   }
   .source-intro h2 {
-    margin: 0 0 10px;
+    margin: 0;
     font-family: var(--v2-font-heading, "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif);
-    font-size: clamp(1.2rem, 1.8vw, 1.45rem);
+    font-size: clamp(1.08rem, 1.5vw, 1.28rem);
     font-weight: 500;
     line-height: 1.25;
     color: var(--text-primary);
   }
-  .source-intro p { margin: 0; color: var(--text-secondary); font-size: 0.84rem; line-height: 1.75; }
-  .source-intro small { display: block; margin-top: 12px; color: var(--text-muted); font: 400 0.75rem/1.4 var(--v2-font-body, var(--font-ui)); }
-  .source-intro aside { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; margin-top: 16px; padding: 14px 0; border-top: 1px solid var(--border); background: transparent; color: var(--text-muted); }
+  .source-intro p { margin: 0; color: var(--text-secondary); font-size: 0.82rem; line-height: 1.65; }
+  .source-intro small { display: block; margin-top: auto; padding-top: 8px; border-top: 1px solid var(--border); color: var(--text-muted); font: 400 0.73rem/1.4 var(--v2-font-body, var(--font-ui)); }
+  .source-intro aside { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--v2-radius-card, 3px); background: color-mix(in srgb, var(--bg-surface, #111) 60%, transparent); color: var(--text-muted); }
   .source-intro aside p { margin: 0; font-size: 0.78rem; line-height: 1.6; }
   .source-intro aside :global(.icon) { color: var(--text-secondary); }
 
