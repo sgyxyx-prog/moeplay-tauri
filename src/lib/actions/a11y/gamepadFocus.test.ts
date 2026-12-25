@@ -394,4 +394,112 @@ describe("GamepadFocusRuntime input", () => {
     clock.frameAt(10);
     expect(left).toHaveBeenCalledOnce();
   });
+
+  it("recovers polling via discovery probe and native/focus events even if gamepadconnected never fires", () => {
+    vi.useFakeTimers();
+    try {
+      const clock = new ManualClock();
+      const pad = createPad();
+      const pads: Array<GamepadLike | null> = [];
+      const focusEvents = new EventTarget();
+      const nativeListeners = new Set<() => void>();
+      const runtime = createGamepadFocusRuntime({
+        navigator: { getGamepads: () => pads },
+        clock,
+        focusEvents,
+        nativeEvents: (cb) => {
+          nativeListeners.add(cb);
+          return () => { nativeListeners.delete(cb); };
+        },
+        discoveryIntervalMs: 250,
+        hasFocus: () => true,
+      });
+      cleanups.push(() => runtime.destroy());
+
+      const right = vi.fn();
+      runtime.registerScope({ right });
+      expect(clock.pendingFrames()).toBe(0);
+
+      // Controller appears silently with no gamepadconnected event
+      pads.push(pad);
+      vi.advanceTimersByTime(260);
+      expect(clock.pendingFrames()).toBe(1);
+
+      clock.frameAt(0);
+      setButton(pad, 15, true);
+      clock.frameAt(10);
+      expect(right).toHaveBeenCalledOnce();
+
+      // Drop pad so loop stops, then verify nativeEvents wakes it immediately
+      setButton(pad, 15, false);
+      pads.splice(0);
+      clock.frameAt(20);
+      expect(clock.pendingFrames()).toBe(0);
+
+      pads.push(pad);
+      for (const listener of nativeListeners) listener();
+      expect(clock.pendingFrames()).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("decodes non-standard HID HAT axis[9] directions while keeping 0.0 and resting > 1.2 neutral", () => {
+    const { runtime, pads } = createHarness();
+    const nonStandardPad: GamepadLike = {
+      connected: true,
+      mapping: "",
+      buttons: Array.from({ length: 12 }, () => ({ pressed: false, value: 0 })),
+      axes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 3.28571],
+    };
+    pads.splice(0, pads.length, nonStandardPad);
+
+    const up = vi.fn();
+    const down = vi.fn();
+    const left = vi.fn();
+    const right = vi.fn();
+    runtime.registerScope({ up, down, left, right });
+
+    runtime.poll(0);
+    // 0.0 must stay neutral (not false-trigger down)
+    (nonStandardPad.axes as number[])[9] = 0.0;
+    runtime.poll(10);
+    expect(up).not.toHaveBeenCalled();
+    expect(down).not.toHaveBeenCalled();
+
+    (nonStandardPad.axes as number[])[9] = -1.0; // UP
+    runtime.poll(20);
+    expect(up).toHaveBeenCalledOnce();
+
+    (nonStandardPad.axes as number[])[9] = -0.4286; // RIGHT
+    runtime.poll(30);
+    expect(right).toHaveBeenCalledOnce();
+
+    (nonStandardPad.axes as number[])[9] = 0.1429; // DOWN
+    runtime.poll(40);
+    expect(down).toHaveBeenCalledOnce();
+
+    (nonStandardPad.axes as number[])[9] = 0.7143; // LEFT
+    runtime.poll(50);
+    expect(left).toHaveBeenCalledOnce();
+  });
+
+  it("does not permanently lock out other inputs after keyboard/scope change when one button stays stuck", () => {
+    const { runtime, pad } = createHarness();
+    const launch = vi.fn();
+    const filter = vi.fn();
+    runtime.registerScope({ launch, filter });
+    runtime.poll(0);
+
+    // Simulate a stuck ghost button (VIEW=8) across keyboard takeover
+    setButton(pad, 8, true);
+    runtime.poll(10);
+    runtime.takeOverWithKeyboard();
+
+    // Stuck button 8 stays suppressed, but pressing A (button 0) must still work immediately
+    setButton(pad, 0, true);
+    runtime.poll(20);
+    expect(launch).toHaveBeenCalledOnce();
+    expect(filter).toHaveBeenCalledOnce(); // did not replay stuck button 8
+  });
 });

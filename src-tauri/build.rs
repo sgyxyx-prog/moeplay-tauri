@@ -28,6 +28,7 @@ const COMMANDS: &[&str] = &[
     "windows_keyboard_status",
     "windows_keyboard_settings",
     "windows_activate_game",
+    "windows_gamepad_state",
     "add_game_alias",
     "add_game_backup",
     "add_game_by_dialog",

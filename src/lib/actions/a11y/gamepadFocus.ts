@@ -12,6 +12,12 @@ import {
   type GamepadRemap,
 } from "../../platform/gamepadRemap";
 import { gamepadTuning, getGamepadTuningRevision } from "../../platform/gamepadTuning.svelte";
+import {
+  getCombinedGamepads,
+  isNativeAppFocused,
+  startNativeGamepadBridge,
+  subscribeNativeGamepads,
+} from "./nativeGamepad";
 
 export type GamepadDirection = "up" | "down" | "left" | "right";
 export type GamepadInputMode = "gamepad" | "keyboard";
@@ -48,6 +54,10 @@ export interface GamepadRuntimeEnvironment {
   clock: GamepadClock;
   connectionEvents?: Pick<EventTarget, "addEventListener" | "removeEventListener">;
   keyboardEvents?: Pick<EventTarget, "addEventListener" | "removeEventListener">;
+  focusEvents?: Pick<EventTarget, "addEventListener" | "removeEventListener">;
+  visibilityEvents?: Pick<EventTarget, "addEventListener" | "removeEventListener">;
+  nativeEvents?: (listener: () => void) => () => void;
+  discoveryIntervalMs?: number;
   hasFocus?: () => boolean;
 }
 
@@ -164,13 +174,37 @@ function analogPressed(value: number, baseline: number, held: boolean): boolean 
   return held ? value >= release : value >= press;
 }
 
+/**
+ * Decode standard 8-way HID HAT switch on `axes[9]` for non-standard mappings
+ * (DirectInput / Bluetooth Switch / DualSense / 3rd-party HID on Windows).
+ * Exact 8-way Chromium steps: -1, -5/7, -3/7, -1/7, +1/7, +3/7, +5/7, +1;
+ * resting value is > 1.2 (typically 3.28571). Narrow windows keep `0.0` neutral.
+ */
+function decodeHatAxis(raw: number): Record<GamepadDirection, boolean> {
+  const none: Record<GamepadDirection, boolean> = { up: false, down: false, left: false, right: false };
+  if (!Number.isFinite(raw) || raw < -1.05 || raw > 1.05) return none;
+  if (raw <= -0.91) return { up: true, down: false, left: false, right: false };
+  if (raw >= -0.80 && raw <= -0.62) return { up: true, down: false, left: false, right: true };
+  if (raw >= -0.52 && raw <= -0.34) return { up: false, down: false, left: false, right: true };
+  if (raw >= -0.23 && raw <= -0.05) return { up: false, down: true, left: false, right: true };
+  if (raw >= 0.05 && raw <= 0.23) return { up: false, down: true, left: false, right: false };
+  if (raw >= 0.34 && raw <= 0.52) return { up: false, down: true, left: true, right: false };
+  if (raw >= 0.62 && raw <= 0.80) return { up: false, down: false, left: true, right: false };
+  if (raw >= 0.91) return { up: true, down: false, left: true, right: false };
+  return none;
+}
+
 function defaultEnvironment(): GamepadRuntimeEnvironment | null {
   if (typeof navigator === "undefined" || typeof navigator.getGamepads !== "function") return null;
   if (typeof requestAnimationFrame !== "function" || typeof cancelAnimationFrame !== "function") return null;
 
+  startNativeGamepadBridge();
   const eventTarget = typeof window !== "undefined" ? window : undefined;
+  const docTarget = typeof document !== "undefined" ? document : undefined;
   return {
-    navigator: navigator as unknown as GamepadNavigatorLike,
+    navigator: {
+      getGamepads: () => getCombinedGamepads(),
+    },
     clock: {
       now: () => (typeof performance !== "undefined" ? performance.now() : Date.now()),
       requestFrame: (callback) => requestAnimationFrame(callback),
@@ -178,7 +212,17 @@ function defaultEnvironment(): GamepadRuntimeEnvironment | null {
     },
     connectionEvents: eventTarget,
     keyboardEvents: eventTarget,
-    hasFocus: () => typeof document === "undefined" || typeof document.hasFocus !== "function" || document.hasFocus(),
+    focusEvents: eventTarget,
+    visibilityEvents: docTarget,
+    nativeEvents: subscribeNativeGamepads,
+    discoveryIntervalMs: 500,
+    hasFocus: () => {
+      if (typeof document !== "undefined" && document.hidden) return false;
+      const nativeFocused = isNativeAppFocused();
+      if (nativeFocused === true) return true;
+      if (typeof document === "undefined" || typeof document.hasFocus !== "function") return true;
+      return document.hasFocus();
+    },
   };
 }
 
@@ -214,11 +258,13 @@ export class GamepadFocusRuntime {
   private activeScopeId: string | null = null;
   private inputMode: GamepadInputMode = "keyboard";
   private frameHandle: number | null = null;
+  private discoveryTimer: ReturnType<typeof setInterval> | null = null;
+  private unlistenNative: (() => void) | null = null;
   private running = false;
   private globallyPaused = false;
   private listenersInstalled = false;
-  private awaitingNeutralAfterKeyboard = false;
-  private awaitingNeutralAfterScopeChange = false;
+  private suppressedDirections = new Set<GamepadDirection>();
+  private suppressedButtons = new Set<number>();
   private axisStates = new Map<number, { h: -1 | 0 | 1; v: -1 | 0 | 1 }>();
   private triggerBaselines = new Map<string, number>();
   private triggerStates = new Map<string, boolean>();
@@ -226,10 +272,15 @@ export class GamepadFocusRuntime {
   private sequence = 0;
 
   private readonly onConnected = () => this.ensureLoop();
+  private readonly onFocusOrVisibility = () => {
+    if (typeof document !== "undefined" && document.hidden) return;
+    this.ensureLoop();
+  };
   private readonly onDisconnected = () => {
     if (!this.findPad()) {
       this.stopLoop();
       this.resetInputState();
+      this.ensureDiscoveryProbe();
     }
   };
   private readonly onKeyboardInput = (event: Event) => {
@@ -306,7 +357,7 @@ export class GamepadFocusRuntime {
         entry.paused = false;
         entry.order = ++this.order;
         this.onScopeTopologyChanged();
-        this.awaitingNeutralAfterScopeChange = true;
+        this.captureCurrentHeldInputs();
         this.ensureLoop();
       },
       activate: () => mutate(() => { entry.order = ++this.order; }),
@@ -323,6 +374,7 @@ export class GamepadFocusRuntime {
         this.onScopeTopologyChanged();
         if (this.scopes.length === 0) {
           this.stopLoop();
+          this.stopDiscoveryProbe();
           this.removeListeners();
         } else {
           this.ensureLoop();
@@ -351,7 +403,9 @@ export class GamepadFocusRuntime {
 
   /** 当前已连接手柄的 id / 槽位 / 最终布局（供提示条与设置页展示、诊断识别结果） */
   getConnectedPads(): { id: string; index: number; layout: GamepadLayout }[] {
-    return this.findPads().map((pad) => ({
+    const pads = this.findPads();
+    if (pads.length > 0) this.ensureLoop();
+    return pads.map((pad) => ({
       id: pad.id ?? "",
       index: typeof pad.index === "number" ? pad.index : 0,
       layout: this.faceLayoutFor(pad),
@@ -369,13 +423,14 @@ export class GamepadFocusRuntime {
     this.globallyPaused = true;
     this.resetInputState();
     this.stopLoop();
+    this.stopDiscoveryProbe();
   }
 
   resume(): void {
     if (!this.globallyPaused) return;
     this.globallyPaused = false;
     this.onScopeTopologyChanged();
-    this.awaitingNeutralAfterScopeChange = true;
+    this.captureCurrentHeldInputs();
     this.ensureLoop();
   }
 
@@ -385,8 +440,7 @@ export class GamepadFocusRuntime {
 
   takeOverWithKeyboard(): void {
     this.setInputMode("keyboard");
-    const pads = this.findPads();
-    this.awaitingNeutralAfterKeyboard = pads.length > 0 ? !this.sampleIsNeutral(this.readSample(pads)) : false;
+    this.captureCurrentHeldInputs();
     this.resetInputState();
   }
 
@@ -418,37 +472,21 @@ export class GamepadFocusRuntime {
       return;
     }
 
-    if (this.awaitingNeutralAfterScopeChange) {
-      if (!this.sampleIsNeutral(sample)) {
-        this.syncInputState(sample, now);
-        return;
-      }
-      this.awaitingNeutralAfterScopeChange = false;
-      this.resetInputState();
-      return;
-    }
-
-    if (this.awaitingNeutralAfterKeyboard) {
-      if (!this.sampleIsNeutral(sample)) {
-        this.syncInputState(sample, now);
-        return;
-      }
-      this.awaitingNeutralAfterKeyboard = false;
-      this.resetInputState();
-      return;
-    }
-
-    const directionInput = this.dispatchDirections(scope, sample.directions, now);
-    const buttonInput = this.dispatchButtons(scope, sample.buttons);
+    const filteredSample = this.filterSuppressedInputs(sample);
+    const directionInput = this.dispatchDirections(scope, filteredSample.directions, now);
+    const buttonInput = this.dispatchButtons(scope, filteredSample.buttons);
     if (directionInput || buttonInput) this.setInputMode("gamepad");
   }
 
   destroy(): void {
     this.scopes.splice(0);
     this.stopLoop();
+    this.stopDiscoveryProbe();
     this.removeListeners();
     this.modeListeners.clear();
     this.activeScopeId = null;
+    this.suppressedDirections.clear();
+    this.suppressedButtons.clear();
     this.resetInputState();
   }
 
@@ -457,6 +495,11 @@ export class GamepadFocusRuntime {
     this.environment.connectionEvents?.addEventListener("gamepadconnected", this.onConnected);
     this.environment.connectionEvents?.addEventListener("gamepaddisconnected", this.onDisconnected);
     this.environment.keyboardEvents?.addEventListener("keydown", this.onKeyboardInput);
+    this.environment.focusEvents?.addEventListener("focus", this.onFocusOrVisibility);
+    this.environment.visibilityEvents?.addEventListener("visibilitychange", this.onFocusOrVisibility);
+    if (this.environment.nativeEvents) {
+      this.unlistenNative = this.environment.nativeEvents(this.onConnected);
+    }
     this.listenersInstalled = true;
   }
 
@@ -465,11 +508,47 @@ export class GamepadFocusRuntime {
     this.environment.connectionEvents?.removeEventListener("gamepadconnected", this.onConnected);
     this.environment.connectionEvents?.removeEventListener("gamepaddisconnected", this.onDisconnected);
     this.environment.keyboardEvents?.removeEventListener("keydown", this.onKeyboardInput);
+    this.environment.focusEvents?.removeEventListener("focus", this.onFocusOrVisibility);
+    this.environment.visibilityEvents?.removeEventListener("visibilitychange", this.onFocusOrVisibility);
+    this.unlistenNative?.();
+    this.unlistenNative = null;
     this.listenersInstalled = false;
   }
 
+  private ensureDiscoveryProbe(): void {
+    const intervalMs = this.environment.discoveryIntervalMs;
+    if (!intervalMs || intervalMs <= 0) return;
+    if (this.running || this.globallyPaused || this.scopes.length === 0) {
+      this.stopDiscoveryProbe();
+      return;
+    }
+    if (this.discoveryTimer !== null) return;
+    this.discoveryTimer = setInterval(() => {
+      if (this.running || this.globallyPaused || this.scopes.length === 0) {
+        this.stopDiscoveryProbe();
+        return;
+      }
+      if (this.findPad()) {
+        this.stopDiscoveryProbe();
+        this.ensureLoop();
+      }
+    }, intervalMs);
+  }
+
+  private stopDiscoveryProbe(): void {
+    if (this.discoveryTimer !== null) {
+      clearInterval(this.discoveryTimer);
+      this.discoveryTimer = null;
+    }
+  }
+
   private ensureLoop(): void {
-    if (this.running || this.globallyPaused || this.scopes.length === 0 || !this.findPad()) return;
+    if (this.running || this.globallyPaused || this.scopes.length === 0) return;
+    if (!this.findPad()) {
+      this.ensureDiscoveryProbe();
+      return;
+    }
+    this.stopDiscoveryProbe();
     this.running = true;
     this.frameHandle = this.environment.clock.requestFrame(this.runFrame);
   }
@@ -483,6 +562,7 @@ export class GamepadFocusRuntime {
       this.frameHandle = this.environment.clock.requestFrame(this.runFrame);
     } else {
       this.running = false;
+      this.ensureDiscoveryProbe();
     }
   };
 
@@ -597,8 +677,20 @@ export class GamepadFocusRuntime {
     if (nextId !== this.activeScopeId) {
       const previousId = this.activeScopeId;
       this.activeScopeId = nextId;
-      this.awaitingNeutralAfterScopeChange = previousId != null && nextId != null;
+      if (previousId != null && nextId != null) {
+        this.captureCurrentHeldInputs();
+      }
       this.resetInputState();
+    }
+  }
+
+  private captureCurrentHeldInputs(): void {
+    const pads = this.findPads();
+    if (pads.length > 0) {
+      this.suppressHeldInputs(this.readSample(pads));
+    } else {
+      this.suppressedDirections.clear();
+      this.suppressedButtons.clear();
     }
   }
 
@@ -631,6 +723,14 @@ export class GamepadFocusRuntime {
       up ||= safePressed(pad.buttons, BUTTON.DPAD_UP) || v === -1;
       down ||= safePressed(pad.buttons, BUTTON.DPAD_DOWN) || v === 1;
 
+      if (pad.mapping !== "standard" && pad.axes.length >= 10) {
+        const hat = decodeHatAxis(Number(pad.axes[9]));
+        left ||= hat.left;
+        right ||= hat.right;
+        up ||= hat.up;
+        down ||= hat.down;
+      }
+
       // 面键按该手柄的布局（Xbox/任天堂）+ 按键绑定（重映射）取物理索引后合并
       const layout = this.faceLayoutFor(pad);
       for (const index of EDGE_BUTTONS) {
@@ -661,9 +761,36 @@ export class GamepadFocusRuntime {
     };
   }
 
-  private sampleIsNeutral(sample: InputSample): boolean {
-    return DIRECTIONS.every((direction) => !sample.directions[direction])
-      && EDGE_BUTTONS.every((button) => !sample.buttons.get(button));
+  private suppressHeldInputs(sample: InputSample): void {
+    this.suppressedDirections.clear();
+    this.suppressedButtons.clear();
+    for (const direction of DIRECTIONS) {
+      if (sample.directions[direction]) this.suppressedDirections.add(direction);
+    }
+    for (const button of EDGE_BUTTONS) {
+      if (sample.buttons.get(button)) this.suppressedButtons.add(button);
+    }
+  }
+
+  private filterSuppressedInputs(sample: InputSample): InputSample {
+    if (this.suppressedDirections.size === 0 && this.suppressedButtons.size === 0) return sample;
+    const directions: Record<GamepadDirection, boolean> = { ...sample.directions };
+    for (const direction of [...this.suppressedDirections]) {
+      if (!directions[direction]) {
+        this.suppressedDirections.delete(direction);
+      } else {
+        directions[direction] = false;
+      }
+    }
+    const buttons = new Map(sample.buttons);
+    for (const button of [...this.suppressedButtons]) {
+      if (!buttons.get(button)) {
+        this.suppressedButtons.delete(button);
+      } else {
+        buttons.set(button, false);
+      }
+    }
+    return { directions, buttons };
   }
 
   private syncInputState(sample: InputSample, now: number): void {

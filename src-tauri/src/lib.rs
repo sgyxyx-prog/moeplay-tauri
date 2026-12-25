@@ -55,6 +55,7 @@ pub mod task_queue;
 pub mod thumbnail;
 pub mod translator;
 pub mod utils;
+pub mod windows_gamepad;
 pub mod windows_handheld;
 
 pub mod anime_download;
@@ -346,6 +347,7 @@ pub fn run() {
         .manage(LocaleEmulatorManager::new())
         .manage(ProcessMonitor::new())
         .manage(windows_handheld::WindowsHandheldState::default())
+        .manage(windows_gamepad::WindowsGamepadState::default())
         .manage(ImportWatcher::new());
 
     builder
@@ -355,6 +357,7 @@ pub fn run() {
             windows_handheld::windows_keyboard_status,
             windows_handheld::windows_keyboard_settings,
             windows_handheld::windows_activate_game,
+            windows_gamepad::windows_gamepad_state,
             handheld_catalog::handheld_catalog_get,
             handheld_catalog::handheld_catalog_save,
             handheld_catalog::handheld_bangumi_relations,
@@ -903,6 +906,9 @@ pub fn run() {
 
             // 启动视频流代理服务器（解决 CORS / 防盗链 Referer 问题）
             video_proxy::start_proxy_server(app.handle().clone());
+
+            // 启动 Windows 原生 XInput 手柄轮询（规避 Edge WebView2 丢连接/未点击不回报问题）
+            windows_gamepad::start_gamepad_poller(app.handle().clone());
 
             // 历史数据 v2 初始化 + 自动迁移（FR-08）。
             // 数据库文件 `<app_data_dir>/moeplay.db`；若存在 v1 `history.json`
