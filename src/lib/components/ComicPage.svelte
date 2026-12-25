@@ -49,8 +49,8 @@
       comicReaderPromise = import("./comic/ComicReader.svelte");
     }
   });
-  let sourceTabRefs: Array<HTMLButtonElement | null> = [];
-  let picacgTabRefs: Array<HTMLButtonElement | null> = [];
+  let sourceTabRefs = $state<Array<HTMLButtonElement | null>>([]);
+  let picacgTabRefs = $state<Array<HTMLButtonElement | null>>([]);
 
   async function openBreeze() {
     pageMode = "breeze";

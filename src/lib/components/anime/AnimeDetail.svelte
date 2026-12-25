@@ -16,7 +16,7 @@
     { id: 'staff', label: '制作人员' },
   ] as const;
   type DetailTab = (typeof DETAIL_TABS)[number]['id'];
-  let detailTabRefs: Array<HTMLButtonElement | null> = [];
+  let detailTabRefs = $state<Array<HTMLButtonElement | null>>([]);
 
   // ── Reactive data from store ──────────────────────────────────────────
   const subject = $derived(animeStore.detailSubject);

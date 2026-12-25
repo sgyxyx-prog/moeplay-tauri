@@ -27,7 +27,7 @@
   let scanError = $state("");
   let jellyfinBaseUrl = $state("");
   let jellyfinToken = $state("");
-  let modeTabRefs: Array<HTMLButtonElement | null> = [];
+  let modeTabRefs = $state<Array<HTMLButtonElement | null>>([]);
 
 
   function selectMode(nextMode: "local_media" | "jellyfin", index: number) {

@@ -42,8 +42,8 @@
   let episodeFilter = $state('');
   let loadingRoads = $state(false);
   let loadError = $state<string | null>(null);
-  let sourceTabRefs: Array<HTMLButtonElement | null> = [];
-  let roadTabRefs: Array<HTMLButtonElement | null> = [];
+  let sourceTabRefs = $state<Array<HTMLButtonElement | null>>([]);
+  let roadTabRefs = $state<Array<HTMLButtonElement | null>>([]);
 
   const SEASON_SUFFIX_RE = /\s*(?:第[一二三四五六七八九十\d]+[季部期]|Season\s*\d+|S\d+|Part\s*\d+).*$/i;
 

@@ -50,7 +50,7 @@
   let providerV2Active = $state(false);
   let detailReturnFocus = $state<HTMLElement | null>(null);
   let providerV2ReturnFocus = $state<HTMLElement | null>(null);
-  let mainTabRefs: Array<HTMLButtonElement | null> = [];
+  let mainTabRefs = $state<Array<HTMLButtonElement | null>>([]);
 
   const MAIN_TABS = [
     { id: "recommend", label: "推荐", icon: "star" },
