@@ -60,6 +60,12 @@
 
   const focusKey = $derived(`game-card-${game.id}`);
   const monogram = $derived((game.name?.trim()?.[0] ?? "?").toUpperCase());
+  const monogramTone = $derived.by(() => {
+    const src = `${game.id || ""}:${game.name || ""}`;
+    let h = 0;
+    for (let i = 0; i < src.length; i += 1) h = ((h << 5) - h + src.charCodeAt(i)) | 0;
+    return Math.abs(h) % 6;
+  });
   const coverSource = $derived(coverOf(game));
   const imageSource = $derived(coverSource ? (fileSrc(coverSource) ?? coverSource) : undefined);
   const completionStatus = $derived(gameCompletionStatus(game));
@@ -177,7 +183,10 @@
       </span>
     {/if}
     {#if !imageSource}
-      <span class="cover-monogram" aria-hidden="true">{monogram}</span>
+      <span class={`cover-monogram cover-monogram--tone-${monogramTone}`} aria-hidden="true">
+        <span class="cover-monogram__glyph">{monogram}</span>
+        <span class="cover-monogram__label">{year ? `${year}` : "ARCHIVE"}</span>
+      </span>
     {/if}
     {#if isNsfw && nsfwMode !== "show"}
       <span class="nsfw-shield" data-mode={nsfwMode}>NSFW</span>
@@ -486,12 +495,37 @@
     background: rgba(11, 11, 12, 0.62); color: #F0EDE6;
   }
   .cover-monogram {
-    position: absolute; inset: 0; z-index: 1; padding-bottom: 0;
-    font: 500 2.4rem/1 "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif;
-    color: var(--text-muted);
-    background: var(--bg-card);
+    position: absolute; inset: 0; z-index: 1; padding: 14px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+    font: 500 2.6rem/1 "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif;
+    color: rgba(240, 237, 230, 0.78);
+    background: linear-gradient(155deg, #21222c 0%, #14151b 65%, #0e0f14 100%);
+    box-shadow: inset 0 0 0 1px rgba(240, 237, 230, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   }
-  :global(.game-card--list) .cover-monogram { font-size: 1.4rem; }
+  .cover-monogram::before {
+    content: "";
+    position: absolute;
+    inset: 8px;
+    border: 1px solid rgba(240, 237, 230, 0.08);
+    pointer-events: none;
+  }
+  .cover-monogram__glyph { position: relative; z-index: 1; text-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); }
+  .cover-monogram__label {
+    position: absolute; bottom: 14px; left: 14px; right: 14px;
+    text-align: center;
+    font: 600 9.5px/1 var(--font-mono, monospace);
+    letter-spacing: 0.18em;
+    color: rgba(201, 184, 150, 0.62);
+  }
+  .cover-monogram--tone-0 { background: radial-gradient(circle at 26% 20%, rgba(201, 184, 150, 0.22), transparent 56%), linear-gradient(160deg, #1f1e29 0%, #121218 100%); }
+  .cover-monogram--tone-1 { background: radial-gradient(circle at 75% 22%, rgba(104, 169, 159, 0.22), transparent 56%), linear-gradient(160deg, #162225 0%, #0f1417 100%); }
+  .cover-monogram--tone-2 { background: radial-gradient(circle at 30% 24%, rgba(209, 88, 72, 0.22), transparent 58%), linear-gradient(160deg, #271a1c 0%, #141012 100%); }
+  .cover-monogram--tone-3 { background: radial-gradient(circle at 72% 24%, rgba(139, 124, 198, 0.22), transparent 58%), linear-gradient(160deg, #1c1a2a 0%, #111018 100%); }
+  .cover-monogram--tone-4 { background: radial-gradient(circle at 30% 26%, rgba(183, 136, 103, 0.24), transparent 58%), linear-gradient(160deg, #251e19 0%, #13110f 100%); }
+  .cover-monogram--tone-5 { background: radial-gradient(circle at 70% 20%, rgba(114, 146, 179, 0.22), transparent 58%), linear-gradient(160deg, #171f29 0%, #0f1318 100%); }
+  :global(.game-card--list) .cover-monogram { padding: 4px; font-size: 1.4rem; }
+  :global(.game-card--list) .cover-monogram::before,
+  :global(.game-card--list) .cover-monogram__label { display: none; }
   .nsfw-shield { position: absolute; inset: 0; z-index: 1; letter-spacing: .14em; font-size: .7rem; font-weight: 500; color: rgba(240, 237, 230, 0.8); }
   .nsfw-shield[data-mode="hide"] { background: var(--bg-card); color: var(--text-muted); }
 

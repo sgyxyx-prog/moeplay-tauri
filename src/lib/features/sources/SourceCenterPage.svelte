@@ -156,14 +156,51 @@
   .safety :global(.icon) { color: var(--accent); flex: 0 0 auto; }
   :global(.novel-sources), :global(.game-sources), :global(.source-panel-wrap) { display: grid; gap: 14px; border-radius: 3px; border-color: rgba(240, 237, 230, 0.09); background: var(--bg-surface); box-shadow: none; font-variant-numeric: tabular-nums; }
   .novel-source-grid, .game-source-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .novel-source-grid article, .game-source-grid article { min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 10px; padding: 14px; border: 1px solid rgba(240, 237, 230, 0.09); border-radius: 2px; background: var(--bg-deep, var(--bg-elev)); }
+  .novel-source-grid article, .game-source-grid article {
+    min-width: 0;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 12px;
+    padding: 15px 16px;
+    border: 1px solid rgba(240, 237, 230, 0.1);
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--bg-deep, var(--bg-elev)) 86%, transparent);
+    transition: border-color 150ms ease, background 150ms ease, transform 150ms ease;
+  }
+  .novel-source-grid article:hover, .game-source-grid article:hover {
+    border-color: color-mix(in srgb, var(--accent, #c9b896) 44%, rgba(240, 237, 230, 0.18));
+    background: color-mix(in srgb, var(--bg-hover, #1f1f24) 80%, transparent);
+    transform: translateY(-1px);
+  }
   .novel-source-grid article > :global(.icon), .game-source-grid article > :global(.icon) { color: var(--accent); margin-top: 2px; }
   .novel-source-grid article div, .game-source-grid article div { min-width: 0; display: grid; gap: 4px; }
-  .novel-source-grid strong, .game-source-grid strong { color: var(--text-primary); font-size: 13px; font-weight: 500; }
-  .novel-source-grid span, .novel-source-grid small, .game-source-grid span, .game-source-grid small { color: var(--text-muted); font-size: 11px; line-height: 1.5; }
-  .novel-source-grid b, .game-source-grid b { padding: 3px 7px; border: 1px solid rgba(129, 199, 132, 0.35); border-radius: 2px; color: var(--text-secondary); font-size: 10px; font-weight: 500; line-height: 1; white-space: nowrap; }
-  .game-source-grid b.planned { border-color: var(--accent-ring, var(--border-hover)); color: var(--accent); }
-  .game-source-grid b.reference { border-color: rgba(240, 237, 230, 0.14); color: var(--text-muted); }
+  .novel-source-grid strong, .game-source-grid strong { color: var(--text-primary); font-size: 13.5px; font-weight: 550; }
+  .novel-source-grid span, .novel-source-grid small, .game-source-grid span, .game-source-grid small { color: var(--text-muted); font-size: 11.5px; line-height: 1.5; }
+  .novel-source-grid b {
+    padding: 3px 8px;
+    border: 1px solid rgba(74, 222, 128, 0.36);
+    border-radius: 2px;
+    background: rgba(74, 222, 128, 0.1);
+    color: #86efac;
+    font-size: 10.5px;
+    font-weight: 500;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+  .game-source-grid b {
+    padding: 3px 8px;
+    border: 1px solid color-mix(in srgb, var(--accent, #c9b896) 42%, transparent);
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--accent, #c9b896) 11%, transparent);
+    color: var(--accent, #c9b896);
+    font-size: 10.5px;
+    font-weight: 500;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+  .game-source-grid b.planned { border-color: rgba(251, 191, 36, 0.35); background: rgba(251, 191, 36, 0.08); color: #fcd34d; }
+  .game-source-grid b.reference { border-color: rgba(240, 237, 230, 0.16); background: transparent; color: var(--text-muted); }
   :global(.external-import-card) { display: grid; gap: 12px; border-radius: 3px; border-color: rgba(240, 237, 230, 0.09); background: var(--bg-surface); box-shadow: none; font-variant-numeric: tabular-nums; }
   .import-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
   .import-body { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid rgba(240, 237, 230, 0.09); }

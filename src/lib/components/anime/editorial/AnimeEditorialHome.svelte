@@ -172,8 +172,13 @@
             <span class="lead-pill" class:is-accent={pill.startsWith("★")}>{pill}</span>
           {/each}
         </div>
+      {:else}
+        <div class="lead-pills">
+          <span class="lead-pill is-accent">6 个内置实测番剧源就绪</span>
+          <span class="lead-pill">cyfz / lzizy / moonci / MXdm / 7sefun / mifun</span>
+        </div>
       {/if}
-      <p class="lead-description">{currentSlide?.description ?? "等待节目数据"}</p>
+      <p class="lead-description">{currentSlide?.description ?? "可直接通过顶部搜索栏聚合检索内置番剧源，或等待 Bangumi 推荐榜单加载完成后浏览本季新番。"}</p>
       <div class="lead-actions">
         <button class="lead-action" type="button" onclick={openLead} disabled={!currentSlide}>
           <span>{currentSlide?.actionLabel ?? "查看节目"}</span>
@@ -374,7 +379,13 @@
       linear-gradient(90deg, color-mix(in srgb, var(--bg-deep, #0b0e14) 92%, transparent) 0%, color-mix(in srgb, var(--bg-deep, #0b0e14) 52%, transparent) 48%, color-mix(in srgb, var(--bg-deep, #0b0e14) 14%, transparent) 100%),
       linear-gradient(0deg, var(--bg-deep, #0b0e14) 0%, color-mix(in srgb, var(--bg-deep, #0b0e14) 30%, transparent) 52%, transparent 100%);
   }
-  .media-fallback { height: 100%; background: radial-gradient(circle at 70% 35%, color-mix(in srgb, var(--accent, #e8557f) 24%, transparent), transparent 45%), var(--bg-elev, #161b27); }
+  .media-fallback {
+    height: 100%;
+    background:
+      radial-gradient(ellipse 58% 68% at 74% 34%, color-mix(in srgb, var(--accent, #d15848) 28%, transparent), transparent 62%),
+      radial-gradient(circle at 24% 76%, rgba(208, 180, 95, 0.14), transparent 52%),
+      linear-gradient(135deg, #171412 0%, #0e0d0c 54%, #141115 100%);
+  }
 
   .hero-corner { position: absolute; z-index: 3; width: 16px; height: 16px; pointer-events: none; }
   .hero-corner.tl { top: 18px; left: 18px; border-top: 1.5px solid var(--accent, #e8557f); border-left: 1.5px solid var(--accent, #e8557f); }

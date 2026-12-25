@@ -50,7 +50,8 @@
   .brief-register { color: var(--text-muted); font-size: 11px; line-height: 1; letter-spacing: 0.1em; }
   .task-brief h2 { margin: 10px 0 14px; color: var(--text-primary); font: 600 clamp(1.2rem, 1.8vw, 1.5rem)/1.2 var(--font-display, "Shippori Mincho", "Noto Serif SC", Georgia, serif); letter-spacing: -0.02em; }
   .brief-list { display: grid; border-top: 1px solid rgba(240, 237, 230, 0.09); }
-  .brief-list div { display: grid; gap: 3px; padding: 12px 0; border-bottom: 1px solid rgba(240, 237, 230, 0.09); }
+  .brief-list div { display: grid; gap: 3px; padding: 12px 6px; border-bottom: 1px solid rgba(240, 237, 230, 0.09); transition: background 140ms ease, padding-left 140ms ease; }
+  .brief-list div:hover { background: color-mix(in srgb, var(--accent, #c9b896) 7%, transparent); padding-left: 10px; }
   .brief-list strong { color: var(--text-primary); font-size: 13px; font-weight: 500; }
   .brief-list small { color: var(--text-muted); font-size: 11px; line-height: 1.5; }
   .task-brief > p { margin: 14px 0 0; color: var(--text-muted); font-size: 11px; line-height: 1.65; }

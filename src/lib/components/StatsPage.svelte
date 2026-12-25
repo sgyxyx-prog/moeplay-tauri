@@ -3,6 +3,7 @@
   import { gsap } from "gsap";
   import type { ChartData, ChartOptions } from "chart.js";
   import { gameStore } from "../stores/games.svelte";
+  import { coverOf, gameCompletionStatus, gameTotalSeconds, tagsOf } from "../utils/game";
   import {
     getDashboardData,
     toCollectionCountItems,
@@ -174,13 +175,57 @@
     loading ? "loading" : error ? "error" : data ? "ready" : "empty",
   );
 
+  function buildLocalDashboardFallback(): DashboardData | null {
+    const games = gameStore.allGames;
+    if (!games.length) return null;
+    const total = games.length;
+    const installed = gameStore.installedGames.length;
+    const statusMap = new Map<string, number>();
+    const tagMap = new Map<string, number>();
+    let completed = 0;
+    let totalSec = 0;
+    let withMeta = 0;
+    for (const g of games) {
+      const st = gameCompletionStatus(g) || "not_started";
+      statusMap.set(st, (statusMap.get(st) ?? 0) + 1);
+      if (st === "completed") completed += 1;
+      totalSec += gameTotalSeconds(g);
+      if (coverOf(g) || tagsOf(g).length > 0) withMeta += 1;
+      for (const tag of tagsOf(g)) {
+        const clean = tag.trim();
+        if (clean) tagMap.set(clean, (tagMap.get(clean) ?? 0) + 1);
+      }
+    }
+    const topTags = [...tagMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
+    return {
+      total_games: total,
+      installed_games: installed,
+      completed_games: completed,
+      playtime_hours: Math.round((totalSec / 3600) * 10) / 10,
+      completion_rate: total > 0 ? Math.round((completed / total) * 1000) / 10 : 0,
+      scrape_coverage: total > 0 ? Math.round((withMeta / total) * 1000) / 10 : 0,
+      disk_usage_gb: 0,
+      recent_games: games.slice(0, 6).map((g) => g.name),
+      top_tags: topTags,
+      completion_distribution: [...statusMap.entries()],
+      monthly_heatmap: [],
+      collections: [],
+    };
+  }
+
   async function loadDashboard() {
     loading = true;
     error = null;
     try {
       data = await getDashboardData();
     } catch (e) {
-      error = String(e);
+      const fallback = buildLocalDashboardFallback();
+      if (fallback) {
+        data = fallback;
+        error = null;
+      } else {
+        error = String(e);
+      }
     } finally {
       loading = false;
     }

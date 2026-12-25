@@ -129,14 +129,41 @@
 
 <style>
   .archive { --archive-paper:var(--text-primary); --archive-muted:var(--text-muted); --archive-line:var(--border); --archive-accent:var(--accent); color:var(--archive-paper); background:var(--bg-deep); font-family:var(--v2-font-body,var(--font-ui)); }
-  .archive-cover { position:relative; min-height:min(540px,calc(100dvh - 120px)); display:grid; grid-template-columns:minmax(0,1.15fr) minmax(18rem,.85fr); grid-template-rows:auto 1fr; gap:clamp(2rem,4vw,4.5rem); padding:clamp(28px,4vw,56px); border-bottom:1px solid var(--archive-line); }
-  .cover-register { grid-column:1/-1; display:flex; justify-content:space-between; color:var(--archive-muted); font:400 12px/1.2 var(--v2-font-body,var(--font-ui)); letter-spacing:.04em; }
+  .archive-cover {
+    position:relative;
+    min-height:min(540px,calc(100dvh - 120px));
+    display:grid;
+    grid-template-columns:minmax(0,1.15fr) minmax(18rem,.85fr);
+    grid-template-rows:auto 1fr;
+    gap:clamp(2rem,4vw,4.5rem);
+    padding:clamp(28px,4vw,56px);
+    border-bottom:1px solid var(--archive-line);
+    background:
+      radial-gradient(ellipse 56% 64% at 18% 82%, color-mix(in srgb, var(--archive-accent) 12%, transparent), transparent 68%),
+      radial-gradient(circle at 84% 20%, rgba(125, 154, 145, 0.09), transparent 52%),
+      var(--bg-deep);
+  }
+  .cover-register { grid-column:1/-1; display:flex; justify-content:space-between; color:var(--archive-muted); font:500 11.5px/1.2 var(--font-mono, var(--v2-font-body,var(--font-ui))); letter-spacing:.12em; text-transform:uppercase; }
   .cover-title { align-self:end; }
-  .cover-title p { max-width:28rem; margin:0 0 1.25rem; color:var(--archive-muted); font-size:13.5px; line-height:1.6; letter-spacing:.02em; }
+  .cover-title p { max-width:28rem; margin:0 0 1.25rem; color:var(--text-secondary); font-size:13.5px; line-height:1.6; letter-spacing:.02em; }
   .cover-title h1 { margin:0; display:grid; gap:.04em; font-family:var(--v2-font-heading,"Shippori Mincho","Noto Serif SC","Songti SC",Georgia,serif); font-size:clamp(3.2rem,7.2vw,6.8rem); line-height:.92; letter-spacing:-.025em; font-weight:500; color:var(--archive-paper); }
-  .cover-title h1 span:last-child { color:var(--text-secondary); }
-  .cover-stats { align-self:end; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 28px; border-top:1px solid var(--archive-line); }
-  .cover-stats article { min-height:7.5rem; padding:18px 0; border-bottom:1px solid var(--archive-line); }
+  .cover-title h1 span:last-child { color:color-mix(in srgb, var(--archive-accent) 78%, var(--text-secondary)); }
+  .cover-stats { align-self:end; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; border-top:0; }
+  .cover-stats article {
+    position:relative;
+    min-height:7.2rem;
+    padding:18px 20px;
+    border:1px solid var(--archive-line);
+    border-radius:var(--v2-radius-card, 3px);
+    background:color-mix(in srgb, var(--bg-card, #161619) 62%, transparent);
+    transition:border-color 160ms ease, background 160ms ease;
+  }
+  .cover-stats article:first-child {
+    grid-column:1 / -1;
+    border-color:color-mix(in srgb, var(--archive-accent) 36%, var(--archive-line));
+    background:linear-gradient(135deg, color-mix(in srgb, var(--archive-accent) 10%, var(--bg-card, #161619)), color-mix(in srgb, var(--bg-card, #161619) 70%, transparent));
+  }
+  .cover-stats article:hover { border-color:var(--border-hover, var(--archive-line)); }
   .cover-stats span { color:var(--archive-muted); font:400 12px/1.2 var(--v2-font-body,var(--font-ui)); }
   .cover-stats strong { display:block; margin-top:12px; font-family:var(--v2-font-heading,"Shippori Mincho","Noto Serif SC","Songti SC",Georgia,serif); font-size:clamp(1.8rem,3vw,2.8rem); font-weight:500; font-variant-numeric:tabular-nums; line-height:1.05; letter-spacing:-.02em; color:var(--archive-paper); }
   .cover-stats p { margin:8px 0 0; color:var(--archive-muted); font-size:12px; line-height:1.4; }

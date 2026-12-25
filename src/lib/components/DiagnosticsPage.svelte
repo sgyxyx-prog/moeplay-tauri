@@ -24,18 +24,21 @@
   // 导出失败与页级加载错误分离：原实现共用 error，report 就绪后导出失败会被吞掉。
   let exportError = $state<string | null>(null);
 
-  // 三态统一：加载 / 错误 / 就绪收敛到 StateBoundary。
+  // 三态统一：加载 / 错误 / 空 / 就绪收敛到 StateBoundary。
   const viewState = $derived<ViewState>(
-    !report && error ? "error" : !report ? "loading" : "ready",
+    loading ? "loading" : error ? "error" : report ? "ready" : "empty",
   );
 
   async function load() {
     loading = true;
     error = null;
     try {
-      report = await runDiagnostics();
-      perf = await getPerformanceSnapshot();
-      migrations = await getMigrationStatus();
+      const nextReport = await runDiagnostics();
+      report = nextReport && typeof nextReport === "object" ? nextReport : null;
+      const nextPerf = await getPerformanceSnapshot();
+      perf = nextPerf && typeof nextPerf === "object" ? nextPerf : null;
+      const nextMigrations = await getMigrationStatus();
+      migrations = Array.isArray(nextMigrations) ? nextMigrations : [];
     } catch (e) {
       error = String(e);
     } finally {
@@ -84,8 +87,8 @@
         state={viewState}
         onRetry={load}
         retryLabel={i18n.t("button.retry")}
-        title={i18n.t("diagnostics.error_title")}
-        description={error ?? undefined}
+        title={viewState === "error" ? i18n.t("diagnostics.error_title") : "暂无原生诊断数据"}
+        description={viewState === "error" ? (error ?? undefined) : "当前预览环境未连接 Tauri 原生服务；在桌面应用中打开即可查看系统信息、迁移状态与缓存占用。"}
         loadingRows={4}
       >
         {#if report}

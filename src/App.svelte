@@ -110,6 +110,19 @@
   });
 
   const TOOL_VIEWS = new Set(TOOL_ITEMS.map(item => item.view));
+  const TOOL_SUBTITLES: Record<string, string> = {
+    continue: "续玩与统一媒体时间线",
+    discovery: "跨源搜索、推荐与合集",
+    scraper: "多站点补齐封面与资料",
+    tasks: "下载、同步与后台队列",
+    sources: "内置源状态与健康度",
+    downloads: "断点续传与离线资源",
+    backup: "本地快照与云端存档",
+    stats: "时长趋势与完成分布",
+    "steam-import": "导入 Steam / 本地库",
+    emulator: "扫描掌机与模拟器 ROM",
+    diagnostics: "环境自检与脱敏日志",
+  };
   const isToolView = $derived(TOOL_VIEWS.has(uiStore.currentView));
 
   function appWindow() {
@@ -851,8 +864,11 @@
             aria-current={uiStore.currentView === tool.view ? "page" : undefined}
             onclick={() => pickTool(tool.view)}
           >
-            <span class="tool-icon tool-icon--{tool.group}"><Icon name={tool.icon} size={22} /></span>
-            <span class="tool-label">{tool.label}</span>
+            <span class="tool-icon tool-icon--{tool.group}"><Icon name={tool.icon} size={20} /></span>
+            <span class="tool-copy">
+              <span class="tool-label">{tool.label}</span>
+              {#if TOOL_SUBTITLES[tool.view]}<small class="tool-sub">{TOOL_SUBTITLES[tool.view]}</small>{/if}
+            </span>
           </button>
         {/each}
       </div>
@@ -942,12 +958,14 @@
   .main-content { grid-column: 1; grid-row: 2; min-width: 0; min-height: 0; max-width: 100%; position: relative; z-index: 1; overflow: hidden; isolation: isolate; }
   .view-wrapper { position: absolute; inset: 0; display: flex; min-width: 0; min-height: 0; max-width: 100%; flex-direction: column; overflow: hidden; outline: none; z-index: 1; }
 
-  .tools-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--c-line, var(--border)); border-left: 1px solid var(--c-line, var(--border)); }
-  .tool-cell { min-height: 94px; display: grid; grid-template-columns: 34px 1fr; align-items: center; gap: 12px; padding: 14px 16px; border: 0; border-right: 1px solid var(--c-line, var(--border)); border-bottom: 1px solid var(--c-line, var(--border)); border-radius: 0; background: transparent; color: var(--c-muted, var(--text-secondary)); text-align: left; cursor: pointer; transition: color 160ms ease, background 160ms ease; }
-  .tool-cell:hover, .tool-cell.active { color: var(--c-paper, var(--text-primary)); background: rgba(238,234,224,.04); }
+  .tools-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 14px; }
+  .tool-cell { min-height: 76px; display: grid; grid-template-columns: 38px minmax(0, 1fr); align-items: center; gap: 12px; padding: 14px 16px; border: 1px solid var(--c-line, var(--border)); border-radius: 3px; background: color-mix(in srgb, var(--bg-card, var(--c-surface-2)) 78%, transparent); color: var(--c-muted, var(--text-secondary)); text-align: left; cursor: pointer; transition: color 160ms ease, background 160ms ease, border-color 160ms ease, transform 160ms ease; }
+  .tool-cell:hover, .tool-cell.active { color: var(--c-paper, var(--text-primary)); background: color-mix(in srgb, var(--bg-hover, var(--c-surface-3)) 92%, transparent); }
   .tool-cell.active { box-shadow: inset 2px 0 var(--c-accent, var(--accent)); }
-  .tool-icon { width: 34px; height: 34px; display: grid; place-items: center; border: 1px solid var(--c-line, var(--border)); border-radius: 0; }
-  .tool-label { font: 650 12px/1 var(--font-ui); letter-spacing: .08em; }
+  .tool-icon { width: 38px; height: 38px; display: grid; place-items: center; border: 1px solid var(--c-line, var(--border)); border-radius: 3px; }
+  .tool-copy { display: grid; gap: 4px; min-width: 0; }
+  .tool-label { font: 600 13px/1.15 var(--font-ui); letter-spacing: .04em; color: var(--text-primary); }
+  .tool-sub { font: 400 11px/1.25 var(--font-ui); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tool-cell:focus-visible { outline: 1px solid var(--c-paper, white); outline-offset: -3px; }
 
   @media (orientation: landscape) and (max-height: 600px) {
