@@ -212,11 +212,13 @@ impl Default for ExtensionIndexService {
 }
 impl ExtensionIndexService {
     pub fn new(cache_dir: PathBuf) -> Self {
-        let client = reqwest::Client::builder()
-            .timeout(StdDuration::from_secs(15))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .expect("valid extension-index client");
+        let client = crate::http_client::apply_global_proxy(
+            reqwest::Client::builder()
+                .timeout(StdDuration::from_secs(15))
+                .redirect(reqwest::redirect::Policy::none()),
+        )
+        .build()
+        .expect("valid extension-index client");
         Self { cache_dir, client }
     }
     pub fn validate_endpoint(&self, endpoint: &str) -> Result<String, ExtensionIndexError> {

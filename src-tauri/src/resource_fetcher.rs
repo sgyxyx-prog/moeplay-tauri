@@ -21,10 +21,11 @@ pub async fn fetch_kungal_resources(game_id: &str) -> Result<Vec<ResourceLink>, 
         "https://www.kungal.com/api/galgame/detail?galgameId={}",
         game_id
     );
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = crate::http_client::apply_global_proxy(
+        reqwest::Client::builder().timeout(std::time::Duration::from_secs(15)),
+    )
+    .build()
+    .map_err(|e| e.to_string())?;
 
     let resp = client
         .get(&detail_url)

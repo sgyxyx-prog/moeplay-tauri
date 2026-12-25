@@ -1,18 +1,28 @@
 use serde_json::Value;
 
+fn is_baozi_host(host: Option<&str>) -> bool {
+    matches!(
+        host,
+        Some("cn.baozimhcn.com")
+            | Some("cn.dzmanga.com")
+            | Some("www.twmanga.com")
+            | Some("tw.twmanga.com")
+            | Some("www.czmanga.com")
+            | Some("cn.czmanga.com")
+    )
+}
+
 fn is_allowed_manga_url(url: &str) -> bool {
     match url::Url::parse(url) {
         Ok(parsed) => {
             parsed.scheme() == "https"
-                && matches!(
+                && (matches!(
                     parsed.host_str(),
                     Some("api.mangadex.org")
                         | Some("uploads.mangadex.org")
                         | Some("www.dm5.com")
                         | Some("www.1kkk.com")
-                        | Some("cn.baozimhcn.com")
-                        | Some("cn.dzmanga.com")
-                )
+                ) || is_baozi_host(parsed.host_str()))
         }
         Err(_) => false,
     }
@@ -53,17 +63,18 @@ pub async fn manga_fetch_text(url: String) -> Result<String, String> {
     }
 
     let parsed = url::Url::parse(&url).map_err(|e| format!("漫画源地址解析失败: {e}"))?;
-    let is_baozi = matches!(
-        parsed.host_str(),
-        Some("cn.baozimhcn.com") | Some("cn.dzmanga.com")
-    );
+    let is_baozi = is_baozi_host(parsed.host_str());
+    let baozi_referer = parsed
+        .host_str()
+        .map(|h| format!("https://{h}/"))
+        .unwrap_or_else(|| "https://www.twmanga.com/".to_string());
     let user_agent = if is_baozi {
         crate::http_client::browser_user_agent()
     } else {
         crate::http_client::app_user_agent_with_context("manga")
     };
     let client = crate::http_client::build_reqwest_client(20, user_agent);
-    let attempts = if is_baozi { 3 } else { 1 };
+    let attempts = if is_baozi { 2 } else { 1 };
     let mut last_error = String::new();
 
     for attempt in 0..attempts {
@@ -72,7 +83,7 @@ pub async fn manga_fetch_text(url: String) -> Result<String, String> {
             "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         );
         if is_baozi {
-            request = request.header(reqwest::header::REFERER, "https://cn.baozimhcn.com/");
+            request = request.header(reqwest::header::REFERER, &baozi_referer);
         }
         match request.send().await {
             Ok(response) => {
@@ -117,6 +128,12 @@ mod tests {
         ));
         assert!(is_allowed_manga_url(
             "https://cn.dzmanga.com/comic/chapter/id/0_1_1.html"
+        ));
+        assert!(is_allowed_manga_url(
+            "https://www.twmanga.com/search?q=onepiece"
+        ));
+        assert!(is_allowed_manga_url(
+            "https://www.czmanga.com/search?q=onepiece"
         ));
         assert!(!is_allowed_manga_url("http://api.mangadex.org/manga"));
         assert!(!is_allowed_manga_url("https://evil.example/manga"));

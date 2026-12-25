@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rquickjs::Function;
@@ -29,20 +29,23 @@ const WORKER_IDLE_TTL: Duration = Duration::from_secs(600);
 const WORKER_CALL_TIMEOUT: Duration = Duration::from_secs(45);
 const MAX_SLEEP_MS: u64 = 5_000;
 
-fn shared_http_client() -> &'static reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .user_agent(concat!(
-                "MoeGame/",
-                env!("CARGO_PKG_VERSION"),
-                " Breeze-compatible"
-            ))
-            .timeout(Duration::from_secs(45))
-            .pool_max_idle_per_host(8)
+fn shared_http_client() -> reqwest::Client {
+    static CLIENT: crate::http_client::ProxyAwareClient =
+        crate::http_client::ProxyAwareClient::new(|| {
+            crate::http_client::apply_global_proxy(
+                reqwest::Client::builder()
+                    .user_agent(concat!(
+                        "MoeGame/",
+                        env!("CARGO_PKG_VERSION"),
+                        " Breeze-compatible"
+                    ))
+                    .timeout(Duration::from_secs(45))
+                    .pool_max_idle_per_host(8),
+            )
             .build()
             .unwrap_or_default()
-    })
+        });
+    CLIENT.get()
 }
 
 fn breeze_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {

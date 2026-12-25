@@ -232,7 +232,7 @@ const COLLECT_KEY = "anime-collect";
 
 /** 内置番剧源名（与后端 anime::BUILTIN_RULE_NAMES 保持一致）。
  *  内置源由后端注入且不可删除，前端据此隐藏删除按钮并打「内置」徽标。 */
-export const BUILTIN_RULE_NAMES = ["AGE", "MXdm", "gugu3", "xfdmneo"];
+export const BUILTIN_RULE_NAMES = ["cyfz", "lzizy", "moonci", "MXdm", "7sefun", "mifun"];
 const BANGUMI_TOKEN_KEY = "bangumi-token";
 const BANGUMI_USERNAME_KEY = "bangumi-username";
 const BANGUMI_SYNC_PRIORITY_KEY = "bangumi-sync-priority"; // 0=localFirst, 1=bangumiFirst
