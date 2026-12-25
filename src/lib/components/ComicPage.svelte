@@ -636,7 +636,10 @@
     min-height: 0;
     overflow: hidden;
     color: var(--text-primary, var(--v2-color-text));
-    background: var(--bg-deep, var(--v2-color-canvas));
+    background-color: var(--bg-deep, var(--v2-color-canvas));
+    background-image:
+      radial-gradient(circle at 84% -8%, color-mix(in srgb, var(--accent, #e8557f) 14%, transparent), transparent 44%),
+      radial-gradient(circle at 12% 108%, color-mix(in srgb, var(--color-info, #60a5fa) 8%, transparent), transparent 40%);
   }
   :global(.comic-v2-shell) { position: relative; z-index: 1; height: 100%; padding: 0; }
   :global(.comic-v2-shell .v2-page-shell__inner) { display: flex; min-height: 100%; max-width: none; padding: 0; flex-direction: column; }

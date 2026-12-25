@@ -982,12 +982,12 @@ export const animeStore = {
     // including failed validation, so startup never retries or leaves a secret behind.
     const legacyToken = readLegacyBangumiToken();
     try {
-      const status = await invokeCmd<BangumiConnectionStatus>(
+      const status = await invokeCmd<BangumiConnectionStatus | null>(
         "anime_bangumi_get_username",
         { token: legacyToken || null },
       );
-      _bangumiConfigured = status.configured;
-      _bangumiUsername = status.username;
+      _bangumiConfigured = Boolean(status?.configured);
+      _bangumiUsername = status?.username ?? "";
       _bangumiSyncError = null;
     } catch (e) {
       _bangumiConfigured = false;
@@ -1007,8 +1007,8 @@ export const animeStore = {
     } else {
       // localStorage 为空（可能被清理）：后端磁盘持久化/内置源兜底恢复
       try {
-        const backendRules = await invokeCmd<AnimeRule[]>("anime_get_rules");
-        if (backendRules.length > 0) {
+        const backendRules = await invokeCmd<AnimeRule[] | null>("anime_get_rules");
+        if (Array.isArray(backendRules) && backendRules.length > 0) {
           _rules = backendRules;
           saveJson(RULES_KEY, _rules);
           debugLog(`[anime-init] recovered ${backendRules.length} rules from backend`);
@@ -1032,9 +1032,11 @@ export const animeStore = {
         syncFailed: number;
         invalid: number;
       }>("anime_import_kazumi_rules", { force: false });
-      if (kz.imported > 0) {
-        const remote = await invokeCmd<AnimeRule[]>("anime_get_rules");
-        const kazumiRules = remote.filter((r) => r.searchURL || r.chapterRoads || r.api);
+      if (kz && kz.imported > 0) {
+        const remote = await invokeCmd<AnimeRule[] | null>("anime_get_rules");
+        const kazumiRules = Array.isArray(remote)
+          ? remote.filter((r) => r.searchURL || r.chapterRoads || r.api)
+          : [];
         let changed = false;
         for (const r of kazumiRules) {
           const idx = _rules.findIndex((x) => x.name === r.name);
@@ -1052,7 +1054,7 @@ export const animeStore = {
         debugLog(
           `[anime-init] KazumiRules 导入完成: ${kazumiRules.length} 个源 (sync=${kz.synced}, new=${kz.imported})`,
         );
-      } else if (kz.syncFailed > 0) {
+      } else if (kz && kz.syncFailed > 0) {
         console.warn("[anime-init] KazumiRules 同步失败，稍后可在规则页重试");
       }
     } catch (e) {

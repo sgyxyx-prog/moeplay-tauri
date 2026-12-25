@@ -609,7 +609,7 @@ export const i18n = {
     let text = dict[key] ?? strings.zh[key] ?? key;
     if (params) {
       for (const [k, v] of Object.entries(params)) {
-        text = text.replace(`{{k}}`, String(v));
+        text = text.replaceAll(`{${k}}`, String(v));
       }
     }
     return text;

@@ -15,13 +15,23 @@
   import { friendlyRecommendationError } from "../features/anime-home/recommendationError";
   import { platformStore } from "../platform/runtime.svelte";
   import { navigateTo } from "../stores/router.svelte";
+  import { uiStore } from "../stores/ui.svelte";
   import HandheldMediaShell from "../features/handheld/HandheldMediaShell.svelte";
   import HandheldAnimeHub from "../features/handheld/HandheldAnimeHub.svelte";
   import HandheldStatePanel from "../features/handheld/HandheldStatePanel.svelte";
   import { followingStore, type FollowingItem } from "../features/anime-home/following.svelte";
 
   let searchInput = $state("");
+  let searchInputEl = $state<HTMLInputElement | null>(null);
   let isSearching = $state(false);
+
+  $effect(() => {
+    if (uiStore.focusSearchSignal > 0 && uiStore.focusSearchScope === "anime" && searchInputEl) {
+      searchInputEl.focus({ preventScroll: true });
+      searchInputEl.select?.();
+      uiStore.consumeFocusSearchSignal();
+    }
+  });
   let importText = $state("");
   let importMsg = $state("");
   let searchFocused = $state(false);
@@ -342,6 +352,7 @@
         <label class="search-wrap" aria-label="搜索番剧">
           <Icon name="search" size={14} />
           <input
+            bind:this={searchInputEl}
             class="search-input"
             type="search"
             placeholder="搜索番剧..."

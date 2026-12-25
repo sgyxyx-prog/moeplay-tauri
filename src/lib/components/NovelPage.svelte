@@ -20,16 +20,33 @@
   import { offlineApi, type OfflineChapter } from "../api/offline";
   import HandheldMediaShell from "../features/handheld/HandheldMediaShell.svelte";
   import type { NovelReadingMode } from "../features/handheld/mediaTypes";
+  import {
+    estimateNovelReading,
+    isInNovelShelf,
+    loadNovelShelf,
+    splitNovelParagraphs,
+    toggleNovelShelf,
+    type NovelFontFamily,
+    type NovelMeasure,
+    type NovelShelfEntry,
+    type NovelTheme,
+  } from "../features/novel/novelShelf";
 
   const READER_PREFS_KEY = "moeplay-novel-reader-prefs-v1";
+  const HOT_NOVEL_KEYWORDS = ["诡秘之主", "三体", "Pride and Prejudice", "红楼梦"] as const;
 
   let searchInput = $state("");
+  let searchInputEl = $state<HTMLInputElement | null>(null);
   let readerElement = $state<HTMLElement | null>(null);
   let restoredReaderKey = $state("");
   let readerRestoreRequest = 0;
   let fontSize = $state(19);
   let lineHeight = $state(1.9);
-  let readerTheme = $state<"dark" | "paper" | "sepia">("dark");
+  let readerTheme = $state<NovelTheme>("dark");
+  let readerFont = $state<NovelFontFamily>("serif");
+  let readerMeasure = $state<NovelMeasure>("normal");
+  let readerIndent = $state(true);
+  let immersiveChrome = $state(false);
   let readingMode = $state<NovelReadingMode>("scroll");
   let selectedSource = $state<NovelSource>(novelStore.source);
   let lastChapterAttempt = $state<NovelChapter | null>(null);
@@ -38,12 +55,30 @@
   let offlineBusy = $state(false);
   let progressFrame = 0;
   let restoring = true;
+  let liveProgressPct = $state(0);
   let readerSettingsOpen = $state(false);
   let readerChaptersOpen = $state(false);
+  let desktopChaptersOpen = $state(false);
+  let drawerChapterQuery = $state("");
+  let drawerChapterReversed = $state(false);
+  let chapterQuery = $state("");
+  let chapterReversed = $state(false);
+  let shelfBooks = $state<NovelShelfEntry[]>([]);
   let preferenceBook = "";
   let chapterPositions = $state<ReadingPosition[]>(readingRepository.positions);
   let offlineChapters = $state<OfflineChapter[]>([]);
-  onMount(() => readingRepository.subscribe(() => { chapterPositions = [...readingRepository.positions]; }));
+  onMount(() => {
+    shelfBooks = loadNovelShelf();
+    return readingRepository.subscribe(() => { chapterPositions = [...readingRepository.positions]; });
+  });
+
+  $effect(() => {
+    if (uiStore.focusSearchSignal > 0 && uiStore.focusSearchScope === "novel" && searchInputEl) {
+      searchInputEl.focus({ preventScroll: true });
+      searchInputEl.select?.();
+      uiStore.consumeFocusSearchSignal();
+    }
+  });
   $effect(() => {
     if (!displayProfile.enabled || !readerChaptersOpen) return;
     let active = true;
@@ -62,7 +97,10 @@
       const saved = JSON.parse(localStorage.getItem(key) ?? localStorage.getItem(READER_PREFS_KEY) ?? "{}");
       fontSize = typeof saved.fontSize === "number" ? Math.max(15, Math.min(30, saved.fontSize)) : 19;
       lineHeight = typeof saved.lineHeight === "number" ? Math.max(1.45, Math.min(2.5, saved.lineHeight)) : 1.9;
-      readerTheme = ["dark", "paper", "sepia"].includes(saved.theme) ? saved.theme : "dark";
+      readerTheme = ["dark", "ink", "paper", "sepia"].includes(saved.theme) ? saved.theme : "dark";
+      readerFont = saved.font === "sans" ? "sans" : "serif";
+      readerMeasure = ["narrow", "normal", "wide"].includes(saved.measure) ? saved.measure : "normal";
+      readerIndent = typeof saved.indent === "boolean" ? saved.indent : true;
       readingMode = saved.readingMode === "paged" || saved.readingMode === "scroll" ? saved.readingMode : displayProfile.enabled ? "paged" : "scroll";
     } catch { readingMode = displayProfile.enabled ? "paged" : "scroll"; }
   }
@@ -93,6 +131,54 @@
       : -1,
   );
 
+  const inShelf = $derived(
+    novelStore.detail ? isInNovelShelf(shelfBooks, novelStore.detail.book) : false,
+  );
+
+  const detailHistoryEntry = $derived.by(() => {
+    const book = novelStore.detail?.book;
+    if (!book) return null;
+    return novelStore.history.find((h) => h.book.source === book.source && h.book.id === book.id) ?? null;
+  });
+
+  const detailResumeChapter = $derived.by(() => {
+    if (!novelStore.detail || !detailHistoryEntry) return undefined;
+    return novelStore.detail.chapters.find((c) => c.id === detailHistoryEntry.chapterId);
+  });
+
+  const visibleDetailChapters = $derived.by(() => {
+    const list = novelStore.detail?.chapters ?? [];
+    const indexed = list.map((chapter, originalIndex) => ({ chapter, originalIndex }));
+    const q = chapterQuery.trim().toLowerCase();
+    const filtered = q
+      ? indexed.filter(({ chapter, originalIndex }) =>
+          chapter.title.toLowerCase().includes(q) || String(originalIndex + 1).includes(q))
+      : indexed;
+    return chapterReversed ? [...filtered].reverse() : filtered;
+  });
+
+  const visibleDrawerChapters = $derived.by(() => {
+    const list = novelStore.detail?.chapters ?? [];
+    const indexed = list.map((chapter, originalIndex) => ({ chapter, originalIndex }));
+    const q = drawerChapterQuery.trim().toLowerCase();
+    const filtered = q
+      ? indexed.filter(({ chapter, originalIndex }) =>
+          chapter.title.toLowerCase().includes(q) || String(originalIndex + 1).includes(q))
+      : indexed;
+    return drawerChapterReversed ? [...filtered].reverse() : filtered;
+  });
+
+  const readerParagraphs = $derived(splitNovelParagraphs(novelStore.content?.content ?? ""));
+  const readingStats = $derived(estimateNovelReading(novelStore.content?.content ?? ""));
+  const readerMeasureWidth = $derived(
+    readerMeasure === "narrow" ? "660px" : readerMeasure === "wide" ? "1020px" : "820px",
+  );
+  const readerFontStack = $derived(
+    readerFont === "sans"
+      ? 'var(--font-ui, "Noto Sans SC", system-ui, sans-serif)'
+      : 'var(--v2-font-serif-reading, "Shippori Mincho", "Noto Serif SC", "Source Han Serif SC", "Songti SC", serif)',
+  );
+
   $effect(() => {
     const element = readerElement;
     const book = novelStore.detail?.book;
@@ -109,6 +195,7 @@
     restoring = true;
     const request = ++readerRestoreRequest;
     const saved = novelStore.progressFor(book, content.chapter.id);
+    liveProgressPct = saved;
     requestAnimationFrame(() => {
       if (request !== readerRestoreRequest || novelStore.content !== content || readerElement !== element) return;
       // Column layout can receive its final scroll width one frame after the
@@ -143,12 +230,18 @@
       const saved = JSON.parse(localStorage.getItem(READER_PREFS_KEY) ?? "{}") as {
         fontSize?: number;
         lineHeight?: number;
-        theme?: "dark" | "paper" | "sepia";
+        theme?: NovelTheme;
+        font?: NovelFontFamily;
+        measure?: NovelMeasure;
+        indent?: boolean;
         readingMode?: NovelReadingMode;
       };
       if (typeof saved.fontSize === "number") fontSize = Math.max(15, Math.min(30, saved.fontSize));
       if (typeof saved.lineHeight === "number") lineHeight = Math.max(1.45, Math.min(2.5, saved.lineHeight));
-      if (saved.theme === "dark" || saved.theme === "paper" || saved.theme === "sepia") readerTheme = saved.theme;
+      if (saved.theme === "dark" || saved.theme === "ink" || saved.theme === "paper" || saved.theme === "sepia") readerTheme = saved.theme;
+      if (saved.font === "sans" || saved.font === "serif") readerFont = saved.font;
+      if (saved.measure === "narrow" || saved.measure === "normal" || saved.measure === "wide") readerMeasure = saved.measure;
+      if (typeof saved.indent === "boolean") readerIndent = saved.indent;
       if (saved.readingMode === "paged" || saved.readingMode === "scroll") {
         readingMode = saved.readingMode;
       } else {
@@ -176,8 +269,37 @@
         moveReaderScroll(event.key === "ArrowUp" ? -1 : 1);
         return;
       }
+      if (novelStore.view === "reader") {
+        const target = event.target as HTMLElement | null;
+        const inField = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable);
+        if (!inField && (event.key === "g" || event.key === "G")) {
+          event.preventDefault();
+          desktopChaptersOpen = !desktopChaptersOpen;
+          return;
+        }
+        if (!inField && (event.key === "h" || event.key === "H")) {
+          event.preventDefault();
+          immersiveChrome = !immersiveChrome;
+          return;
+        }
+        if (!inField && event.key === "[") {
+          event.preventDefault();
+          void moveChapter(-1);
+          return;
+        }
+        if (!inField && event.key === "]") {
+          event.preventDefault();
+          void moveChapter(1);
+          return;
+        }
+      }
       if (event.key !== "Escape") return;
       if (novelStore.view === "reader") {
+        if (desktopChaptersOpen) {
+          event.stopImmediatePropagation();
+          desktopChaptersOpen = false;
+          return;
+        }
         event.stopImmediatePropagation();
         saveReaderProgress();
         novelStore.showDetail();
@@ -211,8 +333,30 @@
 
   function persistReaderPrefs() {
     if (typeof localStorage === "undefined") return;
-    localStorage.setItem(displayProfile.enabled && preferenceBook ? preferenceBook : READER_PREFS_KEY, JSON.stringify({ fontSize, lineHeight, theme: readerTheme, readingMode }));
+    localStorage.setItem(
+      displayProfile.enabled && preferenceBook ? preferenceBook : READER_PREFS_KEY,
+      JSON.stringify({ fontSize, lineHeight, theme: readerTheme, font: readerFont, measure: readerMeasure, indent: readerIndent, readingMode }),
+    );
     if (displayProfile.enabled) restoredReaderKey = "";
+  }
+
+  function handleToggleShelf() {
+    const book = novelStore.detail?.book;
+    if (!book) return;
+    const result = toggleNovelShelf(book);
+    shelfBooks = result.items;
+    uiStore.notify(result.added ? `已将《${book.title}》加入书架` : `已从书架移除《${book.title}》`, "success");
+  }
+
+  function removeShelfBook(book: NovelBook) {
+    const result = toggleNovelShelf(book);
+    shelfBooks = result.items;
+  }
+
+  function runHotSearch(keyword: string) {
+    searchInput = keyword;
+    novelStore.setSource(selectedSource);
+    void novelStore.search(keyword);
   }
 
   async function submitSearch(event?: SubmitEvent) {
@@ -294,7 +438,9 @@
       ? element.scrollWidth - element.clientWidth
       : element.scrollHeight - element.clientHeight;
     const position = readingMode === "paged" ? element.scrollLeft : element.scrollTop;
-    novelStore.setProgress(available <= 0 ? 1 : Math.min(1, Math.max(0, position / available)));
+    const pct = available <= 0 ? 1 : Math.min(1, Math.max(0, position / available));
+    liveProgressPct = pct;
+    novelStore.setProgress(pct);
   }
 
   function handleReaderScroll() {
@@ -373,7 +519,9 @@
 
   function closeNovelSurface() {
     readerChaptersOpen = false;
+    desktopChaptersOpen = false;
     readerSettingsOpen = false;
+    immersiveChrome = false;
     if (novelStore.view === "reader") {
       saveReaderProgress();
       novelStore.showDetail();
@@ -406,7 +554,7 @@
     <div class="v2-grain nv-grain" aria-hidden="true"></div>
 
     {#if novelStore.view === "reader" && novelStore.detail && novelStore.content}
-      <div class="reader-shell theme-{readerTheme}" use:mediaSurface={{ enabled: displayProfile.enabled, id: "windows-novel-reader", onBack: closeNovelSurface, handlers: {
+      <div class="reader-shell theme-{readerTheme}" class:is-immersive={immersiveChrome} use:mediaSurface={{ enabled: displayProfile.enabled, id: "windows-novel-reader", onBack: closeNovelSurface, handlers: {
         left: () => readingMode === "paged" ? moveReaderPage(-1) : moveReaderScroll(-1),
         right: () => readingMode === "paged" ? moveReaderPage(1) : moveReaderScroll(1),
         up: () => moveReaderScroll(-1), down: () => moveReaderScroll(1),
@@ -416,12 +564,18 @@
         favorite: () => { saveReaderProgress(); readerChaptersOpen = !readerChaptersOpen; readerSettingsOpen = false; },
         activate: () => { saveReaderProgress(); readerSettingsOpen = !readerSettingsOpen; readerChaptersOpen = false; },
       } }}>
+        <div class="reader-progress-hairline" aria-hidden="true">
+          <i style={`width:${Math.round(liveProgressPct * 100)}%`}></i>
+        </div>
+        {#if immersiveChrome}
+          <button type="button" class="immersive-restore-pill" onclick={() => (immersiveChrome = false)}>显示工具栏</button>
+        {/if}
         <header class="reader-toolbar">
           <button type="button" class="icon-button" data-gamepad-activate="返回目录" aria-label={i18n.t("novel.back_to_catalog")} onclick={closeNovelSurface}>
             <Icon name="arrowLeft" size={19} />
           </button>
           <div class="reader-identity">
-            <small>{sourceLabel(novelStore.detail.book.source)}</small>
+            <small>{sourceLabel(novelStore.detail.book.source)} · {readingStats.chars} 字 · 约 {readingStats.minutes} 分钟 · {Math.round(liveProgressPct * 100)}%</small>
             <strong>{novelStore.detail.book.title}</strong>
             <span>{novelStore.content.chapter.title}</span>
           </div>
@@ -434,6 +588,12 @@
           {#if !displayProfile.enabled || readerSettingsOpen}
           <div class="reader-controls" class:windows-reader-settings={displayProfile.enabled} aria-label={i18n.t("novel.controls_aria")} use:mediaSurface={{ enabled: displayProfile.enabled, id: "windows-novel-settings", menu: true, onBack: () => { readerSettingsOpen = false; } }}>
             {#if displayProfile.enabled}<button type="button" onclick={() => { readerSettingsOpen = false; }}>关闭设置</button>{/if}
+            {#if !displayProfile.enabled}
+              <button type="button" class:is-active={desktopChaptersOpen} aria-expanded={desktopChaptersOpen} onclick={() => { saveReaderProgress(); desktopChaptersOpen = !desktopChaptersOpen; }}>
+                <Icon name="list" size={14} /> 目录
+              </button>
+              <button type="button" title="沉浸模式 (H)" onclick={() => (immersiveChrome = !immersiveChrome)}>沉浸</button>
+            {/if}
             <label class="reader-mode-control">
               <span class="sr-only">阅读模式</span>
               <select aria-label="阅读模式" value={readingMode} onchange={(event) => setReadingMode((event.currentTarget as HTMLSelectElement).value as NovelReadingMode)}>
@@ -444,6 +604,16 @@
             <button type="button" aria-label={i18n.t("novel.font_decrease")} data-gamepad-activate="减小字号" disabled={fontSize <= 15} onclick={() => { fontSize -= 1; persistReaderPrefs(); }}>A−</button>
             <output aria-label={i18n.t("novel.font_size_aria")}>{fontSize}</output>
             <button type="button" aria-label={i18n.t("novel.font_increase")} data-gamepad-activate="增大字号" disabled={fontSize >= 30} onclick={() => { fontSize += 1; persistReaderPrefs(); }}>A+</button>
+            <select aria-label="阅读字体" bind:value={readerFont} onchange={persistReaderPrefs}>
+              <option value="serif">宋体</option>
+              <option value="sans">黑体</option>
+            </select>
+            <select aria-label="版心宽度" bind:value={readerMeasure} onchange={persistReaderPrefs}>
+              <option value="narrow">窄版心</option>
+              <option value="normal">适中</option>
+              <option value="wide">宽版心</option>
+            </select>
+            <button type="button" class:is-active={readerIndent} aria-pressed={readerIndent} title="首行缩进 2em" onclick={() => { readerIndent = !readerIndent; persistReaderPrefs(); }}>缩进</button>
             <label>
               <span class="sr-only">{i18n.t("novel.line_height")}</span>
               <select aria-label={i18n.t("novel.line_height_aria")} bind:value={lineHeight} onchange={persistReaderPrefs}>
@@ -456,6 +626,7 @@
               <span class="sr-only">{i18n.t("novel.theme_aria")}</span>
               <select aria-label={i18n.t("novel.theme_aria")} bind:value={readerTheme} onchange={persistReaderPrefs}>
                 <option value="dark">{i18n.t("novel.theme_dark")}</option>
+                <option value="ink">墨黑</option>
                 <option value="paper">{i18n.t("novel.theme_paper")}</option>
                 <option value="sepia">{i18n.t("novel.theme_sepia")}</option>
               </select>
@@ -463,6 +634,42 @@
           </div>
           {/if}
         </header>
+
+        {#if !displayProfile.enabled && desktopChaptersOpen}
+          <aside class="desktop-chapter-drawer" aria-label="章节目录抽屉">
+            <div class="drawer-head">
+              <div>
+                <small>CHAPTERS</small>
+                <strong>目录 ({novelStore.detail.chapters.length})</strong>
+              </div>
+              <div class="drawer-actions">
+                <button type="button" onclick={() => (drawerChapterReversed = !drawerChapterReversed)}>{drawerChapterReversed ? "倒序" : "正序"}</button>
+                <button type="button" aria-label="关闭目录" onclick={() => (desktopChaptersOpen = false)}><Icon name="x" size={14} /></button>
+              </div>
+            </div>
+            {#if novelStore.detail.chapters.length > 8}
+              <label class="drawer-search">
+                <Icon name="search" size={13} />
+                <input type="search" bind:value={drawerChapterQuery} placeholder="筛选章节…" aria-label="筛选阅读器章节" />
+              </label>
+            {/if}
+            <div class="drawer-list">
+              {#each visibleDrawerChapters as { chapter, originalIndex } (chapter.id)}
+                {@const pct = Math.round(novelStore.progressFor(novelStore.detail.book, chapter.id) * 100)}
+                <button
+                  type="button"
+                  class:is-current={chapter.id === novelStore.content.chapter.id}
+                  aria-current={chapter.id === novelStore.content.chapter.id ? "true" : undefined}
+                  onclick={() => { desktopChaptersOpen = false; void readChapter(chapter); }}
+                >
+                  <span class="d-num">{String(originalIndex + 1).padStart(3, "0")}</span>
+                  <span class="d-title">{chapter.title}</span>
+                  {#if pct > 0}<small>{pct}%</small>{/if}
+                </button>
+              {/each}
+            </div>
+          </aside>
+        {/if}
 
         {#if displayProfile.enabled && readerChaptersOpen}
           <aside class="windows-reader-chapters" aria-label="小说章节" use:mediaSurface={{ enabled: true, id: "windows-novel-chapters", menu: true, initialFocus: "[aria-current=true]", onBack: () => { readerChaptersOpen = false; } }}>
@@ -484,13 +691,21 @@
           role="region"
           aria-label="小说正文"
           tabindex="-1"
-          style={`--reader-font-size:${fontSize}px;--reader-line-height:${lineHeight}`}
+          style={`--reader-font-size:${fontSize}px;--reader-line-height:${lineHeight};--reader-measure:${readerMeasureWidth};--reader-font-family:${readerFontStack};--reader-indent:${readerIndent ? "2em" : "0"}`}
         >
           <article class="reader-article">
-            <p class="reader-kicker">{sourceLabel(novelStore.content.source)} · {chapterIndex + 1} / {novelStore.detail.chapters.length}</p>
+            <p class="reader-kicker">{sourceLabel(novelStore.content.source)} · {chapterIndex + 1} / {novelStore.detail.chapters.length} · {readingStats.chars} 字</p>
             <h1>{novelStore.content.chapter.title}</h1>
             <div class="reader-rule"></div>
-            <div class="reader-prose">{novelStore.content.content}</div>
+            <div class="reader-prose">
+              {#if readerParagraphs.length > 0}
+                {#each readerParagraphs as para, pIdx (pIdx)}
+                  <p>{para}</p>
+                {/each}
+              {:else}
+                {novelStore.content.content}
+              {/if}
+            </div>
             <footer class="chapter-navigation" data-gamepad-group>
               <button type="button" data-gamepad-activate="上一章" disabled={chapterIndex <= 0 || novelStore.loading} onclick={() => moveChapter(-1)}>
                 <Icon name="chevronLeft" size={17} /><span>{i18n.t("novel.prev_chapter")}</span>
@@ -511,6 +726,11 @@
         </header>
 
         <section class="book-hero">
+          {#if novelStore.detail.book.coverUrl}
+            <div class="book-hero-backdrop" aria-hidden="true">
+              <img src={novelStore.detail.book.coverUrl} alt="" />
+            </div>
+          {/if}
           <div class="hero-cover">
             {#if novelStore.detail.book.coverUrl}
               <img src={novelStore.detail.book.coverUrl} alt={i18n.t("novel.cover_alt", { title: novelStore.detail.book.title })} />
@@ -530,10 +750,21 @@
             </div>
             <div class="hero-actions" data-gamepad-group>
               {#if novelStore.detail.chapters[0]}
-                <button class="primary-action" type="button" data-gamepad-activate="开始阅读" disabled={novelStore.loading} onclick={() => readChapter(novelStore.detail!.chapters[0])}>
-                  <Icon name="book" size={17} />{i18n.t("novel.start_reading")}
+                <button
+                  class="primary-action"
+                  type="button"
+                  data-gamepad-activate="开始阅读"
+                  disabled={novelStore.loading}
+                  onclick={() => readChapter(detailResumeChapter ?? novelStore.detail!.chapters[0])}
+                >
+                  <Icon name="book" size={17} />
+                  {detailResumeChapter ? `继续阅读 · ${detailResumeChapter.title}` : i18n.t("novel.start_reading")}
                 </button>
               {/if}
+              <button type="button" class:in-shelf={inShelf} aria-pressed={inShelf} onclick={handleToggleShelf}>
+                <Icon name={inShelf ? "heartFill" : "heart"} size={16} />
+                {inShelf ? "已在书架" : "加入书架"}
+              </button>
               {#if novelStore.detail.book.downloadUrl}
                 <button type="button" data-gamepad-secondary-action data-gamepad-activate={i18n.t("novel.download_file", { format: novelStore.detail.book.downloadFormat ?? "FILE" })} onclick={() => downloadBook(novelStore.detail!.book)}><Icon name="download" size={17} />{i18n.t("novel.download_file", { format: novelStore.detail.book.downloadFormat ?? "FILE" })}</button>
               {/if}
@@ -553,7 +784,23 @@
         </section>
 
         <section class="catalog-section">
-          <div class="section-heading"><div><h2>{i18n.t("novel.catalog_title")}</h2></div><p>{i18n.t("novel.chapter_count", { count: novelStore.detail.chapters.length })}</p></div>
+          <div class="section-heading">
+            <div><h2>{i18n.t("novel.catalog_title")}</h2></div>
+            <div class="catalog-tools">
+              {#if novelStore.detail.chapters.length > 10}
+                <label class="chapter-filter-box">
+                  <Icon name="search" size={13} />
+                  <input type="search" bind:value={chapterQuery} placeholder="筛选章节…" aria-label="筛选详情章节" />
+                </label>
+              {/if}
+              {#if novelStore.detail.chapters.length > 1}
+                <button type="button" class="chapter-order-btn" onclick={() => (chapterReversed = !chapterReversed)}>
+                  {chapterReversed ? "倒序" : "正序"}
+                </button>
+              {/if}
+              <p>{i18n.t("novel.chapter_count", { count: novelStore.detail.chapters.length })}</p>
+            </div>
+          </div>
           {#if offlineSupportsSource(novelStore.detail.book.source).supported}
             <div class="offline-toolbar" role="group" aria-label="选择章节离线下载">
               <label><input type="number" min="0" max="99" bind:value={offlineFollowing} aria-label="后续章节数" /> 后续章</label>
@@ -565,11 +812,11 @@
             {#if novelStore.detail.chapters.length === 0}
               <div class="download-only"><Icon name="download" size={22} /><p>{i18n.t("novel.download_only")}</p></div>
             {/if}
-            {#each novelStore.detail.chapters as chapter, index (chapter.id)}
+            {#each visibleDetailChapters as { chapter, originalIndex } (chapter.id)}
               <div class="chapter-entry">
                 {#if offlineSupportsSource(novelStore.detail.book.source).supported}<input class="chapter-check" type="checkbox" checked={selectedOfflineChapterIds.has(chapter.id)} onchange={() => toggleOfflineChapter(chapter.id)} aria-label={`下载 ${chapter.title}`} />{/if}
                 <button type="button" data-gamepad-label={`阅读 ${chapter.title}`} data-gamepad-activate="开始阅读" disabled={novelStore.loading} onclick={() => readChapter(chapter)}>
-                  <span class="chapter-number">{String(index + 1).padStart(3, "0")}</span>
+                  <span class="chapter-number">{String(originalIndex + 1).padStart(3, "0")}</span>
                   <span class="chapter-title">{chapter.title}</span>
                   {#if novelStore.progressFor(novelStore.detail.book, chapter.id) > 0}
                     <span class="chapter-progress">{Math.round(novelStore.progressFor(novelStore.detail.book, chapter.id) * 100)}%</span>
@@ -595,7 +842,7 @@
         <FilterBar label={i18n.t("novel.search_aria")} class="nv-searchbar">
           <form class="novel-search" onsubmit={submitSearch}>
             <Icon name="search" size={18} />
-            <input type="search" bind:value={searchInput} placeholder={i18n.t("novel.search_placeholder")} aria-label={i18n.t("novel.search_aria")} data-search-scope="novel" data-gamepad-nav-down="#novel-source-tab-all" />
+            <input type="search" bind:this={searchInputEl} bind:value={searchInput} placeholder={i18n.t("novel.search_placeholder")} aria-label={i18n.t("novel.search_aria")} data-search-scope="novel" data-gamepad-nav-down="#novel-source-tab-all" />
             {#if novelStore.loading}
               <button type="button" class="search-cancel" onclick={() => novelStore.cancel()}>{i18n.t("button.cancel")}</button>
               <span class="search-progress" role="status">{#if novelStore.sourcesTotal > 0}{i18n.t("novel.search_progress", { done: novelStore.sourcesDone, total: novelStore.sourcesTotal })}{/if}</span>
@@ -613,8 +860,42 @@
           {/each}
         </div>
 
+        {#if !novelStore.query && novelStore.books.length === 0}
+          <div class="hot-keywords" aria-label="热门小说搜索">
+            <span>热门</span>
+            {#each HOT_NOVEL_KEYWORDS as kw (kw)}
+              <button type="button" onclick={() => runHotSearch(kw)}>{kw}</button>
+            {/each}
+          </div>
+        {/if}
+
         {#if novelStore.error}
           <div class="error-banner" role="alert"><Icon name="info" size={18} /><span>{novelStore.error}</span><button type="button" onclick={() => novelStore.search()}>{i18n.t("button.retry")}</button></div>
+        {/if}
+
+        {#if shelfBooks.length > 0 && novelStore.books.length === 0}
+          <section class="shelf-section" aria-label="我的书架">
+            <div class="section-heading"><div><h2>我的书架</h2></div><p>{shelfBooks.length} 本收藏</p></div>
+            <div class="book-grid">
+              {#each shelfBooks as entry (entry.key)}
+                <div class="shelf-card-wrap">
+                  <button type="button" class="book-card" onclick={() => novelStore.openBook(entry.book)}>
+                    <span class="card-cover">
+                      {#if entry.book.coverUrl}<img src={entry.book.coverUrl} alt="" loading="lazy" />{:else}<Icon name="collection" size={38} />{/if}
+                      <small>{sourceBadge(entry.book.source)}</small>
+                    </span>
+                    <span class="card-copy">
+                      <strong>{entry.book.title}</strong>
+                      <small>{entry.book.author ?? sourceLabel(entry.book.source)}</small>
+                    </span>
+                  </button>
+                  <button type="button" class="shelf-remove" aria-label={`移除书架《${entry.book.title}》`} onclick={() => removeShelfBook(entry.book)}>
+                    <Icon name="x" size={12} />
+                  </button>
+                </div>
+              {/each}
+            </div>
+          </section>
         {/if}
 
         {#if novelStore.history.length > 0 && novelStore.books.length === 0}
@@ -801,7 +1082,7 @@
   .source-tabs button.active {
     background: transparent;
     color: var(--text-primary);
-    border-bottom-color: var(--text-primary);
+    border-bottom-color: var(--accent, #e8557f);
     box-shadow: none;
   }
   .source-tabs button:hover { color: var(--text-primary); }
@@ -847,7 +1128,30 @@
   .history-copy small { color: var(--text-muted); font-size: 11.5px; }
   .history-percent { color: var(--text-secondary); font: 500 11.5px/1 var(--v2-font-body, var(--font-ui)); font-variant-numeric: tabular-nums; }
   .progress-track { position: absolute; left: 62px; right: 0; bottom: 10px; height: 1.5px; overflow: hidden; background: var(--border); }
-  .progress-track i { display: block; height: 100%; background: var(--text-primary); }
+  .progress-track i { display: block; height: 100%; background: var(--accent, #e8557f); }
+  .hot-keywords { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -24px 0 28px; }
+  .hot-keywords span { color: var(--text-muted); font-size: 11.5px; letter-spacing: 0.06em; }
+  .hot-keywords button {
+    padding: 4px 12px; border: 1px solid var(--border); border-radius: 999px;
+    background: transparent; color: var(--text-secondary); font-size: 12px; cursor: pointer;
+    transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+  }
+  .hot-keywords button:hover {
+    border-color: var(--accent, #e8557f);
+    background: color-mix(in srgb, var(--accent, #e8557f) 14%, transparent);
+    color: var(--text-primary);
+  }
+  .shelf-section { margin-bottom: clamp(32px, 5vw, 56px); }
+  .shelf-card-wrap { position: relative; }
+  .shelf-remove {
+    position: absolute; top: 8px; right: 8px; z-index: 2;
+    display: grid; place-items: center; width: 24px; height: 24px;
+    border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 50%;
+    background: rgba(11, 14, 20, 0.82); color: #f2f4f8; cursor: pointer;
+    opacity: 0; transition: opacity 140ms ease, background 140ms ease;
+  }
+  .shelf-card-wrap:hover .shelf-remove, .shelf-remove:focus-visible { opacity: 1; }
+  .shelf-remove:hover { background: var(--accent, #e8557f); border-color: var(--accent, #e8557f); }
 
   .book-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 32px 20px; background: transparent; border: 0; }
   .book-card {
@@ -974,8 +1278,40 @@
     transition: border-color 140ms ease, background 140ms ease;
   }
   .back-button:hover, .hero-actions button:not(.primary-action):hover { border-color: var(--border-hover); background: var(--bg-elev); }
-  .book-hero { display: grid; grid-template-columns: minmax(200px, 280px) minmax(0, 1fr); gap: clamp(28px, 5vw, 72px); padding: clamp(32px, 5vw, 64px) 0; border-bottom: 1px solid var(--border); }
-  .hero-cover { aspect-ratio: 2/3; display: grid; place-items: center; overflow: hidden; border: 0; border-radius: 2px; background: var(--bg-elev); }
+  .book-hero {
+    position: relative;
+    overflow: hidden;
+    display: grid;
+    grid-template-columns: minmax(200px, 280px) minmax(0, 1fr);
+    gap: clamp(28px, 5vw, 72px);
+    padding: clamp(32px, 5vw, 64px) clamp(18px, 3vw, 32px);
+    border-bottom: 1px solid var(--border);
+    border-left: 3px solid var(--accent, #e8557f);
+    background: var(--bg-elev);
+  }
+  .book-hero-backdrop {
+    position: absolute; inset: -30px; z-index: 0; opacity: 0.24;
+    filter: blur(36px) saturate(1.15); pointer-events: none;
+  }
+  .book-hero-backdrop img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .hero-cover, .hero-copy { position: relative; z-index: 1; }
+  .hero-cover { aspect-ratio: 2/3; display: grid; place-items: center; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 4px; background: var(--bg-elev); box-shadow: 0 18px 42px rgba(0, 0, 0, 0.42); }
+  .hero-actions button.in-shelf {
+    border-color: color-mix(in srgb, var(--accent, #e8557f) 60%, transparent);
+    background: color-mix(in srgb, var(--accent, #e8557f) 14%, transparent);
+    color: var(--accent, #e8557f);
+  }
+  .catalog-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .chapter-filter-box {
+    display: flex; align-items: center; gap: 6px; padding: 0 9px;
+    border: 1px solid var(--border); border-radius: 4px; background: var(--bg-elev); color: var(--text-muted);
+  }
+  .chapter-filter-box input { width: 140px; height: 28px; border: 0; outline: 0; background: transparent; color: var(--text-primary); font: inherit; font-size: 12px; }
+  .chapter-order-btn {
+    min-height: 30px; padding: 0 11px; border: 1px solid var(--border); border-radius: 4px;
+    background: transparent; color: var(--text-secondary); font-size: 12px; cursor: pointer;
+  }
+  .chapter-order-btn:hover { border-color: var(--accent, #e8557f); color: var(--text-primary); }
   .hero-cover img { width: 100%; height: 100%; object-fit: cover; }
   .hero-cover > span { display: grid; justify-items: center; gap: 14px; color: var(--text-muted); }
   .hero-copy { align-self: center; }
@@ -1021,9 +1357,57 @@
   .chapter-entry button { width: 100%; }
   .chapter-check { width: 15px; margin-inline: 4px; accent-color: var(--accent); }
 
-  .reader-shell { position: relative; z-index: 1; width: 100%; height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--reader-bg); color: var(--reader-text); --reader-bg: var(--bg-deep, #0b0b0c); --reader-panel: var(--bg-surface, #121214); --reader-text: #e8e3d9; --reader-muted: #8c8982; --reader-line: rgba(240,237,230,.12); --reader-accent: var(--accent, #c9b896); }
+  .reader-shell { position: relative; z-index: 1; width: 100%; height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--reader-bg); color: var(--reader-text); --reader-bg: var(--bg-deep, #0b0b0c); --reader-panel: var(--bg-surface, #121214); --reader-text: #e8e3d9; --reader-muted: #8c8982; --reader-line: rgba(240,237,230,.12); --reader-accent: var(--accent, #e8557f); }
+  .reader-shell.theme-ink { --reader-bg: #000000; --reader-panel: #070709; --reader-text: #e4e4e7; --reader-muted: #71717a; --reader-line: rgba(255,255,255,.12); --reader-accent: var(--accent, #e8557f); }
   .reader-shell.theme-paper { --reader-bg: #f4f1ea; --reader-panel: #f4f1ea; --reader-text: #22201b; --reader-muted: #716c63; --reader-line: rgba(30,25,20,.14); --reader-accent: #6d4f38; }
   .reader-shell.theme-sepia { --reader-bg: #e5d8be; --reader-panel: #e5d8be; --reader-text: #34291d; --reader-muted: #77634b; --reader-line: rgba(60,42,25,.16); --reader-accent: #6c462b; }
+  .reader-progress-hairline { position: absolute; top: 0; right: 0; left: 0; z-index: 12; height: 2px; background: transparent; pointer-events: none; }
+  .reader-progress-hairline i { display: block; height: 100%; background: var(--reader-accent); transition: width 160ms ease; }
+  .reader-shell.is-immersive .reader-toolbar { display: none; }
+  .reader-shell.is-immersive { grid-template-rows: minmax(0, 1fr); }
+  .immersive-restore-pill {
+    position: absolute; top: 12px; right: 16px; z-index: 11;
+    padding: 5px 12px; border: 1px solid var(--reader-line); border-radius: 999px;
+    background: color-mix(in srgb, var(--reader-panel) 84%, transparent);
+    backdrop-filter: blur(12px); color: var(--reader-text); font-size: 12px; cursor: pointer;
+  }
+  .reader-controls button.is-active {
+    border-color: var(--reader-accent);
+    color: var(--reader-accent);
+    background: color-mix(in srgb, var(--reader-accent) 14%, transparent);
+  }
+  .desktop-chapter-drawer {
+    position: absolute; top: 62px; right: 0; bottom: 0; z-index: 10;
+    width: min(320px, 84vw); display: flex; flex-direction: column;
+    border-left: 1px solid var(--reader-line);
+    background: color-mix(in srgb, var(--reader-panel) 94%, transparent);
+    backdrop-filter: blur(18px);
+    box-shadow: -12px 0 36px rgba(0, 0, 0, 0.42);
+  }
+  .desktop-chapter-drawer .drawer-head {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+    padding: 14px; border-bottom: 1px solid var(--reader-line);
+  }
+  .desktop-chapter-drawer .drawer-head small { display: block; color: var(--reader-accent); font: 700 9.5px/1 var(--font-mono, monospace); letter-spacing: 0.14em; margin-bottom: 3px; }
+  .desktop-chapter-drawer .drawer-actions { display: flex; gap: 6px; }
+  .desktop-chapter-drawer .drawer-actions button { padding: 3px 8px; border: 1px solid var(--reader-line); border-radius: 4px; background: transparent; color: inherit; font-size: 11px; cursor: pointer; }
+  .desktop-chapter-drawer .drawer-search {
+    display: flex; align-items: center; gap: 6px; margin: 10px 12px 4px; padding: 0 9px;
+    border: 1px solid var(--reader-line); border-radius: 4px; color: var(--reader-muted);
+  }
+  .desktop-chapter-drawer .drawer-search input { width: 100%; height: 30px; border: 0; outline: 0; background: transparent; color: var(--reader-text); font: inherit; font-size: 12px; }
+  .desktop-chapter-drawer .drawer-list { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 8px 24px; display: grid; gap: 2px; align-content: start; }
+  .desktop-chapter-drawer .drawer-list button {
+    display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 8px;
+    padding: 9px 10px; border: 1px solid transparent; border-radius: 4px;
+    background: transparent; color: var(--reader-text); text-align: left; font-size: 12.5px; cursor: pointer;
+  }
+  .desktop-chapter-drawer .drawer-list button.is-current {
+    border-color: color-mix(in srgb, var(--reader-accent) 55%, transparent);
+    background: color-mix(in srgb, var(--reader-accent) 14%, transparent);
+  }
+  .desktop-chapter-drawer .d-num, .desktop-chapter-drawer .drawer-list small { color: var(--reader-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .desktop-chapter-drawer .d-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .reader-toolbar { z-index: 2; min-height: 62px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: max(8px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 8px max(14px, env(safe-area-inset-left)); border-bottom: 1px solid var(--reader-line); background: var(--reader-panel); }
   .icon-button { width: 40px; height: 40px; display: grid; place-items: center; border: 1px solid var(--reader-line); border-radius: 2px; background: transparent; cursor: pointer; }
   .reader-identity { min-width: 0; display: grid; gap: 3px; }
@@ -1043,7 +1427,7 @@
      snap target. Mandatory snapping therefore reset restored positions to the
      article start. Keep horizontal paging free to retain saved progress. */
   .reader-scroll.paged { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; }
-  .reader-article { width: min(100% - 36px, 820px); min-height: 100%; margin: 0 auto; padding: clamp(48px, 8vh, 100px) 0 max(80px, env(safe-area-inset-bottom)); }
+  .reader-article { width: min(100% - 36px, var(--reader-measure, 820px)); min-height: 100%; margin: 0 auto; padding: clamp(48px, 8vh, 100px) 0 max(80px, env(safe-area-inset-bottom)); }
   .reader-scroll.paged .reader-article { width: max-content; min-width: 100%; height: 100%; min-height: 0; margin: 0; padding: clamp(28px, 5vh, 64px) max(7vw, 44px) max(44px, env(safe-area-inset-bottom)); scroll-snap-align: start; }
   .reader-kicker { margin: 0 0 14px; color: var(--reader-muted); }
   .reader-article h1 {
@@ -1055,7 +1439,9 @@
     letter-spacing: -.015em;
   }
   .reader-rule { width: 48px; height: 1px; margin: 24px 0 38px; background: var(--reader-line); }
-  .reader-prose { white-space: pre-wrap; color: var(--reader-text); font-family: var(--v2-font-serif-reading, "Shippori Mincho", "Noto Serif SC", "Source Han Serif SC", "Songti SC", serif); font-size: var(--reader-font-size); line-height: var(--reader-line-height); letter-spacing: .018em; overflow-wrap: anywhere; }
+  .reader-prose { white-space: pre-wrap; color: var(--reader-text); font-family: var(--reader-font-family, var(--v2-font-serif-reading, "Shippori Mincho", "Noto Serif SC", "Source Han Serif SC", "Songti SC", serif)); font-size: var(--reader-font-size); line-height: var(--reader-line-height); letter-spacing: .018em; overflow-wrap: anywhere; }
+  .reader-prose p { margin: 0 0 1.05em; text-indent: var(--reader-indent, 0); }
+  .reader-prose p:last-child { margin-bottom: 0; }
   .reader-scroll.paged .reader-prose { height: calc(100% - 138px); max-width: none; column-width: min(68vw, 700px); column-gap: clamp(34px, 5vw, 72px); column-fill: auto; overflow-wrap: normal; }
   .reader-scroll.paged .reader-prose::first-letter { font-size: 1.12em; }
   .reader-scroll.paged .chapter-navigation { width: calc(100vw - 14vw); min-width: calc(100vw - 14vw); break-before: column; }
@@ -1101,7 +1487,7 @@
   @media (prefers-reduced-motion: reduce) {
     .spinner { animation: none; }
     .reader-scroll { scroll-behavior: auto; }
-    :global(.nv-searchbar), .novel-search button, .source-tabs button, .history-row > button, .book-card, .back-button, .hero-actions button, .chapter-list button { transition: none; }
+    .reader-progress-hairline i, .hot-keywords button, .shelf-remove, :global(.nv-searchbar), .novel-search button, .source-tabs button, .history-row > button, .book-card, .back-button, .hero-actions button, .chapter-list button { transition: none; }
     .book-card:hover { transform: none; }
   }
   :global([data-motion="reduce"]) .spinner { animation: none; }

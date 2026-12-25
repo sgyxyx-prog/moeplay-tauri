@@ -1,9 +1,9 @@
 import { DOCK_ITEMS } from "./nav";
-import type { ShortcutEventDetail } from "@svelte-put/shortcut";
+import type { ShortcutEventDetail, ShortcutModifierDefinition } from "@svelte-put/shortcut";
 
 export interface ShortcutTrigger {
   key?: string;
-  modifier?: "ctrl" | "meta" | "alt" | "shift" | ("ctrl" | "meta" | "alt" | "shift")[] | false;
+  modifier?: ShortcutModifierDefinition;
   code?: string;
 }
 
@@ -67,7 +67,7 @@ export function buildShortcutCatalog(): ShortcutDefinition[] {
     {
       id: "focus-search-modk",
       keys: "Ctrl / Cmd + Shift + K",
-      trigger: { code: "KeyK", modifier: ["ctrl", "meta", "shift"] },
+      trigger: { code: "KeyK", modifier: [["ctrl", "shift"], ["meta", "shift"]] },
       description: "聚焦当前页面搜索框",
       scope: "home",
     },
