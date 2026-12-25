@@ -187,6 +187,25 @@ pub fn crash_log(msg: &str) {
     }
 }
 
+/// 窗口关闭事件最终由谁处理。
+///
+/// 主窗口的关闭关系到“最小化到托盘/退出应用”的设置；其它窗口（番剧嗅探、
+/// 源站验证、迷你播放器、Steam 登录等）只是普通辅助窗口，关闭时必须让 Tauri
+/// 正常销毁它们，不能套用主窗口的退出逻辑。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WindowCloseAction {
+    AllowClose,
+    HandleMainWindow,
+}
+
+fn window_close_action(label: &str) -> WindowCloseAction {
+    if label == "main" {
+        WindowCloseAction::HandleMainWindow
+    } else {
+        WindowCloseAction::AllowClose
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "android")]
@@ -283,6 +302,12 @@ pub fn run() {
                 windows_handheld::window_metrics_changed(window);
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window_close_action(window.label()) == WindowCloseAction::AllowClose {
+                    // 番剧嗅探等辅助窗口在任务结束时由程序主动 close()。之前这里
+                    // 一律 prevent_close() 并 exit(0)/hide()，导致关闭嗅探窗口会
+                    // 直接结束整个应用（表现为打开某些动漫源后闪退）。
+                    return;
+                }
                 api.prevent_close();
                 let keep_in_tray = window
                     .app_handle()
@@ -1078,4 +1103,34 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
     crash_log("run() EXIT — this should never be reached!");
+}
+
+#[cfg(test)]
+mod window_close_action_tests {
+    use super::{window_close_action, WindowCloseAction};
+
+    #[test]
+    fn main_window_close_uses_tray_or_exit_logic() {
+        assert_eq!(
+            window_close_action("main"),
+            WindowCloseAction::HandleMainWindow
+        );
+    }
+
+    #[test]
+    fn auxiliary_windows_are_allowed_to_close_normally() {
+        for label in [
+            "video-sniff-2d4fd6a1-4b88-4a7d-b1d9-1f4b24e7b5e0",
+            "anime-verify-baimaodm-1234567890",
+            "anime-provider-4c5fe820d5fb45f2ab18deef2e70b1cc",
+            "mini",
+            "steam-login",
+        ] {
+            assert_eq!(
+                window_close_action(label),
+                WindowCloseAction::AllowClose,
+                "closing auxiliary window `{label}` must not exit the app"
+            );
+        }
+    }
 }
