@@ -49,7 +49,7 @@
     readHandheldImmersivePreference,
   } from "./lib/platform/handheld";
   import { setHandheldSystemBars } from "./lib/features/handheld/api";
-  import { resolveConnectedPadLayouts } from "./lib/platform/gamepadLayout";
+  import { resolveConnectedPadLayouts, type ConnectedPadLike } from "./lib/platform/gamepadLayout";
   import { paletteStore } from "./lib/features/palette/store.svelte";
   import HandheldKeyboardOverlay from "./lib/components/HandheldKeyboardOverlay.svelte";
   import HandheldRouteShell, { type HandheldRouteId } from "./lib/features/handheld/HandheldRouteShell.svelte";
@@ -199,14 +199,22 @@
     });
   }
 
+  let combinedGamepadsReader: (() => ArrayLike<ConnectedPadLike | null>) | null = null;
+
   function refreshGamepadConnection() {
-    if (typeof navigator === "undefined" || typeof navigator.getGamepads !== "function") {
+    let rawPads: ArrayLike<ConnectedPadLike | null> | null = null;
+    if (combinedGamepadsReader) {
+      rawPads = combinedGamepadsReader();
+    } else if (typeof navigator !== "undefined" && typeof navigator.getGamepads === "function") {
+      rawPads = navigator.getGamepads();
+    }
+    if (!rawPads) {
       gamepadConnected = false;
       gamepadLabel = "";
       gamepadPads = [];
       return;
     }
-    const pads = resolveConnectedPadLayouts(navigator.getGamepads());
+    const pads = resolveConnectedPadLayouts(rawPads);
     gamepadConnected = pads.length > 0;
     gamepadLabel = pads[0]?.id ?? "";
     gamepadPads = pads.map((pad) => ({ label: pad.id, layout: pad.layout }));
@@ -588,6 +596,11 @@
     };
     window.addEventListener("moeplay:open-update-dialog", onOpenUpdateEvent);
     let releaseGamepadMode = () => {};
+    let releaseNativeGamepad = () => {};
+    let disposedGamepadMount = false;
+    const onGamepadVisibilityRefresh = () => {
+      if (!document.hidden) refreshGamepadConnection();
+    };
     const releaseHandheldWatcher = installHandheldWatcher((on) => { handheldActive = on; });
     const offHandheldPrefs = onHandheldPrefsChanged(() => {
       handheldHintsAlways = readHandheldHintsPreference();
@@ -600,9 +613,19 @@
       // Android 掌机同样需要全局 dpad 空间导航（漫画/番剧/小说等页面）；
       // 内容区页面（掌机模式、阅读器）以 zone/overlay scope 优先于全局兜底。
       void loadGamepadApi().then((m) => {
+        if (disposedGamepadMount) return;
+        combinedGamepadsReader = () =>
+          m.getCombinedGamepads().map((pad) => ({
+            id: pad.id ?? "",
+            index: typeof pad.index === "number" ? pad.index : 0,
+            connected: pad.connected !== false,
+          }));
         refreshGamepadConnection();
         window.addEventListener("gamepadconnected", refreshGamepadConnection);
         window.addEventListener("gamepaddisconnected", refreshGamepadConnection);
+        window.addEventListener("focus", refreshGamepadConnection);
+        document.addEventListener("visibilitychange", onGamepadVisibilityRefresh);
+        releaseNativeGamepad = m.subscribeNativeGamepads(refreshGamepadConnection);
         releaseGamepadMode = m.getDefaultGamepadFocusRuntime()?.subscribeInputMode((mode) => {
           gamepadInputMode = mode;
           document.documentElement.dataset.inputMode = mode;
@@ -661,10 +684,15 @@
       window.removeEventListener("moeplay:open-update-dialog", onOpenUpdateEvent);
       clearInterval(taskBadgeTimer);
       unsubscribeTaskBadge();
+      disposedGamepadMount = true;
       window.removeEventListener("keydown", onKeydown);
       window.removeEventListener("gamepadconnected", refreshGamepadConnection);
       window.removeEventListener("gamepaddisconnected", refreshGamepadConnection);
+      window.removeEventListener("focus", refreshGamepadConnection);
+      document.removeEventListener("visibilitychange", onGamepadVisibilityRefresh);
+      combinedGamepadsReader = null;
       _detachGamepad();
+      releaseNativeGamepad();
       releaseGamepadMode();
       releaseHandheldWatcher();
       offHandheldPrefs();

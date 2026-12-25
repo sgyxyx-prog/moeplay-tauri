@@ -3064,7 +3064,7 @@ dependencies = [
 
 [[package]]
 name = "moeplay"
-version = "0.25.4"
+version = "0.25.5"
 dependencies = [
  "android-native-keyring-store",
  "base64 0.22.1",
@@ -3126,7 +3126,7 @@ dependencies = [
 
 [[package]]
 name = "moeplay-core"
-version = "0.25.4"
+version = "0.25.5"
 dependencies = [
  "serde",
  "serde_json",

@@ -15,6 +15,7 @@
   import Input from "./ui/Input.svelte";
   import { readGamepadLayoutPreference, resolveConnectedPadLayouts, writeDeviceLayoutPreference, writeGamepadLayoutPreference, type GamepadLayoutPreference } from "../platform/gamepadLayout";
   import { GAMEPAD_ACTIONS, gamepadGlyphFor, readGamepadRemap, resetGamepadRemap, writeGamepadRemap, type GamepadAction } from "../platform/gamepadRemap";
+  import { getCombinedGamepads, subscribeNativeGamepads } from "../actions/a11y/nativeGamepad";
   import { gamepadTuning, type AxisSensitivity, type RepeatSpeed } from "../platform/gamepadTuning.svelte";
   import { readHandheldHintsPreference, readHandheldImmersivePreference, readHandheldKeyboardPreference, readHandheldPreference, writeHandheldHintsPreference, writeHandheldImmersivePreference, writeHandheldKeyboardPreference, writeHandheldPreference, type HandheldMode } from "../platform/handheld";
   import { setHandheldSystemBars } from "../features/handheld/api";
@@ -98,11 +99,12 @@
   ];
 
   function refreshConnectedPads() {
-    if (typeof navigator === "undefined" || typeof navigator.getGamepads !== "function") {
-      connectedPads = [];
-      return;
-    }
-    connectedPads = resolveConnectedPadLayouts(navigator.getGamepads()).map((pad) => ({
+    const raw = getCombinedGamepads().map((pad) => ({
+      id: pad.id ?? "",
+      index: typeof pad.index === "number" ? pad.index : 0,
+      connected: pad.connected !== false,
+    }));
+    connectedPads = resolveConnectedPadLayouts(raw).map((pad) => ({
       id: pad.id,
       index: pad.index,
       layout: pad.layout,
@@ -167,14 +169,14 @@
     captureArmed = false;
     lastPressed = new Set();
     captureTimer = setInterval(() => {
-      if (typeof navigator === "undefined" || typeof navigator.getGamepads !== "function") return;
-      const pads = Array.from(navigator.getGamepads()).filter((pad): pad is Gamepad => pad != null && pad.connected);
+      const pads = getCombinedGamepads();
       const nowPressed = new Set<string>();
       for (const pad of pads) {
+        const padIndex = typeof pad.index === "number" ? pad.index : 0;
         for (let i = 0; i < (pad.buttons?.length ?? 0); i += 1) {
           const button = pad.buttons[i];
           if (button && (button.pressed || (button.value ?? 0) >= 0.5)) {
-            nowPressed.add(String(pad.index) + ":" + i);
+            nowPressed.add(String(padIndex) + ":" + i);
           }
         }
       }
@@ -404,11 +406,13 @@
     const padTimer = setInterval(refreshConnectedPads, 1500);
     window.addEventListener("gamepadconnected", refreshConnectedPads);
     window.addEventListener("gamepaddisconnected", refreshConnectedPads);
+    const releaseNativePads = subscribeNativeGamepads(refreshConnectedPads);
     return () => {
       clearInterval(padTimer);
       stopCapture();
       window.removeEventListener("gamepadconnected", refreshConnectedPads);
       window.removeEventListener("gamepaddisconnected", refreshConnectedPads);
+      releaseNativePads();
     };
   });
 

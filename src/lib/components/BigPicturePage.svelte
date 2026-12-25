@@ -107,6 +107,7 @@
   import { adaptiveChromaPaletteCache, loadAdaptiveChromaPalette } from "../features/media-workspace/chroma";
   import { attachGamepad, type GamepadAttachment } from "./switch/useGamepad.svelte";
   import { getDefaultGamepadFocusRuntime } from "../actions/a11y/gamepadFocus";
+  import { subscribeNativeGamepads } from "../actions/a11y/nativeGamepad";
   import { gamepadGlyphFor, type GamepadAction } from "../platform/gamepadRemap";
   import defaultLibraryBackdrop from "../assets/default-library-backdrop.webp";
   import { animeStore } from "../stores/anime.svelte";
@@ -393,14 +394,17 @@
     const onPadChange = () => refreshPadLayoutTag();
     window.addEventListener("gamepadconnected", onPadChange);
     window.addEventListener("gamepaddisconnected", onPadChange);
+    const releaseNativePad = subscribeNativeGamepads(onPadChange);
     return () => {
       clearInterval(timer);
       clearInterval(padTimer);
       window.removeEventListener("gamepadconnected", onPadChange);
       window.removeEventListener("gamepaddisconnected", onPadChange);
+      releaseNativePad();
       if (bgTimer) clearTimeout(bgTimer);
       motionQuery.removeEventListener("change", syncMotion);
       topScope?.(); topScope = null;
+      getDefaultGamepadFocusRuntime()?.setActiveZone(null);
     };
   });
 </script>

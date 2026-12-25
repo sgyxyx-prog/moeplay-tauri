@@ -16,3 +16,8 @@ export {
   findControllerSurface,
 } from "./controllerSurface";
 export { adjustFocusedGamepadControl } from "./gamepadSemantics";
+export {
+  getCombinedGamepads,
+  startNativeGamepadBridge,
+  subscribeNativeGamepads,
+} from "./nativeGamepad";

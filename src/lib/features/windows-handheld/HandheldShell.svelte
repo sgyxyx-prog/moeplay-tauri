@@ -7,6 +7,7 @@
   import { attachGamepad } from "../../components/switch/useGamepad.svelte";
   import { moveGamepadFocus, activateGamepadFocus } from "../../actions/a11y/domGamepadNavigation";
   import { adjustFocusedGamepadControl } from "../../actions/a11y/gamepadSemantics";
+  import { getCombinedGamepads, subscribeNativeGamepads } from "../../actions/a11y/nativeGamepad";
   import { gamepadGlyphFor, type GamepadAction } from "../../platform/gamepadRemap";
   import { resolveConnectedPadLayouts, type GamepadLayout } from "../../platform/gamepadLayout";
   import { Drawer } from "../../components/ui-v2";
@@ -237,10 +238,14 @@
     void catalogStore.load().catch(error => uiStore.notify(`专题读取失败：${String(error)}`, "error"));
     const rememberInput = (event: FocusEvent) => { if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) lastTextInput = event.target; };
     root.addEventListener("focusin", rememberInput);
-    const refreshLayout = () => { layout = resolveConnectedPadLayouts(navigator.getGamepads?.() ?? [])[0]?.layout ?? "xbox"; };
+    const refreshLayout = () => {
+      const pads = getCombinedGamepads().map(pad => ({ id: pad.id ?? "", index: typeof pad.index === "number" ? pad.index : 0, connected: pad.connected !== false }));
+      layout = resolveConnectedPadLayouts(pads)[0]?.layout ?? "xbox";
+    };
     refreshLayout();
     window.addEventListener("gamepadconnected", refreshLayout);
     window.addEventListener("gamepaddisconnected", refreshLayout);
+    const releaseNativePadLayout = subscribeNativeGamepads(refreshLayout);
     let disposed = false;
     let releaseKeyboard = () => {};
     void onSystemKeyboardState(value => { keyboardState = value; }).then(async release => { if (disposed) { release(); return; } releaseKeyboard = release; const state = await getSystemKeyboardState(); if (!disposed) keyboardState = state; }).catch(() => {});
@@ -251,6 +256,7 @@
       disposed = true; window.clearInterval(clockTimer); releaseLayout(); releaseSession(); releaseContent(); releaseKeyboard(); shellScope?.(); panelScope?.();
       root.removeEventListener("focusin", rememberInput);
       window.removeEventListener("gamepadconnected", refreshLayout); window.removeEventListener("gamepaddisconnected", refreshLayout);
+      releaseNativePadLayout();
       if (panel) closeOverlay(panelId(panel));
     };
   });

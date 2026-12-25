@@ -191,7 +191,15 @@ export function focusGamepadSearch(root: ParentNode = document): HTMLElement | n
   const candidates = Array.from(root.querySelectorAll<HTMLElement>(
     "input[type='search']:not([disabled]), [data-search-scope] input:not([disabled]), input[placeholder*='搜索']:not([disabled])",
   ));
-  const candidate = candidates.find((element) => isEligibleTabStop(element) && isVisible(element)) ?? null;
+  const candidate =
+    candidates.find((element) => isEligibleTabStop(element) && isVisible(element))
+    ?? candidates.find((element) => {
+      if (!element.matches("[data-route-search]") || !isEligibleTabStop(element)) return false;
+      if (element.hidden || element.closest("[hidden], [inert], [aria-hidden='true']")) return false;
+      const style = typeof getComputedStyle === "function" ? getComputedStyle(element) : null;
+      return !style || (style.display !== "none" && style.visibility !== "hidden");
+    })
+    ?? null;
   if (!candidate) return null;
   candidate.focus({ preventScroll: true });
   candidate.scrollIntoView({ block: "center", inline: "nearest" });

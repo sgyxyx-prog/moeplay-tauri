@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-windows-gamepad-state"
+description = "Enables the windows_gamepad_state command without any pre-configured scope."
+commands.allow = ["windows_gamepad_state"]
+
+[[permission]]
+identifier = "deny-windows-gamepad-state"
+description = "Denies the windows_gamepad_state command without any pre-configured scope."
+commands.deny = ["windows_gamepad_state"]
