@@ -11,6 +11,8 @@ export interface BreezePlugin {
   uuid: string;
   name: string;
   version: string;
+  latestVersion?: string;
+  hasUpdate?: boolean;
   description: string;
   creator: string;
   iconUrl: string;
@@ -104,15 +106,28 @@ function num(value: unknown): number | undefined {
   return undefined;
 }
 
-function externalUrl(value: unknown): string {
+function externalUrl(value: unknown, baseUrl = ""): string {
   const s = text(value).trim();
-  return /^https?:\/\//i.test(s) ? s : "";
+  if (!s) return "";
+  if (/^https?:\/\//i.test(s) || /^data:image\//i.test(s)) return s;
+  if (s.startsWith("//")) {
+    const scheme = /^http:\/\//i.test(baseUrl) ? "http:" : "https:";
+    return `${scheme}${s}`;
+  }
+  if (baseUrl && /^https?:\/\//i.test(baseUrl)) {
+    try {
+      return new URL(s, baseUrl).toString();
+    } catch {
+      return "";
+    }
+  }
+  return "";
 }
 
-function coverUrlOf(value: unknown): string {
-  if (typeof value === "string") return externalUrl(value);
+function coverUrlOf(value: unknown, baseUrl = ""): string {
+  if (typeof value === "string") return externalUrl(value, baseUrl);
   const cover = asRecord(value);
-  return externalUrl(cover.url ?? cover.src ?? cover.href);
+  return externalUrl(cover.url ?? cover.src ?? cover.href, baseUrl);
 }
 
 function metadataOf(value: unknown): BreezeMeta[] {
@@ -169,11 +184,15 @@ export function mergeBreezePlugins(catalog: BreezePlugin[], installed: BreezePlu
     const local = installedByUuid.get(item.uuid);
     if (!local) return item;
     // 本地 manifest 只保存运行必需字段，索引里的仓库、主页、图标和简介不要被空字符串覆盖。
+    const latestVersion = item.version || local.version;
+    const hasUpdate = Boolean(item.version && local.version && item.version !== local.version);
     return {
       ...item,
       ...local,
       name: local.name || item.name,
       version: local.version || item.version,
+      latestVersion,
+      hasUpdate,
       description: local.description || item.description,
       creator: local.creator || item.creator,
       iconUrl: local.iconUrl || item.iconUrl,
@@ -192,7 +211,7 @@ export function mergeBreezePlugins(catalog: BreezePlugin[], installed: BreezePlu
   return merged;
 }
 
-export function normalizeBreezeSearch(raw: unknown, _source = ""): BreezeSearchResult {
+export function normalizeBreezeSearch(raw: unknown, _source = "", baseUrl = ""): BreezeSearchResult {
   const root = asRecord(raw);
   const dataValue = root.data;
   const data = asRecord(dataValue);
@@ -207,7 +226,7 @@ export function normalizeBreezeSearch(raw: unknown, _source = ""): BreezeSearchR
       id,
       title: text(item.title ?? item.name).trim() || "未命名漫画",
       subtitle: text(item.subtitle ?? item.author ?? item.description).trim(),
-      coverUrl: coverUrlOf(item.cover ?? item.coverUrl ?? item.thumb),
+      coverUrl: coverUrlOf(item.cover ?? item.coverUrl ?? item.thumb, baseUrl),
       extern: asRecord(item.extern),
       metadata: metadataOf(item.metadata),
       raw: item,
@@ -238,7 +257,7 @@ function normalizeChapter(value: unknown, index: number): BreezeChapter | null {
   };
 }
 
-export function normalizeBreezeDetail(raw: unknown, _source = ""): BreezeDetail {
+export function normalizeBreezeDetail(raw: unknown, _source = "", baseUrl = ""): BreezeDetail {
   const root = asRecord(raw);
   const data = asRecord(root.data);
   const normal = asRecord(data.normal ?? data);
@@ -255,7 +274,7 @@ export function normalizeBreezeDetail(raw: unknown, _source = ""): BreezeDetail 
     id: text(info.id ?? data.comicId ?? root.comicId).trim(),
     title: text(info.title ?? info.name).trim() || "未命名漫画",
     description: text(info.description ?? info.desc ?? info.intro).trim(),
-    coverUrl: coverUrlOf(info.cover ?? info.coverUrl),
+    coverUrl: coverUrlOf(info.cover ?? info.coverUrl, baseUrl),
     creator: creator.trim(),
     extern: asRecord(info.extern ?? normal.extern ?? data.extern ?? root.extern),
     metadata: metadataOf(info.metadata),
@@ -264,14 +283,14 @@ export function normalizeBreezeDetail(raw: unknown, _source = ""): BreezeDetail 
   };
 }
 
-export function normalizeBreezeRead(raw: unknown): BreezeReadResult {
+export function normalizeBreezeRead(raw: unknown, baseUrl = ""): BreezeReadResult {
   const root = asRecord(raw);
   const data = asRecord(root.data);
   const chapter = asRecord(data.chapter ?? root.chapter);
   const rawPages = asArray(chapter.pages ?? data.pages ?? root.pages);
   const pages: BreezePage[] = rawPages.flatMap((value, index) => {
     const page = asRecord(value);
-    const url = externalUrl(page.url ?? page.src ?? page.imageUrl);
+    const url = externalUrl(page.url ?? page.src ?? page.imageUrl, baseUrl);
     if (!url) return [];
     return [{
       id: text(page.id).trim() || `page-${index + 1}`,
@@ -311,27 +330,43 @@ export async function breezeInstall(uuid: string): Promise<BreezePlugin | null> 
   return normalizePlugin(result, true);
 }
 
+export async function breezeImportLocal(script: string, filename?: string): Promise<BreezePlugin | null> {
+  const result = await invokeCmd<unknown>("breeze_import_local", { script, filename: filename ?? null });
+  return normalizePlugin(result, true);
+}
+
 export async function breezeUninstall(uuid: string): Promise<void> {
   await invokeCmd<void>("breeze_uninstall", { uuid });
 }
 
-export async function breezeSearch(uuid: string, keyword: string, page = 1, extern?: BreezeRecord): Promise<BreezeSearchResult> {
+export async function breezeSearch(
+  uuid: string,
+  keyword: string,
+  page = 1,
+  extern?: BreezeRecord,
+  baseUrl = "",
+): Promise<BreezeSearchResult> {
   const raw = await invokeCmd<unknown>("breeze_search", {
     uuid,
     keyword,
     page,
     externData: extern ?? {},
   });
-  return normalizeBreezeSearch(raw, uuid);
+  return normalizeBreezeSearch(raw, uuid, baseUrl);
 }
 
-export async function breezeDetail(uuid: string, comicId: string, extern?: BreezeRecord): Promise<BreezeDetail> {
+export async function breezeDetail(
+  uuid: string,
+  comicId: string,
+  extern?: BreezeRecord,
+  baseUrl = "",
+): Promise<BreezeDetail> {
   const raw = await invokeCmd<unknown>("breeze_detail", {
     uuid,
     comicId,
     externData: extern ?? {},
   });
-  return normalizeBreezeDetail(raw, uuid);
+  return normalizeBreezeDetail(raw, uuid, baseUrl);
 }
 
 export async function breezeRead(
@@ -339,6 +374,7 @@ export async function breezeRead(
   comicId: string,
   chapterId: string,
   extern?: BreezeRecord,
+  baseUrl = "",
 ): Promise<BreezeReadResult> {
   const raw = await invokeCmd<unknown>("breeze_read", {
     uuid,
@@ -346,17 +382,93 @@ export async function breezeRead(
     chapterId,
     externData: extern ?? {},
   });
-  return normalizeBreezeRead(raw);
+  return normalizeBreezeRead(raw, baseUrl);
+}
+
+const IMAGE_CACHE_LIMIT = 120;
+const IMAGE_CONCURRENCY = 4;
+const imageCache = new Map<string, string>();
+const inflightImages = new Map<string, Promise<string>>();
+let activeImageLoads = 0;
+const imageQueue: Array<() => void> = [];
+
+function cacheGet(key: string): string | undefined {
+  const hit = imageCache.get(key);
+  if (hit === undefined) return undefined;
+  imageCache.delete(key);
+  imageCache.set(key, hit);
+  return hit;
+}
+
+function cacheSet(key: string, value: string): void {
+  if (imageCache.has(key)) imageCache.delete(key);
+  imageCache.set(key, value);
+  while (imageCache.size > IMAGE_CACHE_LIMIT) {
+    const oldest = imageCache.keys().next().value;
+    if (oldest === undefined) break;
+    imageCache.delete(oldest);
+  }
+}
+
+function acquireImageSlot(): Promise<void> {
+  if (activeImageLoads < IMAGE_CONCURRENCY) {
+    activeImageLoads += 1;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    imageQueue.push(() => {
+      activeImageLoads += 1;
+      resolve();
+    });
+  });
+}
+
+function releaseImageSlot(): void {
+  activeImageLoads = Math.max(0, activeImageLoads - 1);
+  const next = imageQueue.shift();
+  if (next) next();
+}
+
+/** 清理会话内 Breeze 图片 LRU 缓存。 */
+export function clearBreezeImageCache(): void {
+  imageCache.clear();
+  inflightImages.clear();
 }
 
 export async function breezeImage(uuid: string, url: string, extern?: BreezeRecord): Promise<string> {
-  const result = await invokeCmd<string>("breeze_image", {
-    uuid,
-    url,
-    externData: extern ?? {},
-  });
-  if (result.startsWith("data:")) return result;
-  return `data:${breezeImageMime(result)};base64,${result}`;
+  if (url.startsWith("data:image/")) return url;
+  const key = `${uuid}::${url}`;
+  const cached = cacheGet(key);
+  if (cached) return cached;
+  const pending = inflightImages.get(key);
+  if (pending) return pending;
+
+  const task = (async () => {
+    await acquireImageSlot();
+    try {
+      const result = await invokeCmd<string>("breeze_image", {
+        uuid,
+        url,
+        externData: extern ?? {},
+      });
+      const dataUrl = result.startsWith("data:") ? result : `data:${breezeImageMime(result)};base64,${result}`;
+      cacheSet(key, dataUrl);
+      return dataUrl;
+    } finally {
+      inflightImages.delete(key);
+      releaseImageSlot();
+    }
+  })();
+  inflightImages.set(key, task);
+  return task;
+}
+
+/** 后台静默预取后续页面，失败不影响阅读。 */
+export function prefetchBreezeImage(uuid: string, url: string, extern?: BreezeRecord): void {
+  if (!url || url.startsWith("data:image/")) return;
+  const key = `${uuid}::${url}`;
+  if (imageCache.has(key) || inflightImages.has(key)) return;
+  void breezeImage(uuid, url, extern).catch(() => {});
 }
 
 /** 把 Tauri invoke 的字符串 / Error / 对象错误统一成一句可展示的文字。 */

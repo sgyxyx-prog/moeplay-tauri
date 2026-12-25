@@ -345,15 +345,36 @@
   globalThis.atob = atob;
   globalThis.btoa = btoa;
   globalThis.Buffer = __Buffer;
-  if (typeof globalThis.setTimeout !== 'function') {
-    globalThis.setTimeout = function (fn, ms) {
-      const args = Array.prototype.slice.call(arguments, 2);
+  const __cancelledTimers = new Set();
+  let __nextTimerId = 1;
+  globalThis.setTimeout = function (fn, ms) {
+    const id = __nextTimerId++;
+    const delay = Math.max(0, Math.min(5000, Number(ms) || 0));
+    const args = Array.prototype.slice.call(arguments, 2);
+    Promise.resolve().then(function () {
+      if (__cancelledTimers.has(id)) {
+        __cancelledTimers.delete(id);
+        return;
+      }
+      if (delay > 0 && typeof globalThis.__moeplayBreezeSleep === 'function') {
+        globalThis.__moeplayBreezeSleep(delay);
+      }
+      if (__cancelledTimers.has(id)) {
+        __cancelledTimers.delete(id);
+        return;
+      }
       if (typeof fn === 'function') fn.apply(null, args);
-      return 0;
-    };
-    globalThis.clearTimeout = function () {};
+    });
+    return id;
+  };
+  globalThis.clearTimeout = function (id) {
+    if (id !== undefined && id !== null) __cancelledTimers.add(id);
+  };
+  if (typeof globalThis.setInterval !== 'function') {
     globalThis.setInterval = function () { return 0; };
     globalThis.clearInterval = function () {};
+  }
+  if (typeof globalThis.queueMicrotask !== 'function') {
     globalThis.queueMicrotask = function (fn) { Promise.resolve().then(fn); };
   }
   if (!globalThis.performance) globalThis.performance = { now: function () { return Date.now(); } };
@@ -382,15 +403,22 @@
     });
   };
 
-  // Minimal settings bridge. Plugins whose config lives in `bridge.call` fall back
-  // to their own defaults when absent; save is kept in-memory for this invocation.
+  // Settings bridge backed by host persistence (`config.json` per plugin) when available.
   const __settings = (globalThis.__moeplayBreezeConfig && typeof globalThis.__moeplayBreezeConfig === 'object') ? globalThis.__moeplayBreezeConfig : {};
   globalThis.bridge = {
     call: async function (method, key, value) {
       if (method === 'load_plugin_config') {
         return JSON.stringify({ ok: true, value: Object.prototype.hasOwnProperty.call(__settings, key) ? __settings[key] : value });
       }
-      if (method === 'save_plugin_config') { __settings[key] = value; return JSON.stringify({ ok: true, value: value }); }
+      if (method === 'save_plugin_config') {
+        __settings[key] = value;
+        if (typeof globalThis.__moeplayBreezeSaveConfig === 'function') {
+          try {
+            globalThis.__moeplayBreezeSaveConfig(String(key), JSON.stringify(value === undefined ? null : value));
+          } catch (_) { /* persist failure should not break in-memory session */ }
+        }
+        return JSON.stringify({ ok: true, value: value });
+      }
       return JSON.stringify({ ok: false, value: null });
     },
   };

@@ -3,6 +3,7 @@
 // 与 Rust 侧 camelCase serde 输出一一对应；统一走 invokeCmd 以便测试注入 mock。
 
 import { invokeCmd } from "./core";
+import { listen } from "@tauri-apps/api/event";
 
 // ── 类型（与 Rust schema.rs / engine.rs 对齐）────────────────────────────
 
@@ -94,9 +95,28 @@ export function loadAllRules(): Promise<LoadedRule[]> {
 
 let cachedRules: LoadedRule[] | null = null;
 let rulesLoadPromise: Promise<LoadedRule[]> | null = null;
+let kazumiSyncListenerAttached = false;
+
+/** 立即失效规则列表缓存（如收到 `kazumi-rules-synced` 事件后调用）。 */
+export function invalidateLoadedRulesCache(): void {
+  cachedRules = null;
+  rulesLoadPromise = null;
+}
+
+function ensureKazumiSyncListener(): void {
+  if (kazumiSyncListenerAttached) return;
+  if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+  kazumiSyncListenerAttached = true;
+  void listen("kazumi-rules-synced", () => {
+    invalidateLoadedRulesCache();
+  }).catch(() => {
+    kazumiSyncListenerAttached = false;
+  });
+}
 
 /** 获取已加载规则（带缓存）。仅在缓存未命中时触发 `rules_load_all`。 */
 export function getLoadedRules(): Promise<LoadedRule[]> {
+  ensureKazumiSyncListener();
   if (cachedRules) return Promise.resolve(cachedRules);
   if (!rulesLoadPromise) {
     rulesLoadPromise = loadAllRules()
@@ -117,8 +137,7 @@ export function getLoadedRules(): Promise<LoadedRule[]> {
 
 /** 显式刷新规则缓存（如导入/删除自定义规则后由调用方触发）。 */
 export function refreshLoadedRules(): Promise<LoadedRule[]> {
-  cachedRules = null;
-  rulesLoadPromise = null;
+  invalidateLoadedRulesCache();
   return getLoadedRules();
 }
 

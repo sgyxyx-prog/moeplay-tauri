@@ -159,6 +159,8 @@
     "allow-breeze-detail",
     "allow-breeze-read",
     "allow-breeze-image",
+    "allow-breeze-import-local",
+    "allow-breeze-image",
     "allow-test-s3-save-connection"
   ]
 }

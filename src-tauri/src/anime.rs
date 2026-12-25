@@ -422,18 +422,59 @@ fn shared_client() -> &'static reqwest::Client {
     })
 }
 
+fn effective_referer(rule: &AnimeRule) -> String {
+    let configured = rule.referer.trim();
+    if !configured.is_empty() {
+        configured.to_string()
+    } else {
+        format!("{}/", rule.base_url.trim_end_matches('/'))
+    }
+}
+
+fn collapse_whitespace(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn is_cloudflare_challenge_page(status: reqwest::StatusCode, html: &str) -> bool {
+    let lower = html.to_ascii_lowercase();
+    let has_cf_marker = lower.contains("cf-browser-verification")
+        || lower.contains("just a moment...")
+        || lower.contains("/cdn-cgi/challenge-platform")
+        || lower.contains("cf-turnstile")
+        || lower.contains("checking your browser before accessing");
+    if has_cf_marker {
+        return true;
+    }
+    matches!(status.as_u16(), 403 | 503)
+        && (lower.contains("cloudflare") || lower.contains("turnstile") || lower.contains("attention required!"))
+}
+
+fn extract_link_attr(node: ego_tree::NodeRef<'_, scraper::node::Node>) -> Option<String> {
+    ["href", "data-href", "data-url", "src"]
+        .into_iter()
+        .find_map(|attr| {
+            crate::rules::xpath::node_attr(node, attr)
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        })
+}
+
 pub async fn search_anime(rule: &AnimeRule, keyword: &str) -> Result<Vec<SearchItem>, String> {
     if rule.search_mode.eq_ignore_ascii_case("api") {
         return search_anime_api(rule, keyword).await;
     }
+    if rule.search_url.trim().is_empty() {
+        return Err("UNSUPPORTED_SEARCH: 该规则未配置搜索地址".into());
+    }
     let query_path = rule
         .search_url
-        .replace("@keyword", &urlencoding::encode(keyword));
+        .replace("@keyword", &urlencoding::encode(keyword))
+        .replace("@page", "1");
     let query_url = build_full_url(rule, &query_path);
 
     let client = shared_client();
     let mut headers = reqwest::header::HeaderMap::new();
-    if let Ok(v) = reqwest::header::HeaderValue::from_str(&format!("{}/", rule.base_url)) {
+    if let Ok(v) = reqwest::header::HeaderValue::from_str(&effective_referer(rule)) {
         headers.insert(reqwest::header::REFERER, v);
     }
     if !rule.user_agent.is_empty() {
@@ -442,7 +483,7 @@ pub async fn search_anime(rule: &AnimeRule, keyword: &str) -> Result<Vec<SearchI
         }
     }
 
-    let html = if rule.use_post {
+    let resp = if rule.use_post {
         let uri: url::Url = url::Url::parse(&query_url).map_err(|e| e.to_string())?;
         let params: Vec<(String, String)> = uri
             .query_pairs()
@@ -456,9 +497,6 @@ pub async fn search_anime(rule: &AnimeRule, keyword: &str) -> Result<Vec<SearchI
             .send()
             .await
             .map_err(|e| format!("网络错误: {}", e))?
-            .text()
-            .await
-            .map_err(|e| e.to_string())?
     } else {
         client
             .get(&query_url)
@@ -466,11 +504,13 @@ pub async fn search_anime(rule: &AnimeRule, keyword: &str) -> Result<Vec<SearchI
             .send()
             .await
             .map_err(|e| format!("网络错误: {}", e))?
-            .text()
-            .await
-            .map_err(|e| e.to_string())?
     };
+    let status = resp.status();
+    let html = resp.text().await.map_err(|e| e.to_string())?;
 
+    if is_cloudflare_challenge_page(status, &html) {
+        return Err("CAPTCHA_REQUIRED: 源站触发 Cloudflare/人机验证".into());
+    }
     if is_captcha_page(rule, &html) {
         return Err("CAPTCHA_REQUIRED: 源站需要验证".into());
     }
@@ -499,24 +539,35 @@ fn parse_search_html(rule: &AnimeRule, html: &str) -> Result<Vec<SearchItem>, St
     let mut items = Vec::new();
     for elem in entries {
         let name = if rule.search_name.trim().is_empty() {
-            crate::rules::xpath::node_text(elem).trim().to_string()
+            collapse_whitespace(&crate::rules::xpath::node_text(elem))
+        } else if crate::rules::xpath::is_attribute_expression(&rule.search_name) {
+            let values = crate::rules::xpath::select_strings(elem, &rule.search_name)
+                .map_err(|e| format!("XPath 错误 (searchName: {}): {}", rule.search_name, e))?;
+            values
+                .first()
+                .map(|v| collapse_whitespace(v))
+                .unwrap_or_default()
         } else {
             let nodes = crate::rules::xpath::select(elem, &rule.search_name)
                 .map_err(|e| format!("XPath 错误 (searchName: {}): {}", rule.search_name, e))?;
             nodes
                 .first()
-                .map(|node| crate::rules::xpath::node_text(*node).trim().to_string())
+                .map(|node| collapse_whitespace(&crate::rules::xpath::node_text(*node)))
                 .unwrap_or_default()
         };
 
         let url = if rule.search_result.trim().is_empty() {
-            crate::rules::xpath::node_attr(elem, "href").unwrap_or_default()
+            extract_link_attr(elem).unwrap_or_default()
+        } else if crate::rules::xpath::is_attribute_expression(&rule.search_result) {
+            let values = crate::rules::xpath::select_strings(elem, &rule.search_result)
+                .map_err(|e| format!("XPath 错误 (searchResult: {}): {}", rule.search_result, e))?;
+            values.first().map(|v| v.trim().to_string()).unwrap_or_default()
         } else {
             let nodes = crate::rules::xpath::select(elem, &rule.search_result)
                 .map_err(|e| format!("XPath 错误 (searchResult: {}): {}", rule.search_result, e))?;
             nodes
                 .first()
-                .and_then(|node| crate::rules::xpath::node_attr(*node, "href"))
+                .and_then(|node| extract_link_attr(*node))
                 .unwrap_or_default()
         };
         let url = url.trim().to_string();
@@ -535,7 +586,7 @@ pub async fn fetch_roads(rule: &AnimeRule, page_url: &str) -> Result<Vec<Road>, 
 
     let client = shared_client();
     let mut headers = reqwest::header::HeaderMap::new();
-    if let Ok(v) = reqwest::header::HeaderValue::from_str(&format!("{}/", rule.base_url)) {
+    if let Ok(v) = reqwest::header::HeaderValue::from_str(&effective_referer(rule)) {
         headers.insert(reqwest::header::REFERER, v);
     }
     if !rule.user_agent.is_empty() {
@@ -544,16 +595,18 @@ pub async fn fetch_roads(rule: &AnimeRule, page_url: &str) -> Result<Vec<Road>, 
         }
     }
 
-    let html = client
+    let resp = client
         .get(&full_url)
         .headers(headers)
         .send()
         .await
-        .map_err(|e| format!("网络错误: {}", e))?
-        .text()
-        .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| format!("网络错误: {}", e))?;
+    let status = resp.status();
+    let html = resp.text().await.map_err(|e| e.to_string())?;
 
+    if is_cloudflare_challenge_page(status, &html) {
+        return Err("CAPTCHA_REQUIRED: 源站触发 Cloudflare/人机验证".into());
+    }
     if is_captcha_page(rule, &html) {
         return Err("CAPTCHA_REQUIRED: 源站需要验证".into());
     }
@@ -581,11 +634,8 @@ fn parse_roads_html(rule: &AnimeRule, html: &str) -> Result<Vec<Road>, String> {
         let chapter_nodes = crate::rules::xpath::select(road_elem, &rule.chapter_result)
             .map_err(|e| format!("XPath 错误 (chapterResult: {}): {}", rule.chapter_result, e))?;
         for ch in chapter_nodes {
-            let href = crate::rules::xpath::node_attr(ch, "href")
-                .unwrap_or_default()
-                .trim()
-                .to_string();
-            let mut name = crate::rules::xpath::node_text(ch).replace(char::is_whitespace, "");
+            let href = extract_link_attr(ch).unwrap_or_default();
+            let mut name = collapse_whitespace(&crate::rules::xpath::node_text(ch));
             if name.is_empty() {
                 name = format!("第{}集", episodes.len() + 1);
             }
@@ -609,10 +659,13 @@ async fn search_anime_api(rule: &AnimeRule, keyword: &str) -> Result<Vec<SearchI
         .search_api_config
         .as_ref()
         .ok_or_else(|| "API search config is missing".to_string())?;
-    let substitutions = BTreeMap::from([(
-        "keyword".to_string(),
-        serde_json::Value::String(keyword.to_string()),
-    )]);
+    let substitutions = BTreeMap::from([
+        (
+            "keyword".to_string(),
+            serde_json::Value::String(keyword.to_string()),
+        ),
+        ("page".to_string(), serde_json::json!(1)),
+    ]);
     let body = execute_rule_api_request(rule, &config.request, &substitutions).await?;
     let mut items = Vec::new();
     for entry in select_json_path(&body, &config.list_path)? {
@@ -1488,7 +1541,7 @@ mod tests {
         assert_eq!(roads[0].episodes.len(), 2);
         assert_eq!(roads[0].episodes[0].name, "第一话");
         assert_eq!(roads[0].episodes[0].url, "/play/1");
-        assert_eq!(roads[0].episodes[1].name, "第二话");
+        assert_eq!(roads[0].episodes[1].name, "第二 话");
     }
 
     #[test]
@@ -1507,6 +1560,112 @@ mod tests {
         rule.search_list = "//div[contains(@class,'item')".into();
         let error = parse_search_html(&rule, "<div class='item'></div>").unwrap_err();
         assert!(error.contains("searchList"), "unexpected error: {error}");
+    }
+
+    #[tokio::test]
+    async fn empty_search_url_returns_unsupported_without_network() {
+        let mut rule = base_rule();
+        rule.search_url = "   ".into();
+        let err = search_anime(&rule, "test").await.unwrap_err();
+        assert!(
+            err.starts_with("UNSUPPORTED_SEARCH:"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn legacy_parsers_preserve_spaces_and_support_attr_and_data_href() {
+        let mut rule = base_rule();
+        rule.search_list = "//div[@class='card']".into();
+        rule.search_name = "./a/@title".into();
+        rule.search_result = "./a/@href".into();
+        let items = parse_search_html(
+            &rule,
+            r#"<div class="card"><a href="/v/1" title="  My  Anime  ">忽略</a></div>"#,
+        )
+        .unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].name, "My Anime");
+        assert_eq!(items[0].url, "/v/1");
+
+        rule.search_result = "./button".into();
+        let items = parse_search_html(
+            &rule,
+            r#"<div class="card"><a title="Data Link">x</a><button data-href="/v/2">Go</button></div>"#,
+        )
+        .unwrap();
+        assert_eq!(items[0].url, "/v/2");
+
+        rule.chapter_roads = "//div[@class='road']".into();
+        rule.chapter_result = ".//a".into();
+        let roads = parse_roads_html(
+            &rule,
+            r#"<div class="road"><a href="/e/1">  Episode  01  </a></div>"#,
+        )
+        .unwrap();
+        assert_eq!(roads[0].episodes[0].name, "Episode 01");
+    }
+
+    #[test]
+    fn effective_referer_prefers_configured_rule_referer() {
+        let mut rule = base_rule();
+        rule.base_url = "https://example.com/root".into();
+        assert_eq!(effective_referer(&rule), "https://example.com/root/");
+        rule.referer = "https://ref.example.com/".into();
+        assert_eq!(effective_referer(&rule), "https://ref.example.com/");
+    }
+
+    #[test]
+    fn cloudflare_challenge_detected_even_without_anti_crawler_flag() {
+        let html = "<html><title>Just a moment...</title><div class=\"cf-browser-verification\"></div></html>";
+        assert!(is_cloudflare_challenge_page(
+            reqwest::StatusCode::FORBIDDEN,
+            html
+        ));
+        assert!(is_cloudflare_challenge_page(reqwest::StatusCode::OK, html));
+        assert!(!is_cloudflare_challenge_page(
+            reqwest::StatusCode::OK,
+            "<html><body>正常番剧列表</body></html>"
+        ));
+    }
+
+    #[tokio::test]
+    async fn api_search_injects_page_template_variable() {
+        use wiremock::matchers::{method, path, query_param};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/search"))
+            .and(query_param("q", "芙莉莲"))
+            .and(query_param("p", "1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "items": [{ "id": "42", "name": "葬送的芙莉莲" }]
+            })))
+            .mount(&server)
+            .await;
+
+        let rule: AnimeRule = serde_json::from_value(serde_json::json!({
+            "api": "10",
+            "name": "page-api-test",
+            "baseURL": server.uri(),
+            "searchMode": "api",
+            "searchApiConfig": {
+                "request": {
+                    "method": "GET",
+                    "url": format!("{}/api/search", server.uri()),
+                    "query": { "q": "@keyword", "p": "@page" }
+                },
+                "listPath": "$.items[*]",
+                "namePath": "$.name",
+                "sourcePath": "$.id"
+            }
+        }))
+        .unwrap();
+        let items = search_anime(&rule, "芙莉莲").await.unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].name, "葬送的芙莉莲");
+        assert_eq!(items[0].url, "42");
     }
 
     #[test]

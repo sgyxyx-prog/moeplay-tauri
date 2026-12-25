@@ -205,6 +205,33 @@ describe("anime search：逐源状态与失败重试", () => {
     expect(store.mergedSearchResults[0].sources).toEqual(["源B"]);
     expect(store.error).toBeNull();
   });
+
+  it("区分 unsupported（无搜索地址）与 captcha（需人工验证）并暴露验证入口", async () => {
+    const verifyCalls: unknown[] = [];
+    const store = await loadStore((command, args) => {
+      switch (command) {
+        case "anime_search_all":
+          emitEvent("anime-search-source-status", { ruleName: "空源", status: "unsupported", count: 0, error: "该规则未配置搜索地址" });
+          emitEvent("anime-search-source-status", { ruleName: "盾源", status: "captcha", count: 0, error: "源站触发 Cloudflare/人机验证" });
+          return undefined;
+        case "anime_verify_rule_webview":
+          verifyCalls.push(args);
+          return { status: "opened" };
+        case "anime_bangumi_search":
+          return [[], 0];
+        default:
+          throw new Error(`unexpected command: ${command}`);
+      }
+    });
+
+    await store.search("芙莉莲");
+    expect(store.searchSourceStatus["空源"].status).toBe("unsupported");
+    expect(store.searchSourceStatus["盾源"].status).toBe("captcha");
+    expect(store.error).toContain("需要人机验证");
+
+    await store.openRuleVerification("盾源", "芙莉莲", "search");
+    expect(verifyCalls).toEqual([{ ruleName: "盾源", keywordOrUrl: "芙莉莲", mode: "search" }]);
+  });
 });
 
 // ── 规则目录：可更新检测 / 一键更新 / 缓存回退 ─────────────────────────

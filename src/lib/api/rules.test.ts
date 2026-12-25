@@ -7,6 +7,7 @@ import {
   getLoadedRules,
   getRulesMeta,
   importRule,
+  invalidateLoadedRulesCache,
   probeHealth,
   refreshLoadedRules,
   removeCustomRule,
@@ -253,5 +254,24 @@ describe("api/rules 热更新与健康检查命令", () => {
       }),
     );
     await expect(getHealth()).resolves.toEqual(list);
+  });
+
+  it("invalidateLoadedRulesCache 清空缓存后下次 getLoadedRules 重新加载", async () => {
+    let calls = 0;
+    setMockInvokeHandler(
+      mockRouter({
+        rules_load_all: () => {
+          calls++;
+          return [READY_RULE];
+        },
+      }),
+    );
+    invalidateLoadedRulesCache();
+    await getLoadedRules();
+    await getLoadedRules();
+    expect(calls).toBe(1);
+    invalidateLoadedRulesCache();
+    await getLoadedRules();
+    expect(calls).toBe(2);
   });
 });

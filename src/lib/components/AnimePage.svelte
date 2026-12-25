@@ -94,18 +94,22 @@
   // Keep the page renderable and let the dedicated calendar state communicate the
   // failure instead of leaking a TypeError through the page shell.
   const calendarItems = $derived(animeStore.calendar ?? []);
-  // 逐源搜索状态汇总（成功/无结果/失败）
+  // 逐源搜索状态汇总（成功/无结果/无搜索配置/需验证/失败）
   const sourceStatusSummary = $derived.by(() => {
     const values = Object.values(animeStore.searchSourceStatus);
     return {
       total: values.length,
       ok: values.filter((s) => s.status === "ok").length,
       empty: values.filter((s) => s.status === "empty").length,
+      unsupported: values.filter((s) => s.status === "unsupported").length,
+      captcha: values.filter((s) => s.status === "captcha").length,
       error: values.filter((s) => s.status === "error").length,
     };
   });
   const failedSourceDetails = $derived(
-    Object.entries(animeStore.searchSourceStatus).filter(([, s]) => s.status === "error"),
+    Object.entries(animeStore.searchSourceStatus).filter(
+      ([, s]) => s.status === "error" || s.status === "captcha" || s.status === "unsupported",
+    ),
   );
   let showSourceFailures = $state(false);
   const visibleMergedResults = $derived(showAllResults ? mergedResults : mergedResults.slice(0, SEARCH_GRID_LIMIT));
@@ -319,10 +323,20 @@
               {#if sourceStatusSummary.empty > 0}
                 <span class="source-status-empty">· {sourceStatusSummary.empty} 源无结果</span>
               {/if}
+              {#if sourceStatusSummary.unsupported > 0}
+                <span class="source-status-empty">· {sourceStatusSummary.unsupported} 源无搜索</span>
+              {/if}
+              {#if sourceStatusSummary.captcha > 0}
+                <button type="button" class="source-status-error" onclick={() => (showSourceFailures = !showSourceFailures)}>
+                  · {sourceStatusSummary.captcha} 源需验证 {showSourceFailures ? "▲" : "▼"}
+                </button>
+              {/if}
               {#if sourceStatusSummary.error > 0}
                 <button type="button" class="source-status-error" onclick={() => (showSourceFailures = !showSourceFailures)}>
                   · {sourceStatusSummary.error} 源失败 {showSourceFailures ? "▲" : "▼"}
                 </button>
+              {/if}
+              {#if sourceStatusSummary.error > 0 || sourceStatusSummary.captcha > 0}
                 <Button variant="ghost" size="sm" press={() => animeStore.retryFailedSources()}
                   disabled={animeStore.retryingSources.size > 0}>
                   {animeStore.retryingSources.size > 0 ? "重试中..." : "重试失败源"}
@@ -335,7 +349,18 @@
             {#if showSourceFailures && failedSourceDetails.length > 0}
               <ul class="source-failure-list">
                 {#each failedSourceDetails as [name, st] (name)}
-                  <li><span class="failure-source">{name}</span><span class="failure-reason">{st.error || "未知错误"}</span></li>
+                  <li>
+                    <span class="failure-source">{name}</span>
+                    <span class="failure-reason">
+                      {st.status === "captcha" ? "需验证" : st.status === "unsupported" ? "无搜索" : "失败"}
+                      · {st.error || "未知错误"}
+                    </span>
+                    {#if st.status === "captcha"}
+                      <Button variant="secondary" size="sm" press={() => void animeStore.openRuleVerification(name, animeStore.searchKeyword, "search")}>
+                        打开源站验证
+                      </Button>
+                    {/if}
+                  </li>
                 {/each}
               </ul>
             {/if}

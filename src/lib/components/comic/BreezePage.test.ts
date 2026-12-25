@@ -93,6 +93,8 @@ describe("BreezePage end-user flow", () => {
         };
       }
       if (command === "breeze_image") return "iVBORw0KGgoAAAANSUhEUg";
+      if (command === "history_list") return [];
+      if (command === "history_upsert") return args.item;
       throw new Error(`unexpected command: ${command}`);
     });
 
@@ -128,6 +130,12 @@ describe("BreezePage end-user flow", () => {
       chapterId: "chapter-1",
       externData: { chapter: "1", pages: 1 },
     });
+    expect(calls.find((call) => call.cmd === "history_upsert")?.args?.item).toMatchObject({
+      contentType: "manga",
+      sourceId: "breeze:md",
+      contentId: "breeze:md:kaguya",
+      chapterId: "chapter-1",
+    });
   });
 
   it("shows the catalog when nothing is installed yet", async () => {
@@ -146,5 +154,25 @@ describe("BreezePage end-user flow", () => {
     expect(await screen.findByText("社区漫画源")).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "拷贝漫画" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "安装" })).toBeInTheDocument();
+  });
+
+  it("shows update button when catalog version differs from installed", async () => {
+    setMockInvokeHandler((command) => {
+      if (command === "breeze_installed") {
+        return [{ uuid: "md", name: "MangaDex", version: "1.3.0", installed: true, hasScript: true }];
+      }
+      if (command === "breeze_catalog") {
+        return [{
+          repo: "https://github.com/example/mangadex",
+          manifest: { uuid: "md", name: "MangaDex", version: "1.4.0", describe: "英文漫画源" },
+        }];
+      }
+      if (command === "history_list") return [];
+      throw new Error(`unexpected command: ${command}`);
+    });
+
+    render(BreezePage, { props: { onclose: vi.fn() } });
+    await fireEvent.click(await screen.findByRole("button", { name: /插件源/ }));
+    expect(await screen.findByRole("button", { name: "更新 v1.4.0" })).toBeInTheDocument();
   });
 });

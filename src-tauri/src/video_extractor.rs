@@ -671,6 +671,7 @@ fn is_better_result(new: &VideoUrlResult, old: &VideoUrlResult) -> bool {
 async fn run_sniff(
     app: tauri::AppHandle,
     episode_url: String,
+    referer: Option<String>,
     user_agent: Option<String>,
     token: CancellationToken,
 ) -> Result<VideoUrlResult, String> {
@@ -684,6 +685,9 @@ async fn run_sniff(
     let url_parsed: url::Url = episode_url
         .parse()
         .map_err(|e: url::ParseError| e.to_string())?;
+    let clean_referer = referer
+        .map(|r| r.trim().to_string())
+        .filter(|r| r.starts_with("http://") || r.starts_with("https://"));
 
     // 用共享 best result + Notify 替代 oneshot：找到结果后继续 settle，可更新为更优地址。
     let best: Arc<Mutex<Option<VideoUrlResult>>> = Arc::new(Mutex::new(None));
@@ -703,7 +707,16 @@ async fn run_sniff(
     tracing::info!("[sniff] 创建嗅探窗口: label={}, url={}", label, episode_url);
     let label_log = label.clone();
 
-    let mut builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(url_parsed))
+    #[cfg(windows)]
+    let initial_url = if clean_referer.is_some() {
+        url::Url::parse("about:blank").expect("static blank URL")
+    } else {
+        url_parsed.clone()
+    };
+    #[cfg(not(windows))]
+    let initial_url = url_parsed.clone();
+
+    let mut builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(initial_url))
         .visible(false)
         .initialization_script(sniff_js())
         .inner_size(1280.0, 720.0);
@@ -825,20 +838,50 @@ async fn run_sniff(
         .map_err(|e| format!("创建提取窗口失败: {}", e))?;
 
     #[cfg(windows)]
-    webview
-        .with_webview(|platform| unsafe {
-            use windows_core::Interface;
-            let mute = || -> windows_core::Result<()> {
-                let core = platform.controller().CoreWebView2()?;
-                let audio =
-                    core.cast::<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8>()?;
-                audio.SetIsMuted(true)
-            };
-            if let Err(error) = mute() {
-                tracing::warn!("嗅探窗口静音失败: {error}");
-            }
-        })
-        .map_err(|e| format!("设置提取窗口静音失败: {e}"))?;
+    {
+        let nav_url = episode_url.clone();
+        let nav_referer = clean_referer.clone();
+        webview
+            .with_webview(move |platform| unsafe {
+                use windows_core::Interface;
+                let mute = || -> windows_core::Result<()> {
+                    let core = platform.controller().CoreWebView2()?;
+                    let audio = core
+                        .cast::<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8>()?;
+                    audio.SetIsMuted(true)
+                };
+                if let Err(error) = mute() {
+                    tracing::warn!("嗅探窗口静音失败: {error}");
+                }
+                if let Some(ref ref_url) = nav_referer {
+                    let nav = || -> windows_core::Result<()> {
+                        use webview2_com::Microsoft::Web::WebView2::Win32::{
+                            ICoreWebView2Environment2, ICoreWebView2_2,
+                        };
+                        let core2 = platform.controller().CoreWebView2()?.cast::<ICoreWebView2_2>()?;
+                        let env2 = platform.environment().cast::<ICoreWebView2Environment2>()?;
+                        let uri = windows_core::HSTRING::from(nav_url.as_str());
+                        let method = windows_core::HSTRING::from("GET");
+                        let headers =
+                            windows_core::HSTRING::from(format!("Referer: {ref_url}\r\n"));
+                        let req = env2.CreateWebResourceRequest(&uri, &method, None, &headers)?;
+                        core2.NavigateWithWebResourceRequest(&req)
+                    };
+                    if let Err(error) = nav() {
+                        tracing::warn!("嗅探窗口带 Referer 导航失败，回退普通导航: {error}");
+                        if let Ok(core) = platform.controller().CoreWebView2() {
+                            let uri = windows_core::HSTRING::from(nav_url.as_str());
+                            let _ = core.Navigate(&uri);
+                        }
+                    }
+                }
+            })
+            .map_err(|e| format!("设置提取窗口静音失败: {e}"))?;
+    }
+    #[cfg(not(windows))]
+    if let Some(ref _ref_url) = clean_referer {
+        tracing::debug!("[sniff] 当前平台不支持顶层导航自定义 Referer，将由 legacy 回退使用");
+    }
 
     // Spawn a polling task that checks window.__MOEPLAY_VIDEO_URL__ every 250ms.
     // Uses eval() to trigger sentinel navigation from JS side when URL found.
@@ -1117,6 +1160,38 @@ fn unwrap_player_url_if_stream(raw: &str) -> Option<String> {
     }
 }
 
+/// 当 `episode_url` 本身已是直链视频流，或经查询参数解包后直接命中视频流时，
+/// 立即返回结果，避免白白启动隐藏 WebView2 等待超时或把视频流当 HTML 文本下载。
+pub(crate) fn try_direct_stream_result(
+    episode_url: &str,
+    referer: Option<&str>,
+    session_id: Option<String>,
+) -> Option<VideoUrlResult> {
+    let trimmed = episode_url.trim();
+    if let Some(unwrapped) = unwrap_player_url_if_stream(trimmed) {
+        return Some(VideoUrlResult {
+            url: unwrapped,
+            source: "direct:unwrapped".into(),
+            tab_url: trimmed.to_string(),
+            session_id,
+        });
+    }
+    if is_video_stream_url(trimmed) {
+        let tab_url = referer
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+            .unwrap_or(trimmed)
+            .to_string();
+        return Some(VideoUrlResult {
+            url: trimmed.to_string(),
+            source: "direct:url".into(),
+            tab_url,
+            session_id,
+        });
+    }
+    None
+}
+
 /// Tauri command: extract the real video stream URL from an episode page.
 #[tauri::command]
 pub async fn anime_extract_video_url(
@@ -1132,6 +1207,19 @@ pub async fn anime_extract_video_url(
     tracing::info!("开始提取视频 URL: {}", episode_url);
     let scope = scope.or_else(|| session_id.clone());
     let token = state.0.invocation_token(scope.as_deref().unwrap_or(""));
+    if token.is_cancelled() {
+        return Err(CANCELLED_ERROR.into());
+    }
+    if let Some(direct) =
+        try_direct_stream_result(&episode_url, referer.as_deref(), session_id.clone())
+    {
+        tracing::info!(
+            "直链短路命中: {} (source: {})",
+            direct.url,
+            direct.source
+        );
+        return Ok(direct);
+    }
 
     let mut result = if use_legacy_parser {
         legacy_extract(
@@ -1142,7 +1230,15 @@ pub async fn anime_extract_video_url(
         )
         .await
     } else {
-        match run_sniff(app, episode_url.clone(), user_agent.clone(), token.clone()).await {
+        match run_sniff(
+            app,
+            episode_url.clone(),
+            referer.clone(),
+            user_agent.clone(),
+            token.clone(),
+        )
+        .await
+        {
             Ok(result) => Ok(result),
             Err(error) if error == CANCELLED_ERROR || token.is_cancelled() => {
                 Err(CANCELLED_ERROR.into())
@@ -1211,7 +1307,17 @@ pub async fn extract_video_url(
     app: tauri::AppHandle,
     target_url: String,
 ) -> Result<VideoUrlResult, String> {
-    let mut result = run_sniff(app, target_url.clone(), None, CancellationToken::new()).await?;
+    if let Some(direct) = try_direct_stream_result(&target_url, None, None) {
+        return Ok(direct);
+    }
+    let mut result = run_sniff(
+        app,
+        target_url.clone(),
+        None,
+        None,
+        CancellationToken::new(),
+    )
+    .await?;
     let player_url = result.url.clone();
     result.url = unwrap_player_url(&result.url);
     result.tab_url = player_url;
@@ -1287,6 +1393,31 @@ mod tests {
             unwrap_player_url(raw),
             "https://cdn.example.com/playlist.m3u8"
         );
+    }
+
+    #[test]
+    fn direct_stream_or_wrapped_stream_short_circuits_without_webview() {
+        let m3u8 = try_direct_stream_result(
+            "https://cdn.example.com/ep1/index.m3u8",
+            Some("https://site.example.com/"),
+            Some("sess-1".into()),
+        )
+        .unwrap();
+        assert_eq!(m3u8.source, "direct:url");
+        assert_eq!(m3u8.url, "https://cdn.example.com/ep1/index.m3u8");
+        assert_eq!(m3u8.tab_url, "https://site.example.com/");
+        assert_eq!(m3u8.session_id.as_deref(), Some("sess-1"));
+
+        let wrapped = try_direct_stream_result(
+            "https://player.example.com/?url=https%3A%2F%2Fcdn.example.com%2Fvideo.mp4",
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(wrapped.source, "direct:unwrapped");
+        assert_eq!(wrapped.url, "https://cdn.example.com/video.mp4");
+
+        assert!(try_direct_stream_result("https://site.example.com/play/123", None, None).is_none());
     }
 
     #[test]

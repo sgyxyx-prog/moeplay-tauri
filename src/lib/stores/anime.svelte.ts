@@ -109,9 +109,20 @@ export interface SearchItem {
 
 /** 单个源的搜索状态（后端 anime-search-source-status 事件 payload） */
 export interface AnimeSourceStatus {
-  status: "ok" | "empty" | "error";
+  status: "ok" | "empty" | "unsupported" | "captcha" | "error";
   count: number;
   error?: string;
+}
+
+function classifySourceSearchError(err: unknown): AnimeSourceStatus {
+  const msg = String(err ?? "");
+  if (msg.startsWith("UNSUPPORTED_SEARCH:")) {
+    return { status: "unsupported", count: 0, error: msg.replace(/^UNSUPPORTED_SEARCH:\s*/, "") };
+  }
+  if (msg.startsWith("CAPTCHA_REQUIRED:")) {
+    return { status: "captcha", count: 0, error: msg.replace(/^CAPTCHA_REQUIRED:\s*/, "") };
+  }
+  return { status: "error", count: 0, error: msg };
 }
 
 export interface Episode {
@@ -1402,7 +1413,7 @@ export const animeStore = {
         if (_searchResults.length === 0) _error = "未找到结果";
       } catch (e) {
         if (token !== _searchToken) return;
-        _searchSourceStatus = { [_selectedRule]: { status: "error", count: 0, error: String(e) } };
+        _searchSourceStatus = { [_selectedRule]: classifySourceSearchError(e) };
         _error = String(e);
       } finally {
         if (token === _searchToken) _loading = false;
@@ -1436,10 +1447,15 @@ export const animeStore = {
       await invokeCmd("anime_search_all", { keyword });
       if (token !== _searchToken) return;
       if (_searchResults.length === 0) {
-        const failedCount = Object.values(_searchSourceStatus).filter((s) => s.status === "error").length;
-        _error = failedCount > 0
-          ? `未找到结果（${failedCount} 个源检索失败，可到「规则」页更新规则）`
-          : "未找到结果";
+        const failedCount = Object.values(_searchSourceStatus).filter(
+          (s) => s.status === "error" || s.status === "captcha",
+        ).length;
+        const captchaCount = Object.values(_searchSourceStatus).filter((s) => s.status === "captcha").length;
+        _error = captchaCount > 0
+          ? `未找到结果（${captchaCount} 个源需要人机验证，可点击「验证」或切换其他源）`
+          : failedCount > 0
+            ? `未找到结果（${failedCount} 个源检索失败，可到「规则」页更新规则）`
+            : "未找到结果";
       }
     } catch (e) {
       if (token === _searchToken) _error = String(e);
@@ -1450,11 +1466,11 @@ export const animeStore = {
     }
   },
 
-  /** 对上一次搜索中失败的源逐个重试（单源命令），成功则把结果补进合并列表 */
+  /** 对上一次搜索中失败（含待验证）的源逐个重试（单源命令），成功则把结果补进合并列表 */
   async retryFailedSources() {
     if (!_searchKeyword.trim()) return;
     const failed = Object.entries(_searchSourceStatus)
-      .filter(([, s]) => s.status === "error")
+      .filter(([, s]) => s.status === "error" || s.status === "captcha")
       .map(([name]) => name)
       .filter((name) => !_retryingSources.has(name));
     if (failed.length === 0) return;
@@ -1476,13 +1492,22 @@ export const animeStore = {
         }
       } catch (e) {
         if (token !== _searchToken) return;
-        _searchSourceStatus = { ..._searchSourceStatus, [name]: { status: "error", count: 0, error: String(e) } };
+        _searchSourceStatus = { ..._searchSourceStatus, [name]: classifySourceSearchError(e) };
       } finally {
         const next = new Set(_retryingSources);
         next.delete(name);
         _retryingSources = next;
       }
     }
+  },
+
+  /** 打开源站人机验证窗口（不绕过挑战，供用户手动完成验证后重试）。 */
+  async openRuleVerification(ruleName: string, keywordOrUrl: string, mode: "search" | "roads" = "search") {
+    return invokeCmd("anime_verify_rule_webview", {
+      ruleName,
+      keywordOrUrl,
+      mode,
+    });
   },
 
   /** 跨源合并去重 + 触发首屏封面懒补。流式搜索期间每次源到达都会调用。 */

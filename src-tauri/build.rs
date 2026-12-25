@@ -447,6 +447,7 @@ const COMMANDS: &[&str] = &[
     "breeze_detail",
     "breeze_read",
     "breeze_image",
+    "breeze_import_local",
 ];
 
 fn main() {

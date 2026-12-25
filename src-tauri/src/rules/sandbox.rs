@@ -22,7 +22,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use rquickjs::context::intrinsic;
@@ -51,9 +51,9 @@ struct FetchResponse {
     /// 原始响应字节的 base64（供 Breeze 桥接构造标准 `Response.arrayBuffer()`）。
     body_base64: String,
     headers: HashMap<String, String>,
-    /// HTML 解析后的轻量 DOM 树（JSON 字符串），供 kazumi 风格 XPath 规则使用。
-    /// 非 HTML 响应或解析失败时为 None。
-    dom: Option<String>,
+    /// 响应可能是 HTML：在 JS 对象上挂惰性 `r.dom` getter，仅当规则真正读取
+    /// `r.dom` 时才调用 `html_to_dom_json`，避免 Breeze 与新 Kazumi XPath 白算 DOM。
+    may_be_html: bool,
 }
 
 /// 用 scraper 把 HTML 解析为轻量 DOM JSON 树：
@@ -119,7 +119,22 @@ fn html_to_dom_json(html: &str) -> Option<String> {
     serde_json::to_string(&serde_json::json!({ "t": "#root", "c": children })).ok()
 }
 
-/// 网络桥接器：在 worker 线程内使用独立的 tokio 当前线程 runtime 阻塞执行 reqwest。
+/// 进程级共享沙箱 HTTP runtime：避免每条 worker 线程的 `current_thread` runtime 在
+/// `block_on` 返回后停止轮询，导致 `reqwest::Client` 复用的 keep-alive socket 挂起超时，
+/// 也避免在 async 测试上下文内嵌套 `block_on` panic。
+fn shared_fetch_runtime() -> &'static tokio::runtime::Runtime {
+    static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RT.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("moeplay-sandbox-http")
+            .enable_all()
+            .build()
+            .expect("failed to build shared sandbox fetch runtime")
+    })
+}
+
+/// 网络桥接器：将 reqwest 请求投递到进程级共享 Tokio runtime，并同步等待结果返回。
 struct FetchBridge {
     http: reqwest::Client,
     rule_id: Arc<Mutex<String>>,
@@ -133,80 +148,75 @@ impl FetchBridge {
         headers: Vec<(String, String)>,
         body: Option<String>,
     ) -> Result<FetchResponse, String> {
-        // worker 是非 async 线程，这里临时构建一个 current-thread runtime 阻塞等待。
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| e.to_string())?;
-        rt.block_on(async {
-            let method =
-                reqwest::Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?;
-            let mut req = self.http.request(method, url);
-            for (k, v) in &headers {
-                req = req.header(k, v);
-            }
-            if let Some(b) = body {
-                req = req.body(b);
-            }
-            let rule_id = self.rule_id.lock().map(|g| g.clone()).unwrap_or_default();
-            let started = std::time::Instant::now();
-            let resp = req
-                .timeout(FETCH_TIMEOUT)
-                .send()
-                .await
-                .map_err(|e| e.to_string())?;
-            let status = resp.status().as_u16();
-            let resp_headers: HashMap<String, String> = resp
-                .headers()
-                .iter()
-                .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))
-                .collect();
-            let raw_bytes = resp.bytes().await.map_err(|e| e.to_string())?;
-            use base64::Engine as _;
-            let body_base64 = base64::engine::general_purpose::STANDARD.encode(&raw_bytes);
-            let mut body = String::from_utf8_lossy(&raw_bytes).into_owned();
-            // 仅对 HTML 响应做 DOM 解析（节省 CPU；JSON/二进制响应跳过）
-            let dom = if body.starts_with('<')
-                || resp_headers
+        let http = self.http.clone();
+        let url = url.to_string();
+        let method_str = method.to_string();
+        let rule_id = self.rule_id.lock().map(|g| g.clone()).unwrap_or_default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        shared_fetch_runtime().spawn(async move {
+            let res = async {
+                let method =
+                    reqwest::Method::from_bytes(method_str.as_bytes()).map_err(|e| e.to_string())?;
+                let mut req = http.request(method, &url);
+                for (k, v) in &headers {
+                    req = req.header(k, v);
+                }
+                if let Some(b) = body {
+                    req = req.body(b);
+                }
+                let started = std::time::Instant::now();
+                let resp = req
+                    .timeout(FETCH_TIMEOUT)
+                    .send()
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let status = resp.status().as_u16();
+                let resp_headers: HashMap<String, String> = resp
+                    .headers()
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))
+                    .collect();
+                let raw_bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+                use base64::Engine as _;
+                let body_base64 = base64::engine::general_purpose::STANDARD.encode(&raw_bytes);
+                // 先判定二进制 Content-Type，跳过对图片/音视频等数 MB 字节做无谓的 UTF-8 lossy 解码。
+                let content_type = resp_headers
                     .get("content-type")
-                    .is_some_and(|ct| ct.contains("text/html"))
-            {
-                html_to_dom_json(&body)
-            } else {
-                None
-            };
-            // Breeze 插件会把图片等二进制响应经 fetch().arrayBuffer() 转换成
-            // base64；Rust 侧再额外塞一份 UTF-8 lossy 的 body 会平白复制并
-            // 传输数 MB 无效文本。只对二进制类型清空 body，文本/JSON/HTML
-            // 规则行为保持不变。
-            let content_type = resp_headers
-                .get("content-type")
-                .map(|s| s.to_ascii_lowercase())
-                .unwrap_or_default();
-            if content_type.starts_with("image/")
-                || content_type.starts_with("audio/")
-                || content_type.starts_with("video/")
-                || content_type.starts_with("font/")
-                || content_type.contains("application/octet-stream")
-                || content_type.contains("application/pdf")
-            {
-                body.clear();
+                    .map(|s| s.to_ascii_lowercase())
+                    .unwrap_or_default();
+                let is_binary = content_type.starts_with("image/")
+                    || content_type.starts_with("audio/")
+                    || content_type.starts_with("video/")
+                    || content_type.starts_with("font/")
+                    || content_type.contains("application/octet-stream")
+                    || content_type.contains("application/pdf");
+                let body = if is_binary {
+                    String::new()
+                } else {
+                    String::from_utf8_lossy(&raw_bytes).into_owned()
+                };
+                let may_be_html = !body.is_empty()
+                    && (body.trim_start().starts_with('<') || content_type.contains("text/html"));
+                tracing::info!(
+                    rule_id,
+                    url,
+                    status,
+                    elapsed_ms = started.elapsed().as_millis() as u64,
+                    "规则 fetch 审计"
+                );
+                Ok::<FetchResponse, String>(FetchResponse {
+                    status,
+                    body,
+                    body_base64,
+                    headers: resp_headers,
+                    may_be_html,
+                })
             }
-            tracing::info!(
-                rule_id,
-                url,
-                status,
-                elapsed_ms = started.elapsed().as_millis() as u64,
-                "规则 fetch 审计"
-            );
-            Ok(FetchResponse {
-                status,
-                body,
-                body_base64,
-                headers: resp_headers,
-                dom,
-            })
-        })
+            .await;
+            let _ = tx.send(res);
+        });
+        rx.recv()
+            .map_err(|_| "沙箱 fetch 任务异常中止".to_string())?
     }
 }
 
@@ -300,6 +310,56 @@ impl Sandbox {
     /// 引擎持有它以便在取消/超时时直接调用 `runtime.set_interrupt_handler`（spec §3.3）。
     pub fn runtime(&self) -> Runtime {
         self.runtime.clone()
+    }
+
+    /// 在沙箱 QuickJS 上下文内执行宿主注入逻辑（供 Breeze 容器注入受限配置与定时器桥接）。
+    pub(crate) fn with_context<R, F>(&self, f: F) -> R
+    where
+        F: for<'js> FnOnce(Ctx<'js>) -> R,
+    {
+        self.context.with(f)
+    }
+
+    /// 评估一次脚本（如 Breeze 插件初始化时只编译/执行一次 runtime + bundle）。
+    pub(crate) fn eval_script(&self, script: &str) -> Result<(), String> {
+        self.context.with(|ctx| {
+            ctx.eval::<(), _>(script)
+                .map_err(|e| exception_info(&ctx, &e).0)
+        })
+    }
+
+    /// 在已加载脚本的沙箱内直接调用全局函数（避免每次调用重新编译整份脚本）。
+    pub(crate) fn call_loaded(
+        &self,
+        fn_name: &str,
+        args: Vec<JsonValue>,
+    ) -> Result<JsonValue, RuleExecError> {
+        self.context.with(|ctx| {
+            let f: Function = ctx
+                .globals()
+                .get(fn_name)
+                .map_err(|e| RuleExecError::ScriptError {
+                    message: format!("未找到函数 {fn_name}: {e}"),
+                    line: None,
+                })?;
+            let js_args: Vec<Value> = args
+                .iter()
+                .map(|a| json_to_js(&ctx, a))
+                .collect::<rquickjs::Result<_>>()
+                .map_err(|e| RuleExecError::BadReturn {
+                    message: format!("参数转换失败: {e}"),
+                })?;
+            let result = call_dynamic(&ctx, &f, &js_args).map_err(|e| {
+                let (message, line) = exception_info(&ctx, &e);
+                RuleExecError::ScriptError { message, line }
+            })?;
+            if let Some(promise) = result.as_promise() {
+                return drive_promise(promise.clone());
+            }
+            js_to_json(&result).map_err(|e| RuleExecError::BadReturn {
+                message: format!("返回结构不合法: {e}"),
+            })
+        })
     }
 
     /// 复位中断标记，并**重新安装** AtomicBool 驱动的中断处理器（worker 每轮取任务
@@ -463,10 +523,15 @@ fn build_fetch_function<'js>(
                 Ok(resp) => {
                     let obj = Object::new(ctx.clone())?;
                     obj.set("status", resp.status)?;
-                    obj.set("body", resp.body)?;
+                    obj.set("body", resp.body.clone())?;
                     obj.set("bodyBase64", resp.body_base64)?;
-                    if let Some(dom) = resp.dom {
-                        obj.set("dom", dom)?;
+                    if resp.may_be_html {
+                        let parse_dom =
+                            Function::new(ctx.clone(), |html: String| html_to_dom_json(&html))?;
+                        let define_lazy_dom: Function = ctx.eval(
+                            "(function(obj,parser,html){var cached,done=false;Object.defineProperty(obj,'dom',{enumerable:true,configurable:true,get:function(){if(!done){done=true;var v=parser(html);cached=v==null?undefined:v;}return cached;}});})",
+                        )?;
+                        define_lazy_dom.call::<_, ()>((obj.clone(), parse_dom, resp.body))?;
                     }
                     let h = Object::new(ctx.clone())?;
                     for (k, v) in &resp.headers {

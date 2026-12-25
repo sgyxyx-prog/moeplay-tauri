@@ -4,12 +4,15 @@
     breezeCatalog,
     breezeDetail,
     breezeErrorMessage,
+    breezeImportLocal,
     breezeInstalled,
     breezeInstall,
     breezeRead,
     breezeSearch,
     breezeUninstall,
+    clearBreezeImageCache,
     mergeBreezePlugins,
+    prefetchBreezeImage,
     type BreezeChapter,
     type BreezeComic,
     type BreezeDetail,
@@ -17,6 +20,8 @@
     type BreezePlugin,
     type BreezeReadResult,
   } from "../../api/breeze";
+  import { buildHistoryId, queryHistory, upsertHistory } from "../../history/historyApi";
+  import type { HistoryItem } from "../../history/types";
   import Icon from "../Icon.svelte";
   import { Button } from "../ui";
   import { PageHeader, PageShell } from "../ui-v2";
@@ -38,6 +43,9 @@
   let installBusy = $state("");
   let uninstallBusy = $state("");
   let uninstallCandidate = $state("");
+  let importBusy = $state(false);
+  let localImportInput: HTMLInputElement | undefined = $state();
+  let recentHistory = $state<HistoryItem[]>([]);
 
   let query = $state("");
   let searchedKeyword = $state("");
@@ -152,6 +160,93 @@
     closeDetail();
   }
 
+  async function loadRecentHistory() {
+    try {
+      const page = await queryHistory({ contentType: "manga", limit: 30 });
+      recentHistory = page.items.filter((item) => item.sourceId.startsWith("breeze:")).slice(0, 6);
+    } catch {
+      recentHistory = [];
+    }
+  }
+
+  function recordBreezeHistory(plugin: BreezePlugin, comic: BreezeComic, chapter: BreezeChapter) {
+    const contentId = `breeze:${plugin.uuid}:${comic.id}`;
+    const sourceId = `breeze:${plugin.uuid}`;
+    const item: HistoryItem = {
+      id: buildHistoryId(contentId, sourceId, chapter.id),
+      contentId,
+      contentType: "manga",
+      title: detail?.title || comic.title,
+      cover: detail?.coverUrl || comic.coverUrl || null,
+      sourceId,
+      chapterId: chapter.id,
+      chapterTitle: chapter.name,
+      pageIndex: 0,
+      positionSec: 0,
+      scrollPct: 0,
+      progress: 0,
+      updatedAt: Date.now(),
+      deviceId: "local",
+      deleted: false,
+    };
+    void upsertHistory(item)
+      .then(() => loadRecentHistory())
+      .catch(() => {});
+  }
+
+  async function resumeRecent(item: HistoryItem) {
+    const uuid = item.sourceId.replace(/^breeze:/, "");
+    const prefix = `breeze:${uuid}:`;
+    const comicId = item.contentId.startsWith(prefix) ? item.contentId.slice(prefix.length) : "";
+    if (!uuid || !comicId) return;
+    if (!installedPlugins.some((p) => p.uuid === uuid)) {
+      actionError = "对应 Breeze 插件尚未安装，无法继续阅读。";
+      return;
+    }
+    selectedUuid = uuid;
+    const comic: BreezeComic = {
+      id: comicId,
+      title: item.title,
+      subtitle: "",
+      coverUrl: item.cover ?? "",
+      extern: {},
+      metadata: [],
+      raw: {},
+    };
+    await openComic(comic);
+    if (item.chapterId && detail) {
+      const target = detail.chapters.find((c) => c.id === item.chapterId);
+      if (target) await openChapter(target);
+    }
+  }
+
+  async function handleLocalImport(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file || importBusy) return;
+    importBusy = true;
+    actionError = "";
+    actionNotice = "";
+    try {
+      const text = await file.text();
+      const imported = await breezeImportLocal(text, file.name);
+      await refresh(false);
+      if (imported?.uuid) {
+        selectedUuid = imported.uuid;
+        clearBreezeImageCache();
+        resetSearch();
+        closeDetail();
+        managerOpen = false;
+        actionNotice = `已导入本地插件「${imported.name}」`;
+      }
+    } catch (cause) {
+      actionError = `导入本地插件失败：${breezeErrorMessage(cause)}`;
+    } finally {
+      importBusy = false;
+    }
+  }
+
   async function installPlugin(plugin: BreezePlugin) {
     if (installBusy || uninstallBusy) return;
     installBusy = plugin.uuid;
@@ -159,12 +254,13 @@
     actionNotice = "";
     try {
       await breezeInstall(plugin.uuid);
+      clearBreezeImageCache();
       await refresh(false);
       selectedUuid = plugin.uuid;
       resetSearch();
       closeDetail();
       managerOpen = false;
-      actionNotice = `已安装「${plugin.name}」`;
+      actionNotice = plugin.hasUpdate ? `已更新「${plugin.name}」` : `已安装「${plugin.name}」`;
     } catch (cause) {
       actionError = `安装「${plugin.name}」失败：${breezeErrorMessage(cause)}`;
     } finally {
@@ -222,7 +318,7 @@
       loadingMore = true;
     }
     try {
-      const result = await breezeSearch(plugin.uuid, keyword, reset ? 1 : paging.page + 1);
+      const result = await breezeSearch(plugin.uuid, keyword, reset ? 1 : paging.page + 1, {}, plugin.home);
       if (current !== searchToken) return;
       if (reset) {
         searchResults = result.items;
@@ -253,7 +349,7 @@
     detailError = "";
     detailLoading = true;
     try {
-      const result = await breezeDetail(plugin.uuid, comic.id, comic.extern);
+      const result = await breezeDetail(plugin.uuid, comic.id, comic.extern, plugin.home);
       if (current !== detailToken) return;
       detail = result;
     } catch (cause) {
@@ -271,7 +367,7 @@
     readerBusy = chapter.id;
     readError = "";
     try {
-      const result = await breezeRead(plugin.uuid, comic.id, chapter.id, chapter.extern);
+      const result = await breezeRead(plugin.uuid, comic.id, chapter.id, chapter.extern, plugin.home);
       if (current !== readerToken) return;
       if (result.pages.length === 0) {
         readError = `章节「${chapter.name}」没有返回可阅读的页面。`;
@@ -286,6 +382,7 @@
         chapter,
         snapshot: result,
       };
+      recordBreezeHistory(plugin, comic, chapter);
       await tick();
       if (current === readerToken) readerScroll?.scrollTo({ top: 0, behavior: "auto" });
     } catch (cause) {
@@ -315,19 +412,69 @@
     return false;
   }
 
+  function handlePageLoaded(index: number) {
+    if (!reader) return;
+    const pages = reader.snapshot.pages;
+    for (const nextIndex of [index + 1, index + 2]) {
+      const target = pages[nextIndex];
+      if (target) prefetchBreezeImage(reader.uuid, target.url, target.extern);
+    }
+  }
+
   function handleWindowKeydown(event: KeyboardEvent) {
-    if (event.key !== "Escape" || installBusy || uninstallBusy) return;
-    if (reader) {
+    const target = event.target as HTMLElement | null;
+    const inField = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+    if (event.key === "Escape" && !installBusy && !uninstallBusy) {
+      if (reader) {
+        event.preventDefault();
+        closeReader();
+      } else if (selectedComic) {
+        event.preventDefault();
+        closeDetail();
+      }
+      return;
+    }
+    if (!reader || inField) return;
+    if (event.key === "[") {
       event.preventDefault();
-      closeReader();
-    } else if (selectedComic) {
+      moveChapter(-1);
+    } else if (event.key === "]") {
       event.preventDefault();
-      closeDetail();
+      moveChapter(1);
+    } else if (event.key === "ArrowRight" || event.key === "PageDown") {
+      if (readerScroll) {
+        const atBottom = readerScroll.scrollTop + readerScroll.clientHeight >= readerScroll.scrollHeight - 24;
+        if (atBottom && nextChapter) {
+          event.preventDefault();
+          moveChapter(1);
+        } else {
+          event.preventDefault();
+          readerScroll.scrollBy({ top: Math.max(240, readerScroll.clientHeight * 0.85), behavior: "smooth" });
+        }
+      } else if (nextChapter) {
+        event.preventDefault();
+        moveChapter(1);
+      }
+    } else if (event.key === "ArrowLeft" || event.key === "PageUp") {
+      if (readerScroll) {
+        const atTop = readerScroll.scrollTop <= 24;
+        if (atTop && prevChapter) {
+          event.preventDefault();
+          moveChapter(-1);
+        } else {
+          event.preventDefault();
+          readerScroll.scrollBy({ top: -Math.max(240, readerScroll.clientHeight * 0.85), behavior: "smooth" });
+        }
+      } else if (prevChapter) {
+        event.preventDefault();
+        moveChapter(-1);
+      }
     }
   }
 
   onMount(() => {
     void refresh(false);
+    void loadRecentHistory();
   });
 </script>
 
@@ -381,9 +528,21 @@
           <h2 id="bz-manager-title">社区漫画源</h2>
           <p class="bz-section-desc">从 Breeze 官方社区索引安装；也可以只保留你真正会用的源。</p>
         </div>
-        <Button variant="quiet" size="sm" press={() => void refresh(true)} loading={catalogLoading}>
-          <Icon name="refresh" size={14} />刷新
-        </Button>
+        <div class="bz-manager-actions">
+          <input
+            bind:this={localImportInput}
+            type="file"
+            accept=".cjs,.js,.mjs"
+            hidden
+            onchange={handleLocalImport}
+          />
+          <Button variant="secondary" size="sm" loading={importBusy} press={() => localImportInput?.click()}>
+            <Icon name="folder" size={14} />导入本地插件
+          </Button>
+          <Button variant="quiet" size="sm" press={() => void refresh(true)} loading={catalogLoading}>
+            <Icon name="refresh" size={14} />刷新
+          </Button>
+        </div>
       </div>
       {#if catalogError}
         <div class="bz-inline-error" role="alert">社区索引暂时不可用：{catalogError}。已安装的源不受影响，可稍后点「刷新」重试。</div>
@@ -416,6 +575,17 @@
               </div>
               <div class="bz-plugin-action">
                 {#if plugin.installed}
+                  {#if plugin.hasUpdate}
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      loading={installBusy === plugin.uuid}
+                      disabled={Boolean(installBusy || uninstallBusy)}
+                      press={() => void installPlugin(plugin)}
+                    >
+                      更新{plugin.latestVersion ? ` v${plugin.latestVersion}` : ""}
+                    </Button>
+                  {/if}
                   <Button
                     variant={uninstallCandidate === plugin.uuid ? "primary" : "quiet"}
                     size="sm"
@@ -665,6 +835,19 @@
             </div>
           </div>
         </div>
+        {#if recentHistory.length > 0}
+          <section class="bz-recent" aria-label="继续阅读">
+            <h3>继续阅读</h3>
+            <div class="bz-recent-grid">
+              {#each recentHistory as item (item.id)}
+                <button type="button" class="bz-recent-item" onclick={() => void resumeRecent(item)}>
+                  <strong>{item.title}</strong>
+                  <small>{item.chapterTitle || "继续阅读"}</small>
+                </button>
+              {/each}
+            </div>
+          </section>
+        {/if}
       {/if}
     </div>
   {/if}
@@ -707,6 +890,7 @@
               index={index}
               comicId={reader.comicId}
               chapterId={reader.chapter.id}
+              onloaded={handlePageLoaded}
             />
           {/key}
         {/each}
@@ -759,7 +943,15 @@
   .bz-plugin-info p { margin-top: 5px; color: var(--v2-color-text-secondary); font-size: 12px; line-height: 1.55; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .bz-plugin-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; color: var(--v2-color-text-muted); font-size: 11px; }
   .bz-active-label { color: var(--v2-color-accent); }
-  .bz-plugin-action { flex: 0 0 auto; align-self: center; }
+  .bz-plugin-action { flex: 0 0 auto; align-self: center; display: flex; align-items: center; gap: 6px; }
+  .bz-manager-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .bz-recent { margin-top: 18px; padding: 18px; border: 1px solid var(--bz-line); border-radius: 10px; background: var(--bz-card); }
+  .bz-recent h3 { font-size: 14px; font-weight: 650; color: var(--v2-color-text); margin-bottom: 10px; }
+  .bz-recent-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+  .bz-recent-item { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border: 1px solid var(--bz-line); border-radius: 7px; background: var(--bz-soft); color: inherit; text-align: left; cursor: pointer; }
+  .bz-recent-item:hover { border-color: var(--v2-color-accent); }
+  .bz-recent-item strong { font-size: 13px; color: var(--v2-color-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bz-recent-item small { font-size: 11px; color: var(--v2-color-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .bz-empty-manager { min-height: 170px; padding-block: 22px; }
 
   .bz-source-bar { display: flex; flex-direction: column; gap: 14px; margin-top: 22px; }

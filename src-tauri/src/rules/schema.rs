@@ -107,6 +107,8 @@ pub struct RuleManifest {
         skip_serializing_if = "Option::is_none"
     )]
     pub muli_sources: Option<bool>,
+    #[serde(default, alias = "usePost")]
+    pub use_post: bool,
 }
 
 /// 内容类型
@@ -448,6 +450,7 @@ pub fn normalize_kazumi(m: &mut RuleManifest) -> Result<(), RuleLoadError> {
     let chapter_roads = s(&m.chapter_roads);
     let chapter_result = s(&m.chapter_result);
     let base_js = serde_json::to_string(&format!("{base}/")).unwrap_or_default();
+    let use_post_js = if m.use_post { "true" } else { "false" };
     let api_search_json = api_search_config.as_deref().unwrap_or("null");
     let api_chapter_json = api_chapter_config.as_deref().unwrap_or("null");
 
@@ -470,9 +473,26 @@ function search(kw, page) {{
             r#"{adapter}
 function search(kw, page) {{
   try {{
-    var url = {search_url}.replace('@keyword', encodeURIComponent(kw));
-    return fetch(url, {{ headers: {headers} }}).then(function (r) {{
-      if (r.status !== 200 || !r.dom) return [];
+    var rawSearchUrl = {search_url};
+    if (!rawSearchUrl || !String(rawSearchUrl).trim()) {{
+      throw new Error('UNSUPPORTED_SEARCH: 该规则未配置搜索地址');
+    }}
+    var url = rawSearchUrl
+      .replace('@keyword', encodeURIComponent(kw))
+      .replace('@page', encodeURIComponent(String(page || 1)));
+    var reqPromise = {use_post_js}
+      ? (function () {{
+          var hashIdx = url.indexOf('#');
+          var withoutHash = hashIdx >= 0 ? url.slice(0, hashIdx) : url;
+          var qIdx = withoutHash.indexOf('?');
+          var postUrl = qIdx >= 0 ? withoutHash.slice(0, qIdx) : withoutHash;
+          var formBody = qIdx >= 0 ? withoutHash.slice(qIdx + 1) : '';
+          var postHeaders = Object.assign({{}}, {headers}, {{ 'Content-Type': 'application/x-www-form-urlencoded' }});
+          return fetch(postUrl, {{ method: 'POST', headers: postHeaders, body: formBody }});
+        }})()
+      : fetch(url, {{ headers: {headers} }});
+    return reqPromise.then(function (r) {{
+      if (r.status !== 200 || !(r.body || '').trim()) return [];
       var list = kzXPathDocument(r.body || '', {search_list});
       var out = [];
       for (var i = 0; i < list.length && i < 60; i++) {{
@@ -539,7 +559,7 @@ function chapter(detailUrl) {{
             r#"{adapter}
 function chapter(detailUrl) {{
   return fetch(detailUrl, {{ headers: {headers} }}).then(function (r) {{
-    if (r.status !== 200 || !r.dom) return [];
+    if (r.status !== 200 || !(r.body || '').trim()) return [];
     var roads = kzXPathDocument(r.body || '', {chapter_roads});
     var out = [];
     var idx = 0;

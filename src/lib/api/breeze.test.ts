@@ -199,4 +199,46 @@ describe("api/breeze Tauri commands", () => {
     expect(calls[4].args).toEqual({ uuid: "u1", url: "https://example.com/1.png", externData: { chapter: "1" } });
     expect(image).toBe("data:image/png;base64,iVBORw0KGgoAAA");
   });
+
+  it("supports data/relative URLs and detects plugin updates in mergeBreezePlugins", async () => {
+    const { mergeBreezePlugins, normalizeBreezeCatalog, normalizeBreezeInstalled, breezeImage, clearBreezeImageCache } = await import("./breeze");
+    const read = normalizeBreezeRead(
+      {
+        data: {
+          chapter: {
+            pages: [
+              { id: "p1", url: "/img/1.png" },
+              { id: "p2", url: "data:image/png;base64,AAAA" },
+            ],
+          },
+        },
+      },
+      "https://comic.example.com/reader/",
+    );
+    expect(read.pages.map((p) => p.url)).toEqual([
+      "https://comic.example.com/img/1.png",
+      "data:image/png;base64,AAAA",
+    ]);
+
+    const merged = mergeBreezePlugins(
+      normalizeBreezeCatalog([{ manifest: { uuid: "md", name: "MangaDex", version: "1.4.0" } }]),
+      normalizeBreezeInstalled([{ uuid: "md", name: "MangaDex", version: "1.3.0" }]),
+    );
+    expect(merged[0].hasUpdate).toBe(true);
+    expect(merged[0].latestVersion).toBe("1.4.0");
+
+    clearBreezeImageCache();
+    let imageCalls = 0;
+    setMockInvokeHandler((cmd) => {
+      if (cmd === "breeze_image") {
+        imageCalls += 1;
+        return "iVBORw0KGgoAAA";
+      }
+      return null;
+    });
+    const a = await breezeImage("md", "https://example.com/cache-test.png");
+    const b = await breezeImage("md", "https://example.com/cache-test.png");
+    expect(a).toBe(b);
+    expect(imageCalls).toBe(1);
+  });
 });

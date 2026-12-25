@@ -9,6 +9,7 @@
     index,
     comicId,
     chapterId,
+    onloaded,
   }: {
     uuid: string;
     url: string;
@@ -16,6 +17,7 @@
     index: number;
     comicId: string;
     chapterId: string;
+    onloaded?: (index: number) => void;
   } = $props();
 
   let container: HTMLElement | undefined = $state();
@@ -35,6 +37,7 @@
       const result = await breezeImage(uuid, url, extern);
       if (current !== requestId) return;
       src = result;
+      onloaded?.(index);
     } catch (cause) {
       if (current === requestId) error = breezeErrorMessage(cause);
     } finally {

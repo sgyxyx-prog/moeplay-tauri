@@ -314,6 +314,41 @@ pub async fn rules_get_health(app: tauri::AppHandle) -> Result<Vec<SourceHealthI
     health::get_health_info(&app)
 }
 
+/// 统一同步 KazumiRules 并同时刷新统一规则引擎（`RuleEngineState`）与旧番剧规则状态（`AnimeState`）。
+///
+/// 任意入口（启动前端、设置页手动同步、后台 6 小时周期任务）都经由此协调函数，
+/// 保证磁盘同步互斥、两个引擎不出现“只刷新了一边”的不对称状态，并统一广播事件。
+pub(crate) async fn sync_and_reload_kazumi(
+    app: &tauri::AppHandle,
+    force: bool,
+    always_import_legacy: bool,
+) -> Result<(KazumiSyncResult, usize, Vec<String>), String> {
+    let result = crate::rules::kazumi_sync::sync_from_kazumi(force).await;
+    let changed = result.added + result.updated > 0;
+    let mut upserted = 0usize;
+    let mut errors = Vec::new();
+    if changed || always_import_legacy {
+        if changed || force {
+            reload_rules_from_disk(app).await;
+        }
+        let anime_state = app.state::<crate::anime::AnimeState>();
+        let (count, import_errors) = crate::commands::import_kazumi_rules_from_disk(&anime_state)?;
+        upserted = count;
+        errors = import_errors;
+    }
+    if changed || (always_import_legacy && upserted > 0) {
+        let _ = tauri::Emitter::emit(
+            app,
+            "kazumi-rules-synced",
+            serde_json::json!({
+                "added": result.added,
+                "updated": result.updated,
+            }),
+        );
+    }
+    Ok((result, upserted, errors))
+}
+
 /// 从 KazumiRules 官方规则库同步（kazumi 更新源后，一键拉取最新规则）。
 /// 规则以 kazumi 原始格式落盘 `custom_rules/kazumi/`，下次 `rules_load_all`
 /// 时自动包装为可执行规则。有新增/更新时立即热重载引擎，并同时刷新旧番剧规则状态。
@@ -323,21 +358,9 @@ pub async fn rules_sync_kazumi(
     app: tauri::AppHandle,
     force: Option<bool>,
 ) -> Result<KazumiSyncResult, String> {
-    let result = crate::rules::kazumi_sync::sync_from_kazumi(force.unwrap_or(false)).await;
-    if result.added + result.updated > 0 {
-        reload_rules_from_disk(&app).await;
-        let anime_state = app.state::<crate::anime::AnimeState>();
-        if let Err(error) = crate::commands::import_kazumi_rules_from_disk(&anime_state) {
-            tracing::warn!("Kazumi 同步后刷新番剧规则失败: {error}");
-        }
-        let _ = tauri::Emitter::emit(
-            &app,
-            "kazumi-rules-synced",
-            serde_json::json!({
-                "added": result.added,
-                "updated": result.updated,
-            }),
-        );
+    let (result, _upserted, errors) = sync_and_reload_kazumi(&app, force.unwrap_or(false), false).await?;
+    if !errors.is_empty() {
+        tracing::warn!("Kazumi 同步后解析旧番剧规则出现 {} 条错误", errors.len());
     }
     Ok(result)
 }
@@ -771,6 +794,7 @@ var __my_adapted = myAdaptProvider(__my_provider, {{ baseUrl: {base_js}, content
         search_api_config: None,
         chapter_api_config: None,
         muli_sources: None,
+        use_post: false,
     };
     validate_manifest(&manifest).map_err(|e| e.message)?;
     Ok(manifest)
