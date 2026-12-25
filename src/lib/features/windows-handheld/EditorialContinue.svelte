@@ -37,7 +37,6 @@
   } = $props();
 
   const kinds = { game: "游戏", anime: "番剧", comic: "漫画", novel: "小说" };
-  const kindIcon = { game: "gamepad", anime: "film", comic: "image", novel: "book" };
 
   let fallbackSelectedId = $state<string | null>(null);
   const usingFallback = $derived(!selected && items.length === 0 && fallbackItems.length > 0);
@@ -51,8 +50,8 @@
   const recent = $derived(effectiveItems.slice(0, 24));
   const recentCardWidth = $derived(
     recent.length <= 4
-      ? Math.max(190, Math.floor((availableWidth - 80 - (recent.length - 1) * 14) / Math.max(1, recent.length)))
-      : 228,
+      ? Math.max(190, Math.floor((availableWidth - 88 - (recent.length - 1) * 14) / Math.max(1, recent.length)))
+      : 214,
   );
   const pinned = $derived(catalogStore.albums.filter((album) => album.pinned).slice(0, 4));
   let failedImages = $state<string[]>([]);
@@ -74,14 +73,14 @@
       && backdropSrc === effectiveSelected.hero.src,
     ),
   );
-  const metaChips = $derived.by(() => {
+  const metaLine = $derived.by(() => {
     const item = effectiveSelected;
-    if (!item) return [];
-    const out: string[] = [];
-    if (item.metadata?.developer) out.push(item.metadata.developer);
-    if (item.metadata?.releaseYear) out.push(String(item.metadata.releaseYear));
-    if (item.metadata?.rating && item.metadata.rating > 0) out.push(`★ ${item.metadata.rating.toFixed(1)}`);
-    return out;
+    if (!item) return "";
+    const parts = [kinds[item.kind]];
+    if (item.metadata?.developer) parts.push(item.metadata.developer);
+    if (item.metadata?.releaseYear) parts.push(String(item.metadata.releaseYear));
+    if (item.metadata?.rating && item.metadata.rating > 0) parts.push(`${item.metadata.rating.toFixed(1)} 分`);
+    return parts.join(" · ");
   });
   const displayTags = $derived((effectiveSelected?.metadata?.tags ?? []).slice(0, 3));
   const summaryLine = $derived(
@@ -100,6 +99,7 @@
 
 {#if effectiveSelected}
   <div class="immersive-home" class:solo={recent.length === 1 && !pinned.length}>
+    <!-- Full-bleed PS5/Switch-inspired stage — zero box border, seamless dissolve into dark canvas -->
     <section class="feature-stage" aria-label="继续当前作品">
       {#if backdropSrc}
         <img
@@ -120,35 +120,14 @@
         />
       {:else}
         <div class="stage-pattern" aria-hidden="true">
-          <span>{kinds[effectiveSelected.kind]}</span>
-          <strong>{Array.from(effectiveSelected.title).slice(0, 2).join("")}</strong>
-          <i></i>
+          <strong>{Array.from(effectiveSelected.title).slice(0, 1).join("")}</strong>
         </div>
       {/if}
-      <div class="stage-badge" aria-hidden="true">
-        <span class="stage-badge-dot"></span>
-        <span>{effectiveSelected.installed ? "READY TO PLAY" : "ARCHIVE"}</span>
-      </div>
       <div class="stage-copy">
-        <div class="stage-eyebrow-row">
-          <span class="type-pill">
-            <Icon name={kindIcon[effectiveSelected.kind]} size={14} />
-            {kinds[effectiveSelected.kind]} · {usingFallback ? "精选直达" : "接着上次"}
-          </span>
-          {#if effectiveSelected.favorite}
-            <span class="fav-pill"><Icon name="heartFill" size={12} /> 已收藏</span>
-          {/if}
-          {#each metaChips as chip (chip)}
-            <span class="meta-chip">{chip}</span>
-          {/each}
-        </div>
+        <p class="meta-line">{metaLine}{#if effectiveSelected.favorite} · 已收藏{/if}</p>
         <h1 title={effectiveSelected.title}>{effectiveSelected.title}</h1>
         <p class="progress-label">
-          <span>{effectiveSelected.progressLabel}</span>
-          {#if displayTags.length}
-            <span class="tag-sep" aria-hidden="true">·</span>
-            <span class="tag-inline">{displayTags.join(" / ")}</span>
-          {/if}
+          {effectiveSelected.progressLabel}{#if displayTags.length} · {displayTags.join(" / ")}{/if}
         </p>
         {#if summaryLine}
           <p class="stage-synopsis">{summaryLine}</p>
@@ -162,17 +141,15 @@
             disabled={!effectiveSelected.actions.some((action) => (action.id === "open" || action.id === "launch") && action.enabled)}
             onclick={() => onopen(effectiveSelected)}
           >
-            <Icon name={effectiveSelected.kind === "game" ? "gamepad" : "play"} size={19} />
+            <Icon name={effectiveSelected.kind === "game" ? "play" : "play"} size={18} />
             {effectiveSelected.primaryLabel}
           </button>
           <button class="secondary" onclick={onmore}>
-            <Icon name="grid" size={17} />
             作品操作
           </button>
           {#if usingFallback}
-            <button class="ghost" onclick={onlibrary}>
-              <Icon name="collection" size={17} />
-              全部藏馆
+            <button class="quiet" onclick={onlibrary}>
+              全部藏馆 <Icon name="arrowRight" size={15} />
             </button>
           {/if}
         </div>
@@ -182,11 +159,8 @@
     {#if recent.length > 1}
       <section class="recent-section" aria-label="最近使用">
         <div class="section-heading">
-          <div>
-            <h2>{usingFallback ? "随时开玩" : "继续探索"}</h2>
-            <span>{usingFallback ? "切换焦点即刻预览 · 按 A 启动" : "你的故事，从这里接上"}</span>
-          </div>
-          <button onclick={onlibrary}>进入藏馆 <Icon name="arrowRight" size={15} /></button>
+          <h2>{usingFallback ? "你的藏馆" : "最近游玩"}</h2>
+          <button onclick={onlibrary}>全部 <Icon name="arrowRight" size={14} /></button>
         </div>
         <div class="recent-rail">
           <VirtualList
@@ -220,9 +194,6 @@
                   {:else}
                     <WorkFallback title={item.title} kind={item.kind} />
                   {/if}
-                  {#if item.favorite}
-                    <span class="thumb-fav" aria-hidden="true"><Icon name="heartFill" size={11} /></span>
-                  {/if}
                 </span>
                 <span class="recent-meta">
                   <span class="recent-title">{item.title}</span>
@@ -241,9 +212,8 @@
         <div>
           {#each pinned as album}
             <button onclick={() => onalbum(album.id)}>
-              <Icon name="collection" size={16} />
               <span>{album.title}</span>
-              <small>{album.members.length} 部作品</small>
+              <small>{album.members.length}</small>
             </button>
           {/each}
         </div>
@@ -254,7 +224,6 @@
   <div class="welcome">
     <img class="welcome-art" src={animeBackdrop} alt="" aria-hidden="true" />
     <div class="welcome-copy">
-      <span class="welcome-eyebrow">MOEGAME · HANDHELD CONSOLE</span>
       <h1>从喜欢的作品开始</h1>
       <p>游玩、观看番剧或阅读漫画小说后，这里会自动接上你的进度。</p>
       <div class="welcome-actions">
@@ -273,31 +242,28 @@
     overflow: auto;
     display: flex;
     flex-direction: column;
-    gap: 14px;
-    padding: 0 0 8px;
+    gap: 12px;
+    padding: 0;
     scrollbar-width: thin;
-    scrollbar-color: rgba(216, 191, 140, 0.28) transparent;
+    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
   }
 
-  /* Seamless cinema hero stage floating on the console canvas */
+  /* Edge-to-edge borderless hero canvas — PS5 / SteamOS philosophy */
   .feature-stage {
     position: relative;
     isolation: isolate;
     flex: none;
-    height: clamp(316px, 49vh, 540px);
+    height: clamp(320px, 50vh, 540px);
     min-height: 310px;
+    margin: calc(var(--hh-gap) * -1.05) calc(var(--hh-gap) * -1.7) 0;
     overflow: hidden;
-    border-radius: 18px;
-    border: 1px solid rgba(247, 243, 235, 0.09);
-    background:
-      radial-gradient(ellipse 64% 80% at 80% 30%, color-mix(in srgb, var(--hh-accent, #d8bf8c) 24%, transparent), transparent 62%),
-      linear-gradient(120deg, rgba(10, 11, 16, 0.96) 0%, rgba(15, 16, 22, 0.88) 58%, rgba(20, 18, 24, 0.82) 100%);
-    box-shadow: 0 28px 72px rgba(0, 0, 0, 0.56);
+    background: #0b0b0d;
   }
   .immersive-home.solo .feature-stage {
     height: auto;
     flex: 1;
     min-height: 350px;
+    margin-bottom: calc(var(--hh-gap) * -1.05);
   }
   .feature-stage::after {
     content: "";
@@ -305,17 +271,8 @@
     inset: 0;
     pointer-events: none;
     background:
-      linear-gradient(90deg, rgba(8, 9, 13, 0.98) 0%, rgba(8, 9, 13, 0.9) 30%, rgba(8, 9, 13, 0.52) 56%, rgba(8, 9, 13, 0.12) 84%),
-      linear-gradient(0deg, rgba(8, 9, 13, 0.82) 0%, transparent 48%);
-  }
-  .feature-stage::before {
-    content: "";
-    position: absolute;
-    inset: auto auto 0 0;
-    width: 38%;
-    height: 2px;
-    background: linear-gradient(90deg, #e6cfa1, rgba(216, 191, 140, 0.2), transparent);
-    z-index: 2;
+      linear-gradient(90deg, #0b0b0d 0%, rgba(11, 11, 13, 0.92) 32%, rgba(11, 11, 13, 0.45) 60%, rgba(11, 11, 13, 0.08) 88%),
+      linear-gradient(180deg, rgba(11, 11, 13, 0.55) 0%, transparent 24%, transparent 62%, #0b0b0d 100%);
   }
 
   .stage-art {
@@ -323,7 +280,7 @@
     right: 0;
     top: 0;
     height: 100%;
-    width: 60%;
+    width: 62%;
     object-fit: contain;
     object-position: center right;
   }
@@ -335,166 +292,81 @@
   }
   .stage-art.character {
     right: 0;
-    width: 72%;
+    width: 70%;
     object-fit: cover;
-    object-position: 76% 18%;
-    opacity: 0.78;
+    object-position: 78% 18%;
+    opacity: 0.84;
   }
 
   .stage-pattern {
     position: absolute;
-    right: 5%;
-    top: 10%;
-    bottom: 10%;
-    width: 40%;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    overflow: hidden;
-    border: 1px solid rgba(216, 191, 140, 0.22);
-    border-radius: 18px;
-    background: radial-gradient(circle at 50% 35%, rgba(216, 191, 140, 0.14), rgba(14, 15, 20, 0.85));
-    color: #f4efe6;
-  }
-  .stage-pattern span {
-    font-size: 12px;
-    font-weight: 700;
-    letter-spacing: 0.24em;
-    color: #d8bf8c;
+    right: 6%;
+    top: 0;
+    bottom: 0;
+    width: 38%;
+    display: grid;
+    place-items: center;
+    pointer-events: none;
   }
   .stage-pattern strong {
     font-family: "Shippori Mincho", "Noto Serif SC", Georgia, serif;
-    font-size: clamp(56px, 8vw, 132px);
+    font-size: clamp(120px, 16vw, 240px);
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.06);
     line-height: 1;
-    letter-spacing: -0.06em;
-  }
-  .stage-pattern i {
-    width: 24%;
-    height: 2px;
-    background: linear-gradient(90deg, transparent, #d8bf8c, transparent);
   }
 
-  .stage-badge {
-    position: absolute;
-    top: 18px;
-    right: 20px;
-    z-index: 2;
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    padding: 5px 12px;
-    border-radius: 999px;
-    background: rgba(10, 11, 16, 0.62);
-    border: 1px solid rgba(244, 239, 230, 0.14);
-    backdrop-filter: blur(12px);
-    color: rgba(244, 239, 230, 0.8);
-    font-family: var(--font-mono, monospace);
-    font-size: 10px;
-    font-weight: 650;
-    letter-spacing: 0.16em;
-  }
-  .stage-badge-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 999px;
-    background: #6ee7b7;
-    box-shadow: 0 0 10px rgba(110, 231, 183, 0.8);
-  }
   .stage-copy {
     position: relative;
     z-index: 1;
-    width: min(60%, 700px);
+    width: min(58%, 680px);
     height: 100%;
-    padding: clamp(22px, 3vw, 48px);
-    padding-bottom: clamp(24px, 3.8vh, 48px);
+    padding: 24px clamp(28px, 3.6vw, 56px) clamp(26px, 3.8vh, 44px);
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
     justify-content: flex-end;
-    gap: clamp(7px, 1.05vh, 12px);
+    gap: 10px;
   }
-  .stage-eyebrow-row {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
+  .meta-line {
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    color: rgba(245, 245, 247, 0.62);
   }
-  .type-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 11px;
-    border-radius: 999px;
-    background: rgba(216, 191, 140, 0.14);
-    border: 1px solid rgba(216, 191, 140, 0.36);
-    color: #f0dbb0;
-    font-size: 12px;
-    font-weight: 660;
-    letter-spacing: 0.08em;
-  }
-  .fav-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 4px 10px;
-    border-radius: 999px;
-    background: rgba(244, 125, 155, 0.14);
-    border: 1px solid rgba(244, 125, 155, 0.34);
-    color: #ffb3c6;
-    font-size: 11px;
-    font-weight: 650;
-  }
-  .meta-chip {
-    padding: 4px 9px;
-    border-radius: 6px;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    color: rgba(244, 239, 230, 0.72);
-    font-size: 11px;
-    font-family: var(--font-mono, monospace);
-  }
-
   h1, h2, p { margin: 0; }
   h1 {
     max-width: 100%;
     flex-shrink: 0;
     font-family: "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif;
-    font-size: clamp(30px, 3.3vw, 56px);
+    font-size: clamp(32px, 3.6vw, 58px);
     line-height: 1.08;
     font-weight: 600;
     letter-spacing: -0.025em;
-    color: #faf6ee;
+    color: #ffffff;
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     line-clamp: 2;
     overflow: hidden;
     overflow-wrap: anywhere;
-    text-shadow: 0 6px 28px rgba(0, 0, 0, 0.72);
   }
   .progress-label {
     flex-shrink: 0;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: var(--hh-aux);
-    font-weight: 560;
-    color: rgba(244, 239, 230, 0.78);
+    font-size: 14px;
+    font-weight: 450;
+    color: rgba(245, 245, 247, 0.72);
     max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .tag-sep { opacity: 0.4; }
-  .tag-inline { color: rgba(216, 191, 140, 0.84); font-size: 12px; letter-spacing: 0.04em; }
   .stage-synopsis {
-    max-width: 48ch;
+    max-width: 46ch;
     font-size: 13px;
     line-height: 1.5;
-    color: rgba(244, 239, 230, 0.56);
+    color: rgba(245, 245, 247, 0.48);
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 1;
@@ -502,204 +374,152 @@
     overflow: hidden;
   }
   progress {
-    width: min(360px, 100%);
-    height: 4px;
-    accent-color: #d8bf8c;
-    border-radius: 999px;
+    width: min(320px, 100%);
+    height: 3px;
+    accent-color: #ffffff;
   }
+
   .stage-actions {
     flex-shrink: 0;
     display: flex;
+    align-items: center;
     flex-wrap: wrap;
     gap: 10px;
-    margin-top: 6px;
+    margin-top: 8px;
   }
   button {
     font: inherit;
     cursor: pointer;
-    min-height: var(--hh-target, 48px);
+    min-height: var(--hh-target, 44px);
   }
+  /* PS5 iconic high-contrast pure white pill CTA — zero metallic gradients */
   .stage-actions button,
   .welcome-actions button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 8px;
-    min-width: 134px;
-    border-radius: 11px;
-    padding: 10px 22px;
-    font-weight: 680;
-    transition: transform 160ms ease, background 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+    border-radius: 999px;
+    padding: 0 24px;
+    font-size: 14px;
+    font-weight: 650;
+    transition: background 140ms ease, color 140ms ease, transform 140ms ease;
   }
   .primary {
-    background: linear-gradient(135deg, #f3e6cb 0%, #d4b57a 100%);
-    border: 1px solid #faf1de;
-    color: #14110b !important;
-    box-shadow: 0 10px 28px rgba(216, 191, 140, 0.28);
+    min-width: 144px;
+    background: #ffffff;
+    border: 1px solid #ffffff;
+    color: #0b0b0d !important;
   }
   .primary:hover:not(:disabled) {
-    background: linear-gradient(135deg, #faf1dd 0%, #e1c58d 100%);
-    transform: translateY(-1px);
-    box-shadow: 0 14px 34px rgba(216, 191, 140, 0.36);
+    background: #e5e5ea;
+    border-color: #e5e5ea;
   }
-  .primary:disabled { opacity: 0.45; box-shadow: none; cursor: default; }
+  .primary:disabled { opacity: 0.4; cursor: default; }
   .secondary {
-    background: rgba(18, 20, 27, 0.72);
-    border: 1px solid rgba(244, 239, 230, 0.24);
-    color: #f7f3eb;
-    backdrop-filter: blur(14px);
+    background: rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #f5f5f7;
   }
   .secondary:hover {
-    background: rgba(34, 37, 48, 0.88);
-    border-color: rgba(216, 191, 140, 0.55);
+    background: rgba(255, 255, 255, 0.18);
   }
-  .ghost {
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(244, 239, 230, 0.14);
-    color: rgba(244, 239, 230, 0.84);
-    backdrop-filter: blur(10px);
+  .quiet {
+    background: transparent;
+    border: 0;
+    padding-inline: 12px;
+    color: rgba(245, 245, 247, 0.68);
   }
-  .ghost:hover {
-    background: rgba(255, 255, 255, 0.09);
-    border-color: rgba(244, 239, 230, 0.34);
-  }
-  button:focus-visible { outline: 2px solid #e6cfa1; outline-offset: 3px; }
+  .quiet:hover { color: #ffffff; }
+  button:focus-visible { outline: 2px solid #ffffff; outline-offset: 3px; }
 
-  /* Open-air floating console shelf — no heavy nested gray wrapper box */
+  /* Switch / PS5 clean bottom horizontal game shelf */
   .recent-section {
     flex: none;
     min-height: 0;
-    padding: 4px 2px 0;
-    border: 0;
-    background: transparent;
+    padding: 6px 0 4px;
   }
   .section-heading {
     display: flex;
     align-items: center;
     justify-content: space-between;
     margin-bottom: 10px;
-    gap: 16px;
-  }
-  .section-heading > div {
-    display: flex;
-    align-items: baseline;
-    gap: 12px;
-    min-width: 0;
   }
   h2 {
-    font-size: clamp(17px, 1.35vw, 22px);
-    font-weight: 700;
-    letter-spacing: -0.015em;
-    color: #f7f3eb;
-  }
-  .section-heading span {
-    color: rgba(244, 239, 230, 0.46);
-    font-size: 13px;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: rgba(245, 245, 247, 0.72);
   }
   .section-heading button {
-    display: flex;
+    display: inline-flex;
     align-items: center;
-    gap: 5px;
-    min-height: 36px;
-    padding: 0 12px;
-    border: 1px solid rgba(216, 191, 140, 0.24);
-    border-radius: 999px;
-    background: rgba(216, 191, 140, 0.08);
-    color: #ecd6a7;
-    font-size: 12px;
-    font-weight: 640;
-    white-space: nowrap;
+    gap: 4px;
+    min-height: 32px;
+    padding: 0 4px;
+    border: 0;
+    background: transparent;
+    color: rgba(245, 245, 247, 0.56);
+    font-size: 13px;
+    font-weight: 500;
   }
-  .section-heading button:hover {
-    background: rgba(216, 191, 140, 0.18);
-    border-color: rgba(216, 191, 140, 0.48);
-  }
+  .section-heading button:hover { color: #ffffff; }
 
   .recent-rail {
     height: 174px;
     min-height: 174px;
-    padding-top: 6px;
+    padding: 6px 0;
     box-sizing: border-box;
   }
-  .recent-rail :global(.wh-virtual-list) { --wh-gap: 14px; }
-  /* Full-bleed console deck tiles with frosted obsidian gradient scrim */
+  .recent-rail :global(.wh-virtual-list) { --wh-gap: 16px; }
+  /* Crisp double-gap Switch/PS5 focus ring on clean flat tiles */
   .recent-card {
     position: relative;
-    display: block;
+    display: flex;
+    flex-direction: column;
     width: 100%;
-    height: calc(100% - 6px);
+    height: calc(100% - 8px);
     padding: 0;
-    border: 1px solid rgba(244, 239, 230, 0.12);
-    border-radius: 14px;
-    background: #101218;
-    color: #faf6ee;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: #f5f5f7;
     text-align: left;
-    overflow: hidden;
-    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42);
-    transition: border-color 180ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms ease;
-  }
-  .recent-card::after {
-    content: "";
-    position: absolute;
-    left: 16%;
-    right: 16%;
-    bottom: 0;
-    height: 2px;
-    background: linear-gradient(90deg, transparent, #f0dbb0, transparent);
-    opacity: 0;
-    transition: opacity 200ms ease;
-    z-index: 3;
-  }
-  .recent-card:hover {
-    border-color: rgba(216, 191, 140, 0.48);
-    transform: translateY(-2px);
+    transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
   }
   .recent-card.selected {
-    border: 2px solid #ecd6a7;
-    transform: translateY(-5px);
-    box-shadow: 0 0 0 3px rgba(216, 191, 140, 0.2), 0 20px 42px rgba(0, 0, 0, 0.62);
+    transform: translateY(-2px);
   }
-  .recent-card.selected::after { opacity: 1; }
   .thumb {
-    position: absolute;
-    inset: 0;
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    width: 100%;
     display: grid;
     place-items: center;
     overflow: hidden;
-    background: #101218;
+    border-radius: 6px;
+    background: #18181b;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+    transition: box-shadow 160ms ease;
+  }
+  .recent-card:hover .thumb {
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+  }
+  .recent-card.selected .thumb {
+    box-shadow: 0 0 0 2px #0b0b0d, 0 0 0 4px #ffffff;
   }
   .thumb img {
     width: 100%;
     height: 100%;
     object-fit: cover;
-    transition: transform 320ms ease;
-  }
-  .recent-card.selected .thumb img { transform: scale(1.05); }
-  .thumb-fav {
-    position: absolute;
-    top: 9px;
-    right: 9px;
-    width: 24px;
-    height: 24px;
-    display: grid;
-    place-items: center;
-    border-radius: 999px;
-    background: rgba(10, 11, 16, 0.74);
-    color: #ff9eb5;
-    backdrop-filter: blur(8px);
-    z-index: 2;
   }
   .recent-meta {
-    position: absolute;
-    inset: auto 0 0 0;
-    z-index: 2;
     display: flex;
     flex-direction: column;
-    justify-content: flex-end;
-    gap: 2px;
+    gap: 1px;
+    padding: 8px 2px 0;
     min-width: 0;
-    padding: 26px 13px 11px;
-    background: linear-gradient(180deg, transparent 0%, rgba(8, 9, 13, 0.84) 44%, rgba(7, 8, 12, 0.96) 100%);
   }
   .recent-title,
   .recent-card small {
@@ -708,12 +528,18 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .recent-title { font-size: 13.5px; font-weight: 700; color: #faf6ee; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6); }
-  .recent-card small { font-size: 11px; color: rgba(244, 239, 230, 0.64); }
+  .recent-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: rgba(245, 245, 247, 0.72);
+    transition: color 140ms ease;
+  }
+  .recent-card.selected .recent-title { color: #ffffff; }
+  .recent-card small { font-size: 11px; color: rgba(245, 245, 247, 0.42); }
 
   .pinned-section {
     flex: none;
-    padding: 8px 2px 4px;
+    padding: 8px 0 4px;
   }
   .pinned-section > div {
     display: flex;
@@ -722,32 +548,33 @@
     margin-top: 8px;
   }
   .pinned-section button {
-    display: flex;
+    display: inline-flex;
     align-items: center;
     gap: 8px;
+    min-height: 38px;
     white-space: nowrap;
-    border: 1px solid rgba(244, 239, 230, 0.12);
-    border-radius: 10px;
-    background: rgba(18, 20, 27, 0.85);
-    color: #f4efe6;
-    padding: 8px 14px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 6px;
+    background: #141417;
+    color: #f5f5f7;
+    padding: 0 14px;
+    font-size: 13px;
   }
-  .pinned-section button:hover { border-color: rgba(216, 191, 140, 0.45); }
-  .pinned-section small { color: rgba(244, 239, 230, 0.52); }
+  .pinned-section button:hover { border-color: rgba(255, 255, 255, 0.36); }
+  .pinned-section small { color: rgba(245, 245, 247, 0.45); }
 
   .welcome {
     position: relative;
     isolation: isolate;
     min-height: 100%;
+    margin: calc(var(--hh-gap) * -1.05) calc(var(--hh-gap) * -1.7);
     display: flex;
     align-items: center;
-    padding: clamp(28px, 5vw, 68px);
+    padding: clamp(32px, 5vw, 72px);
     box-sizing: border-box;
     overflow: hidden;
-    border: 1px solid rgba(244, 239, 230, 0.1);
-    border-radius: 18px;
-    background: linear-gradient(135deg, #0b0c10 0%, #14151c 62%, #1d1915 100%);
-    color: #f4efe6;
+    background: #0b0b0d;
+    color: #f5f5f7;
   }
   .welcome-art {
     position: absolute;
@@ -757,9 +584,9 @@
     height: 100%;
     object-fit: cover;
     object-position: 75% 20%;
-    opacity: 0.36;
-    mask-image: linear-gradient(90deg, transparent 0%, #000 65%);
-    -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 65%);
+    opacity: 0.42;
+    mask-image: linear-gradient(90deg, transparent 0%, #000 62%);
+    -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 62%);
     z-index: -1;
   }
   .welcome-copy {
@@ -767,88 +594,29 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 14px;
-    max-width: 580px;
+    max-width: 540px;
   }
-  .welcome-eyebrow {
-    font-family: var(--font-mono, monospace);
-    font-size: 11px;
-    letter-spacing: 0.22em;
-    color: #d8bf8c;
-  }
-  .welcome p { color: rgba(244, 239, 230, 0.66); font-size: var(--hh-body); line-height: 1.6; }
+  .welcome p { color: rgba(245, 245, 247, 0.62); font-size: 15px; line-height: 1.6; }
   .welcome-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
 
   @media (max-width: 960px) {
-    .feature-stage { min-height: 290px; height: clamp(290px, 46vh, 420px); }
-    .stage-badge {
-    position: absolute;
-    top: 18px;
-    right: 20px;
-    z-index: 2;
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    padding: 5px 12px;
-    border-radius: 999px;
-    background: rgba(10, 11, 16, 0.62);
-    border: 1px solid rgba(244, 239, 230, 0.14);
-    backdrop-filter: blur(12px);
-    color: rgba(244, 239, 230, 0.8);
-    font-family: var(--font-mono, monospace);
-    font-size: 10px;
-    font-weight: 650;
-    letter-spacing: 0.16em;
-  }
-  .stage-badge-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 999px;
-    background: #6ee7b7;
-    box-shadow: 0 0 10px rgba(110, 231, 183, 0.8);
-  }
-  .stage-copy { width: 78%; padding: 20px; }
+    .feature-stage { min-height: 280px; height: clamp(280px, 46vh, 400px); margin: -10px -10px 0; }
+    .stage-copy { width: 78%; padding: 18px; }
     .stage-art:not(.wide) { width: 52%; }
-    .stage-art.character { width: 70%; }
-    .section-heading span, .stage-synopsis, .meta-chip { display: none; }
+    .stage-art.character { width: 68%; }
+    .stage-synopsis { display: none; }
   }
   @media (max-height: 550px) {
-    .feature-stage { min-height: 246px; height: 246px; }
-    .immersive-home.solo .feature-stage { min-height: 246px; }
-    .stage-badge {
-    position: absolute;
-    top: 18px;
-    right: 20px;
-    z-index: 2;
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    padding: 5px 12px;
-    border-radius: 999px;
-    background: rgba(10, 11, 16, 0.62);
-    border: 1px solid rgba(244, 239, 230, 0.14);
-    backdrop-filter: blur(12px);
-    color: rgba(244, 239, 230, 0.8);
-    font-family: var(--font-mono, monospace);
-    font-size: 10px;
-    font-weight: 650;
-    letter-spacing: 0.16em;
-  }
-  .stage-badge-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 999px;
-    background: #6ee7b7;
-    box-shadow: 0 0 10px rgba(110, 231, 183, 0.8);
-  }
-  .stage-copy { width: 82%; padding: 15px; gap: 5px; justify-content: center; }
-    .stage-eyebrow-row, .stage-synopsis { display: none; }
-    .stage-copy h1 { font-size: 25px; -webkit-line-clamp: 2; line-clamp: 2; }
+    .feature-stage { min-height: 244px; height: 244px; }
+    .immersive-home.solo .feature-stage { min-height: 244px; }
+    .stage-copy { width: 82%; padding: 14px 18px; gap: 5px; justify-content: center; }
+    .meta-line, .stage-synopsis { display: none; }
+    .stage-copy h1 { font-size: 26px; -webkit-line-clamp: 2; line-clamp: 2; }
     .stage-actions { margin-top: 2px; }
-    .stage-actions button { min-height: 44px; padding: 6px 12px; min-width: 0; }
-    .recent-rail { height: 150px; min-height: 150px; }
-    .stage-badge { display: none; }
+    .stage-actions button { min-height: 40px; padding: 0 14px; min-width: 0; }
+    .recent-rail { height: 144px; min-height: 144px; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .feature-stage, .recent-card, .stage-actions button, .thumb img { transition: none; }
+    .recent-card, .thumb, .stage-actions button { transition: none; }
   }
 </style>

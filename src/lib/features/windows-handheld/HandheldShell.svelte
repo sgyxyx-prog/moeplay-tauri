@@ -27,8 +27,6 @@
   import { loadAdaptiveChromaPalette } from "../media-workspace/chroma/imagePalette";
   import Icon from "../../components/Icon.svelte";
   import WorkFallback from "./WorkFallback.svelte";
-  import homeAmbientArt from "../../assets/handheld/home-ambient.webp";
-  import heroAmbientArt from "../../assets/themes/borderless-lumen/wallpaper-1-v245.webp";
 
   let { children, taskActiveCount = 0, taskFailedCount = 0 }: { children: Snippet; taskActiveCount?: number; taskFailedCount?: number } = $props();
   const tabs: { id: HandheldTab; label: string }[] = [{ id: "continue", label: "继续" }, { id: "library", label: "藏馆" }, { id: "discover", label: "发现" }, { id: "mine", label: "我的" }];
@@ -86,19 +84,10 @@
   const accentSource = $derived(tab === "library" && snapshot.libraryView === "albums" && snapshot.albumId
     ? catalogStore.albums.find(album => album.id === snapshot.albumId)?.cover
     : featured?.hero?.src ?? featured?.cover?.src);
-  const shellBackdropSrc = $derived(
-    featured?.hero?.src && !failedImages.includes(featured.hero.src)
-      ? featured.hero.src
-      : featured?.cover?.src && !failedImages.includes(featured.cover.src)
-        ? featured.cover.src
-        : tab === "mine"
-          ? homeAmbientArt
-          : heroAmbientArt,
-  );
   $effect(() => {
     const source = accentSource;
     let current = true;
-    accentColor = "#d8bf8c";
+    accentColor = "#ffffff";
     if (source) void loadAdaptiveChromaPalette(source).then(palette => {
       if (current && palette.source === "media") accentColor = `rgb(${palette.accent.r},${palette.accent.g},${palette.accent.b})`;
     }).catch(() => {});
@@ -268,53 +257,57 @@
 </script>
 
 <div bind:this={root} class="handheld-shell" class:compact={metrics.compact} class:light={displayProfile.profile.lightEffects} data-testid="windows-handheld-shell" style={`--hh-body:${metrics.body}px;--hh-aux:${metrics.auxiliary}px;--hh-target:${metrics.target}px;--hh-gap:${metrics.gap}px;--hh-keyboard:${inset}px;--hh-accent:${accentColor}`}>
-  {#if !displayProfile.profile.lightEffects}
-    <div class="shell-ambient" aria-hidden="true">
-      <img src={shellBackdropSrc} alt="" />
-    </div>
-  {/if}
   <header class="header">
-    <span class="brand">萌游<span>HANDHELD</span></span>
+    <span class="brand">萌游</span>
     <nav aria-label="掌机主栏目">
       <kbd class="nav-shoulder" aria-hidden="true">{glyph("pageLeft")}</kbd>
       {#each tabs as item}<button class:active={tab === item.id && browse} aria-current={tab === item.id && browse ? "page" : undefined} onclick={() => switchTab(item.id)}>{item.label}</button>{/each}
       <kbd class="nav-shoulder" aria-hidden="true">{glyph("pageRight")}</kbd>
     </nav>
     <span class="header-clock" aria-hidden="true">{clockLabel}</span>
-    <button class="icon-button" aria-label="搜索内容" onclick={() => showPanel("search")}><Icon name="search" size={20} /></button>
-    <button class="icon-button" aria-label="快捷面板" onclick={() => showPanel("quick")}><Icon name="settings" size={20} /></button>
-    <button class="desktop-exit-btn" aria-label="切回桌面模式" title="切回桌面模式" onclick={exitToDesktop}><Icon name="monitor" size={18} /><span>桌面</span></button>
+    <button class="icon-button" aria-label="搜索内容" onclick={() => showPanel("search")}><Icon name="search" size={19} /></button>
+    <button class="icon-button" aria-label="快捷面板" onclick={() => showPanel("quick")}><Icon name="settings" size={19} /></button>
+    <button class="desktop-exit-btn" aria-label="切回桌面模式" title="切回桌面模式" onclick={exitToDesktop}><Icon name="monitor" size={17} /><span>桌面</span></button>
   </header>
   <main class="body" class:inner={!browse}>
     {#if !browse}
       <div class="inner-heading"><button onclick={back}>← 返回{tabs.find(t => t.id === tab)?.label}</button><span>{getViewLabel(uiStore.currentView)}</span><button onpointerdown={e => e.preventDefault()} onclick={keyboard}>打开键盘</button></div>
       <div class="route-content">{@render children()}</div>
     {:else if tab === "mine"}
-      <div class="mine-hero">
-        <img class="mine-hero-art" src={homeAmbientArt} alt="" aria-hidden="true" />
-        <div class="mine-hero-copy">
-          <div class="mine-top-row">
-            <span class="mine-kicker">CONSOLE CONTROL CENTER</span>
-            <span class="mine-status-chip"><i aria-hidden="true"></i>自动更新通道 :8443</span>
+      <div class="system-split">
+        <div class="system-menu">
+          <div class="menu-group">
+            <span class="menu-group-label">内容与库</span>
+            <button class="menu-row" onclick={() => { switchTab("library"); handheldSession.patch({ filter: "all", kind: "all" }); }}><Icon name="clock" size={18} /><strong>完整历史与内容库</strong><small>按最近使用排序</small><Icon name="chevronRight" size={16} /></button>
+            <button class="menu-row" onclick={() => { switchTab("library"); handheldSession.patch({ filter: "favorites", kind: "all" }); }}><Icon name="heart" size={18} /><strong>收藏</strong><small>已收藏的游戏与媒体</small><Icon name="chevronRight" size={16} /></button>
+            <button class="menu-row" onclick={() => void gameStore.importGame()}><Icon name="plus" size={18} /><strong>导入本地游戏</strong><small>选择本机可执行文件</small><Icon name="chevronRight" size={16} /></button>
+            <button class="menu-row" onclick={() => navigateTo("steam-import")}><Icon name="steam" size={18} /><strong>平台导入</strong><small>Steam 游戏库</small><Icon name="chevronRight" size={16} /></button>
           </div>
+          <div class="menu-group">
+            <span class="menu-group-label">系统与维护</span>
+            {#each [{view:"tasks",label:"任务",sub:`${taskActiveCount} 项进行中 · ${taskFailedCount} 项失败`,icon:"download"},{view:"sources",label:"来源",sub:"搜索、解析与可用状态",icon:"layers"},{view:"downloads",label:"离线与下载",sub:"本机下载任务",icon:"folder"},{view:"backup",label:"游戏存档备份",sub:"现有存档备份与恢复",icon:"save"},{view:"settings",label:"设置与同步",sub:"WebDAV、显示与手柄",icon:"settings"}] as tool}
+              <button class="menu-row" onclick={() => navigateTo(tool.view)}><Icon name={tool.icon} size={18} /><strong>{tool.label}</strong><small>{tool.sub}</small><Icon name="chevronRight" size={16} /></button>
+            {/each}
+          </div>
+        </div>
+        <aside class="system-overview" aria-label="系统概览">
           <h1>我的</h1>
-          <div class="mine-stats-row">
-            <div class="mine-stat"><strong>{handheldContentStore.library.length}</strong><span>馆藏总数</span></div>
-            <div class="mine-stat"><strong>{totalGamesCount}</strong><span>游戏库</span></div>
-            <div class="mine-stat"><strong>{totalFavorites}</strong><span>已收藏</span></div>
-            <div class="mine-stat"><strong>{totalPlayHours}h</strong><span>总游玩</span></div>
+          <div class="overview-metrics">
+            <div><strong>{handheldContentStore.library.length}</strong><span>馆藏总数</span></div>
+            <div><strong>{totalGamesCount}</strong><span>游戏库</span></div>
+            <div><strong>{totalFavorites}</strong><span>已收藏</span></div>
+            <div><strong>{totalPlayHours}h</strong><span>总游玩</span></div>
           </div>
-        </div>
-        <div class="mine-quick-actions">
-          <button class="mine-pill" onclick={triggerUpdateCheck}><Icon name="download" size={16} />检查更新</button>
-          <button class="mine-pill accent" onclick={exitToDesktop}><Icon name="monitor" size={16} />切回桌面</button>
-        </div>
-      </div>
-      <div class="tools">
-        <button class="tool-tile" style="--tile-accent:#e6cfa1" onclick={() => { switchTab("library"); handheldSession.patch({ filter: "all", kind: "all" }); }}><span class="tool-icon"><Icon name="clock" size={23} /></span><span class="tool-copy"><strong>完整历史与内容库</strong><small>按最近使用排序</small></span><Icon name="arrowRight" size={17} /></button>
-        <button class="tool-tile" style="--tile-accent:#ff9eb5" onclick={() => { switchTab("library"); handheldSession.patch({ filter: "favorites", kind: "all" }); }}><span class="tool-icon"><Icon name="heart" size={23} /></span><span class="tool-copy"><strong>收藏</strong><small>已收藏的游戏与媒体</small></span><Icon name="arrowRight" size={17} /></button>
-        <button class="tool-tile" style="--tile-accent:#7ee3cc" onclick={() => void gameStore.importGame()}><span class="tool-icon"><Icon name="plus" size={23} /></span><span class="tool-copy"><strong>导入本地游戏</strong><small>选择本机可执行文件</small></span><Icon name="arrowRight" size={17} /></button>
-        {#each [{view:"steam-import",label:"平台导入",sub:"Steam 游戏库",icon:"steam",accent:"#8cb8ff"},{view:"tasks",label:"任务",sub:`${taskActiveCount} 项进行中 · ${taskFailedCount} 项失败`,icon:"download",accent:"#cab0ff"},{view:"sources",label:"来源",sub:"搜索、解析与可用状态",icon:"layers",accent:"#7ee3cc"},{view:"downloads",label:"离线与下载",sub:"本机下载任务",icon:"folder",accent:"#8cb8ff"},{view:"backup",label:"游戏存档备份",sub:"现有存档备份与恢复",icon:"save",accent:"#f2ca7e"},{view:"settings",label:"设置与同步",sub:"WebDAV、显示与手柄",icon:"settings",accent:"#e6cfa1"}] as tool}<button class="tool-tile" style={`--tile-accent:${tool.accent}`} onclick={() => navigateTo(tool.view)}><span class="tool-icon"><Icon name={tool.icon} size={23} /></span><span class="tool-copy"><strong>{tool.label}</strong><small>{tool.sub}</small></span><Icon name="arrowRight" size={17} /></button>{/each}
+          <dl class="overview-meta">
+            <div><dt>当前界面</dt><dd>Windows 掌机</dd></div>
+            <div><dt>更新渠道</dt><dd>国内直连（自动回退 GitHub）</dd></div>
+            <div><dt>运行任务</dt><dd>{taskActiveCount} 进行中 · {taskFailedCount} 失败</dd></div>
+          </dl>
+          <div class="overview-actions">
+            <button class="primary" onclick={exitToDesktop}><Icon name="monitor" size={16} />切回桌面</button>
+            <button onclick={triggerUpdateCheck}><Icon name="download" size={16} />检查更新</button>
+          </div>
+        </aside>
       </div>
     {:else if tab === "continue"}
       <EditorialContinue items={rows} fallbackItems={handheldContentStore.library.slice(0, 8)} {selected} availableWidth={size.width} recentOffset={snapshot.recentScrollOffset} onrecentScroll={offset => handheldSession.patch({ recentScrollOffset: offset })} onselect={select} onopen={item => void handheldContentStore.activate(item)} onmore={() => showPanel("wheel")} onalbum={openAlbum} onlibrary={() => switchTab("library")} onsearch={() => showPanel("search")} onimport={() => void gameStore.importGame()} />
@@ -329,12 +322,15 @@
             <div class="library-switch"><button class="active">全部作品</button><button onclick={() => handheldSession.patch({ libraryView: "albums" })}>我的专题 · {catalogStore.albums.length}</button></div>
           {/if}
         </div>
-        <span>{tab === "discover" ? snapshot.query || "全站聚合探索" : `${rows.length} 项内容`}</span>
+        <span>{tab === "discover" ? snapshot.query || "" : `${rows.length} 项内容`}</span>
       </div>
-      <div class="filters">
-        <div class="kind-tabs" aria-label="内容分类">{#each kinds as kind}<button class:active={snapshot.kind === kind.id} aria-pressed={snapshot.kind === kind.id} onclick={() => handheldSession.patch({ kind: kind.id, scrollOffset: 0 })}>{kind.label}</button>{/each}</div>
-        {#if tab !== "discover"}<label><span class="sr-only">筛选</span><select aria-label="内容筛选" value={snapshot.filter} onchange={e => handheldSession.patch({ filter: e.currentTarget.value as typeof snapshot.filter })}><option value="all">所有内容</option><option value="favorites">收藏</option><option value="local">本机可用</option></select></label><label><span class="sr-only">排序</span><select aria-label="内容排序" value={snapshot.sort} onchange={e => handheldSession.patch({ sort: e.currentTarget.value as typeof snapshot.sort })}><option value="recent">最近使用</option><option value="title">名称排序</option></select></label>{:else}<button class="discover-search-trigger" onclick={() => showPanel("search")}><Icon name="search" size={15} /><span>快速搜索</span><kbd>{glyph("activate")}</kbd></button>{/if}
-      </div>
+      {#if tab === "library"}
+        <div class="filters">
+          <div class="kind-tabs" aria-label="内容分类">{#each kinds as kind}<button class:active={snapshot.kind === kind.id} aria-pressed={snapshot.kind === kind.id} onclick={() => handheldSession.patch({ kind: kind.id, scrollOffset: 0 })}>{kind.label}</button>{/each}</div>
+          <label><span class="sr-only">筛选</span><select aria-label="内容筛选" value={snapshot.filter} onchange={e => handheldSession.patch({ filter: e.currentTarget.value as typeof snapshot.filter })}><option value="all">所有内容</option><option value="favorites">收藏</option><option value="local">本机可用</option></select></label>
+          <label><span class="sr-only">排序</span><select aria-label="内容排序" value={snapshot.sort} onchange={e => handheldSession.patch({ sort: e.currentTarget.value as typeof snapshot.sort })}><option value="recent">最近使用</option><option value="title">名称排序</option></select></label>
+        </div>
+      {/if}
       {#if tab === "discover"}
         <div class="discovery"><Discovery query={snapshot.query} kind={snapshot.kind} request={searchRequest} onsearch={() => showPanel("search")} onquicksearch={runQuickSearch} onnavigate={view => navigateTo(view)} /></div>
       {:else if rows.length}
@@ -345,44 +341,25 @@
                 <button class="content-row" class:selected={selected?.id === item.id} data-focus-key={item.id} aria-label={item.title + "，" + item.progressLabel} onclick={() => select(item)} ondblclick={() => void handheldContentStore.activate(item)} onfocus={() => select(item)}>
                   <span class="gallery-art">
                     {#if item.cover?.src && !failedImages.includes(item.cover.src)}<img src={item.cover.src} alt="" loading="lazy" decoding="async" onerror={() => imageFailed(item.cover!.src)} />{:else}<WorkFallback title={item.title} kind={item.kind} />{/if}
-                    {#if item.favorite}<span class="card-fav-badge" aria-hidden="true"><Icon name="heartFill" size={12} /></span>{/if}
                   </span>
-                  <span class="row-copy"><small>{labels[item.kind]}{item.favorite ? " · 已收藏" : ""}</small><strong>{item.title}</strong><span>{item.progressLabel}</span></span>
+                  <span class="row-copy"><strong>{item.title}</strong><span>{item.progressLabel}{item.favorite ? " · 已收藏" : ""}</span></span>
                 </button>
-                {#if selected?.id === item.id}<button class="card-action" disabled={!item.actions.some(action => (action.id === "open" || action.id === "launch") && action.enabled)} onclick={() => void handheldContentStore.activate(item)}><Icon name="play" size={15} />{item.primaryLabel}</button>{/if}
               </div>
             {/snippet}
           </VirtualList></div>
         </div>
         {#if selected && rows.length > 1 && size.height >= 640}
           <section class="library-spotlight" aria-label="当前选中作品概览">
-            <span class="spotlight-thumb" aria-hidden="true">
-              {#if selected.cover?.src && !failedImages.includes(selected.cover.src)}
-                <img src={selected.cover.src} alt="" />
-              {:else}
-                <WorkFallback title={selected.title} kind={selected.kind} />
-              {/if}
-            </span>
             <div class="spotlight-copy">
-              <div class="spotlight-meta">
-                <span class="spotlight-kind">{labels[selected.kind]}</span>
-                {#if selected.favorite}<span class="spotlight-fav"><Icon name="heartFill" size={11} /> 已收藏</span>{/if}
-                {#if selected.metadata?.developer}<span>{selected.metadata.developer}</span>{/if}
-                {#if selected.metadata?.releaseYear}<span>{selected.metadata.releaseYear}</span>{/if}
-                {#if selected.metadata?.rating && selected.metadata.rating > 0}<span class="spotlight-score">★ {selected.metadata.rating.toFixed(1)}</span>{/if}
-                <span>{selected.progressLabel}</span>
-              </div>
-              <div class="spotlight-title-row">
-                <h3>{selected.title}</h3>
-                {#if selected.metadata?.tags?.length}
-                  <div class="spotlight-tags">{#each selected.metadata.tags.slice(0, 4) as tag (tag)}<span>{tag}</span>{/each}</div>
-                {/if}
-              </div>
+              <h3>{selected.title}</h3>
+              <p class="spotlight-meta">
+                {labels[selected.kind]}{#if selected.metadata?.developer} · {selected.metadata.developer}{/if}{#if selected.metadata?.releaseYear} · {selected.metadata.releaseYear}{/if}{#if selected.metadata?.rating && selected.metadata.rating > 0} · {selected.metadata.rating.toFixed(1)} 分{/if} · {selected.progressLabel}{#if selected.metadata?.tags?.length} · {selected.metadata.tags.slice(0, 3).join(" / ")}{/if}
+              </p>
             </div>
             <div class="spotlight-actions">
-              <button class="primary" disabled={!selected.actions.some(action => (action.id === "open" || action.id === "launch") && action.enabled)} onclick={() => void handheldContentStore.activate(selected)}><Icon name={selected.kind === "game" ? "gamepad" : "play"} size={17} />{selected.primaryLabel}</button>
-              <button onclick={() => void handheldContentStore.openDetails(selected)}><Icon name="book" size={16} />详情</button>
-              <button onclick={() => showPanel("wheel")}><Icon name="grid" size={16} />操作</button>
+              <button class="primary" disabled={!selected.actions.some(action => (action.id === "open" || action.id === "launch") && action.enabled)} onclick={() => void handheldContentStore.activate(selected)}><Icon name="play" size={15} />{selected.primaryLabel}</button>
+              <button onclick={() => void handheldContentStore.openDetails(selected)}>详情</button>
+              <button onclick={() => showPanel("wheel")}>操作</button>
             </div>
           </section>
         {/if}
@@ -409,543 +386,455 @@
 </div>
 
 <style>
-  .handheld-shell {width:100%;height:100%;min-width:0;min-height:0;display:flex;flex-direction:column;padding-bottom:var(--hh-keyboard);box-sizing:border-box;font:500 var(--hh-body)/1.5 var(--font-ui,sans-serif);overflow:hidden;position:relative;}
-  .light :global(*) {animation:none!important;}
-  .header {display:flex;align-items:center;flex-shrink:0;} nav {display:flex;flex:1;}
-  button,select,input {font:inherit;} button,select {min-height:var(--hh-target);padding:8px 18px;cursor:pointer;} button:disabled {opacity:.5;cursor:default;}
-  .body {flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;}
-  .body > :global(.album-index),.body > :global(.album-detail) {flex:1;min-height:0;}
-  .section-heading {display:flex;align-items:end;justify-content:space-between;gap:16px;}
-  h1 {margin:0;font-weight:760;} h2 {font-size:clamp(22px,2.2vw,40px);line-height:1.25;margin:10px 0;}
-  .section-heading>span {font-size:var(--hh-aux);max-width:45%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
-  .library-switch {display:flex;align-items:center;flex:none;}
-  .filters {display:flex;align-items:center;flex-shrink:0;}.kind-tabs {display:flex;flex:1;min-width:0;overflow:auto;}
-  .filters select {font-size:var(--hh-aux);padding:8px;}
-  .list-area {min-height:0;overflow:hidden;}
-  .row-copy {min-width:0;}.row-copy strong,.row-copy small,.row-copy>span {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-  .row-copy small,.row-copy>span {font-size:var(--hh-aux);}
-  .panel-actions {display:flex;gap:10px;flex-wrap:wrap;}
-  p {color:var(--hh-muted);font-size:var(--hh-aux);}
-  .hints {display:flex;align-items:center;gap:20px;padding:4px calc(var(--hh-gap)*2);font-size:var(--hh-aux);flex-shrink:0;}
-  .hints>span {display:flex;gap:7px;align-items:center;white-space:nowrap;}
-  kbd {min-width:23px;text-align:center;font:650 12px/22px var(--font-ui,sans-serif);padding:0 4px;}
-  .hints button {margin-left:auto;font-size:var(--hh-aux);}
-  .empty {margin:auto;max-width:680px;text-align:center;}.empty-symbol {font-size:48px;}.empty>div {display:flex;justify-content:center;gap:12px;flex-wrap:wrap;}
-  .tools {display:grid;gap:var(--hh-gap);overflow:auto;}.tools button {text-align:left;padding:20px;}.tools small {display:block;margin-top:8px;font-size:var(--hh-aux);}
-  .discovery {flex:1;min-height:0;}.inner {padding:0;gap:0;}.inner-heading {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 16px;font-size:var(--hh-aux);flex-shrink:0;}
-  .inner-heading button {font-size:var(--hh-aux);}.route-content {position:relative;flex:1;min-height:0;overflow:hidden;contain:layout paint;isolation:isolate;z-index:1;}
-  .field {display:flex;flex-direction:column;gap:12px;margin:0 0 20px;}.field input:not([type=range]) {min-height:48px;border-radius:10px;padding:12px;width:100%;box-sizing:border-box;}
-  .field input[type=range] {min-height:44px;width:100%;accent-color:var(--hh-action);}.check {display:flex;gap:12px;align-items:center;min-height:48px;cursor:pointer;color:#f4efe6;}
-  .check input[type="checkbox"] {
-    appearance: none;
-    -webkit-appearance: none;
-    width: 22px;
-    height: 22px;
-    flex: none;
-    margin: 0;
-    border-radius: 6px;
-    border: 1.5px solid rgba(216, 191, 140, 0.44);
-    background: #171a22;
-    display: grid;
-    place-items: center;
-    cursor: pointer;
-    transition: background 150ms ease, border-color 150ms ease;
-  }
-  .check input[type="checkbox"]:checked {
-    background: linear-gradient(135deg, #f3e6cb 0%, #d4b57a 100%);
-    border-color: #faf1de;
-  }
-  .check input[type="checkbox"]:checked::after {
-    content: "";
-    width: 6px;
-    height: 11px;
-    border: solid #14110b;
-    border-width: 0 2.2px 2.2px 0;
-    transform: rotate(42deg) translate(-0.5px, -1px);
-  }
-  .keyboard-settings {display:flex;gap:8px;flex-wrap:wrap;margin-top:20px;}.keyboard-settings button {font-size:14px;}
-  .quick-controls {display:grid;align-content:start;gap:10px;}.quick-controls .field {gap:5px;margin:0;}.quick-controls p {margin:0;}.quick-links {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}.quick-links button {padding-inline:8px;}
-  .local-results,.album-picks {display:grid;gap:5px;max-height:34vh;overflow:auto;margin:14px 0;padding:10px 0;}
-  .local-results button,.album-picks button {display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;text-align:left;}
-  .local-results strong {flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
-  .sr-only {position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);}
-  :global(.handheld-drawer) {bottom:var(--hh-keyboard,0)!important;font-size:var(--hh-body,18px);max-height:100dvh;}
-  .compact .shoulder-hint {display:none;}.compact .filters {gap:4px;}.compact .kind-tabs {flex:1 1 auto;}.compact .kind-tabs button {padding-inline:9px;}.compact .hints {gap:10px;padding:4px 10px;}.compact :global(.handheld-drawer) {width:100%!important;max-width:100%!important;}
-  @media(max-height:550px) {.filters {gap:4px;}.filters select {max-width:110px;}}
-  @media(prefers-reduced-motion:reduce) {.handheld-shell * {scroll-behavior:auto!important;}}
-  /* 清透掌机视觉层。动态 --hh-accent 由壳层统一下发。 */
-  .handheld-shell {--hh-muted:#657085;--hh-action:color-mix(in srgb,var(--hh-accent) 70%,#403198);--accent:var(--hh-action);--accent-ring:color-mix(in srgb,var(--hh-action) 46%,transparent);--bg-void:#f2f3f7;background:linear-gradient(155deg,#f8f9fc,#f2f3f7 58%,#eceef5);color:#202535;}
-  .handheld-shell.light {background:#f4f5fa;}
-  .header {background:#151d30;border-bottom:1px solid #35415d;backdrop-filter:blur(14px);padding:8px calc(var(--hh-gap)*1.75);gap:12px;}
-  .light .header,.light .hints {backdrop-filter:none;}
-  .brand {font-size:22px;color:#d4caff;letter-spacing:-.045em;white-space:nowrap;}.brand span {color:#f5f6fc;}
-  .header nav {justify-content:center;gap:4px;}
-  .header nav button {border-radius:999px;min-height:44px;padding:8px 19px;font-weight:720;background:transparent;color:#cbd1e0;}
-  .header nav button.active,.header nav button.active:hover {color:#251f45;background:#eeeaff;box-shadow:none;}
-  .handheld-shell button,.handheld-shell select {border-radius:12px;color:#202535;background:#ffffffbc;border:1px solid #d8dae7;}
-  .handheld-shell button:hover {background:#f0eefb;}
-  .handheld-shell .header nav button {border:0;background:transparent;color:#cbd1e0;}
-  .handheld-shell .header nav button.active,.handheld-shell .header nav button.active:hover {background:#eeeaff;color:#251f45;}
-  .handheld-shell .icon-button {background:#ffffff1a;border:1px solid #ffffff45;color:#f2f3fb;}
-  .handheld-shell button:focus-visible,.handheld-shell select:focus-visible,.handheld-shell input:focus-visible {outline:3px solid #5849b4;outline-offset:2px;}
-  .icon-button {display:grid;place-items:center;padding:0;min-width:var(--hh-target);background:#fff;}
-  .body {padding:calc(var(--hh-gap)*1.1) calc(var(--hh-gap)*1.75);gap:calc(var(--hh-gap)*.85);}
-  .section-heading {min-height:48px;}.section-heading h1 {font-size:clamp(25px,2.5vw,40px);letter-spacing:-.035em;}
-  .section-heading>span {color:#697186;}
-  .library-switch {border:0;padding:0;gap:5px;}.library-switch button {min-height:44px;border-radius:999px;background:transparent;border-color:transparent;padding-inline:18px;}
-  .library-switch button.active {background:#e8e5f8;color:#4f4299;border:1px solid #bbb3e6;font-weight:740;}
-  .filters {gap:10px;}.kind-tabs {gap:5px;}.kind-tabs button {background:transparent;border-color:transparent;border-radius:999px;min-height:44px;padding:7px 17px;color:#596377;}
-  .kind-tabs button.active {color:#4e3f9d;background:#e8e5f8;border-color:#bbb3e6;}
-  .filters select {background:#fff;border-color:#d6d9e6;color:#273047;} option {background:#fff;color:#273047;}
-  .collection {display:block;flex:1;min-height:0;}.list-area {height:100%;}.list-area :global(.wh-virtual-list) {--wh-gap:14px;}
-  .gallery-card {position:relative;width:100%;height:100%;overflow:hidden;border:1px solid #dce0ed;border-radius:16px;background:#fff;box-shadow:0 3px 12px #343f6210;box-sizing:border-box;}
-  .gallery-card.selected {border:2px solid var(--hh-action);box-shadow:0 8px 22px #5d52a62c;}
-  .content-row,.content-row.selected {width:100%;height:100%;min-height:0;display:flex;flex-direction:column;align-items:stretch;gap:0;text-align:left;padding:7px;border:0;border-radius:14px;background:transparent;box-shadow:none;}
-  .content-row:hover,.content-row.selected:hover {background:transparent;}
-  .gallery-art {display:grid;place-items:center;flex:1;min-height:0;overflow:hidden;border-radius:11px;background:#24304b;color:#fff;}
-  .gallery-art img {width:100%;height:100%;object-fit:cover;border-radius:0;}
-  .row-copy {height:64px;flex:none;padding:6px 2px 0;display:flex;flex-direction:column;gap:0;box-sizing:border-box;}
-  .row-copy small {color:#6252b4;font-size:12px;}.row-copy strong {color:#273047;font-weight:740;}.row-copy>span {color:#687386;}
-  .card-action {position:absolute;top:calc(100% - 111px);right:12px;min-height:44px;max-width:calc(100% - 24px);display:flex;align-items:center;gap:4px;padding:6px 10px;color:#fff!important;background:var(--hh-action)!important;border:0!important;border-radius:10px!important;font-size:13px;font-weight:730;box-shadow:0 4px 12px #3d318665;}
-  .handheld-shell .primary {background:var(--hh-action);color:#fff;border:1px solid transparent;border-radius:12px;font-weight:740;}
-  .handheld-shell .primary:hover {background:color-mix(in srgb,var(--hh-action) 82%,#261b67);}
-  .tools {grid-template-columns:repeat(3,minmax(0,1fr));}.tools button {background:#fff;border-color:#e1e3ee;border-radius:16px;box-shadow:0 3px 14px #2d38570d;}
-  .tools small {color:#697186;}.empty-symbol {color:#7464c4;}.empty p,.handheld-shell p {color:#657085;}
-  .hints {min-height:54px;background:#151d30;border-top:1px solid #35415d;backdrop-filter:blur(14px);gap:18px;color:#e4e8f1;}
-  .hints kbd {border:1px solid #7f89a1;color:#e9e5ff;border-radius:7px;background:#36405a;}
-  .handheld-shell .hints button {border:0;background:transparent;color:#e9e5ff;}
-  .inner-heading {background:#f4f5fa;color:#202535;border-bottom:1px solid #e1e3ef;}
-  .handheld-shell .field input:not([type=range]),.handheld-shell .field select {background:#fff;color:#202535;border-color:#d5d9e7;}
-  :global(.handheld-drawer) {background:#fbfbff!important;color:#202535!important;border-left:1px solid #dfe1eb!important;box-shadow:-16px 0 42px #34385c2e;width:min(540px,48vw)!important;}
-  :global(.handheld-drawer button),:global(.handheld-drawer select),:global(.handheld-drawer input) {color:#202535;background:#fff;border-color:#d5d9e7;border-radius:12px;}
-  :global(.handheld-drawer .v2-drawer__close) {width:44px;min-width:44px;min-height:44px;border:1px solid #dce0e9;border-radius:12px;background:#f2f3f8;color:#263049;}
-  :global(.handheld-drawer .primary) {background:var(--hh-action)!important;color:#fff!important;}
-  .local-results,.album-picks {border-top:1px solid #dfe1ec;}.local-results>span {color:#594aae;font-weight:700;}.local-results small,.album-picks small {color:#657085;}
-  .local-results button,.album-picks button {min-height:52px;border-radius:12px;background:#fff;}
-  @media(max-width:960px) {.header {gap:5px;padding:7px 10px;}.header nav button {padding:7px 11px;}.brand {display:none;}.body:not(.inner) {padding:10px;gap:8px;}.gallery-card {border-radius:13px;}.tools {grid-template-columns:repeat(2,minmax(0,1fr));}}
-  @media(max-height:550px) {.hints {min-height:44px;}.section-heading {min-height:36px;}.header nav button {min-height:44px;}.short-heading {display:none;}.filters {min-width:0;}.filters label {flex:none;}.filters select {max-width:96px;}.compact .kind-tabs button {padding-inline:8px;}.quick-controls {gap:5px;}.quick-controls .field input[type=range] {min-height:32px;}.quick-controls .check {min-height:36px;}.quick-controls p {font-size:12px;}}
-  /* Obsidian Darkroom × Champagne Gold Console OS visual layer. */
+  /* Authentic PS5 / SteamOS / Nintendo Switch hardware OS styling — zero AI gold-glass tropes. */
   .handheld-shell {
-    --hh-muted: rgba(244, 239, 230, 0.56);
-    --hh-action: #d8bf8c;
-    --accent: #d8bf8c;
-    --accent-ring: rgba(216, 191, 140, 0.42);
-    --bg-void: #08090c;
-    background:
-      radial-gradient(ellipse 68% 42% at 50% -14%, color-mix(in srgb, var(--hh-accent, #d8bf8c) 14%, transparent), transparent 62%),
-      #08090c;
-    color: #f4efe6;
+    --hh-muted: rgba(245, 245, 247, 0.5);
+    --hh-action: #ffffff;
+    --accent: #ffffff;
+    --accent-ring: rgba(255, 255, 255, 0.45);
+    --bg-void: #0b0b0d;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding-bottom: var(--hh-keyboard);
+    box-sizing: border-box;
+    font: 500 var(--hh-body)/1.5 var(--font-ui, sans-serif);
+    overflow: hidden;
+    position: relative;
+    background: #0b0b0d;
+    color: #f5f5f7;
   }
-  .handheld-shell.light { background: #08090c; }
+  .light :global(*) { animation: none !important; }
+
+  button, select, input { font: inherit; }
+  button, select { min-height: var(--hh-target); padding: 8px 16px; cursor: pointer; }
+  button:disabled { opacity: 0.42; cursor: default; }
+
+  .handheld-shell button,
+  .handheld-shell select {
+    background: #16161a;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 6px;
+    color: #f5f5f7;
+    transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+  .handheld-shell button:hover {
+    background: #222228;
+    border-color: rgba(255, 255, 255, 0.28);
+  }
+  .handheld-shell button:focus-visible,
+  .handheld-shell select:focus-visible,
+  .handheld-shell input:focus-visible {
+    outline: 2px solid #ffffff;
+    outline-offset: 2px;
+  }
+  .handheld-shell .primary {
+    background: #ffffff;
+    border-color: #ffffff;
+    color: #0b0b0d;
+    font-weight: 660;
+  }
+  .handheld-shell .primary:hover {
+    background: #e5e5ea;
+    border-color: #e5e5ea;
+  }
+
+  /* Quiet, weightless console top bar (PS5 / SteamOS style) */
   .header {
-    background: rgba(11, 12, 16, 0.88);
-    border-bottom: 1px solid rgba(244, 239, 230, 0.08);
-    backdrop-filter: blur(20px) saturate(135%);
-    padding: 8px calc(var(--hh-gap) * 1.7);
+    position: relative;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
     gap: 10px;
+    padding: 6px calc(var(--hh-gap) * 1.7);
+    background: rgba(11, 11, 13, 0.92);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   }
   .brand {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 7px;
     font-family: "Shippori Mincho", "Noto Serif SC", Georgia, serif;
-    font-size: 20px;
+    font-size: 18px;
     font-weight: 600;
-    color: #f7f3eb;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.08em;
+    color: #ffffff;
     white-space: nowrap;
   }
-  .brand span {
-    font-family: var(--font-mono, monospace);
-    font-size: 9px;
-    font-weight: 700;
-    letter-spacing: 0.22em;
-    color: #d8bf8c;
-  }
   .header nav {
+    display: flex;
+    flex: 1;
     align-items: center;
     justify-content: center;
-    gap: 4px;
+    gap: 6px;
   }
   .nav-shoulder {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 28px;
-    height: 24px;
-    padding: 0 6px;
+    min-width: 26px;
+    height: 22px;
+    padding: 0 5px;
     margin-inline: 6px;
-    border-radius: 6px;
-    border: 1px solid rgba(244, 239, 230, 0.14);
+    border-radius: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
     background: rgba(255, 255, 255, 0.04);
-    color: rgba(244, 239, 230, 0.48);
+    color: rgba(245, 245, 247, 0.44);
     font-family: var(--font-mono, monospace);
-    font-size: 11px;
-    font-weight: 650;
+    font-size: 10px;
+    font-weight: 600;
+  }
+  .handheld-shell .header nav button {
+    position: relative;
+    min-height: 40px;
+    min-width: 64px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: rgba(245, 245, 247, 0.52);
+    font-size: 15px;
+    font-weight: 560;
+  }
+  .handheld-shell .header nav button:hover {
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.06);
+  }
+  .handheld-shell .header nav button.active,
+  .handheld-shell .header nav button.active:hover {
+    color: #ffffff;
+    font-weight: 700;
+    background: transparent;
+  }
+  .handheld-shell .header nav button.active::after {
+    content: "";
+    position: absolute;
+    left: 16px;
+    right: 16px;
+    bottom: 2px;
+    height: 2px;
+    border-radius: 2px;
+    background: #ffffff;
   }
   .header-clock {
     font-family: var(--font-mono, monospace);
     font-size: 13px;
-    font-weight: 600;
-    letter-spacing: 0.08em;
-    color: rgba(244, 239, 230, 0.62);
-    padding-inline: 6px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    color: rgba(245, 245, 247, 0.6);
+    padding-inline: 8px;
     white-space: nowrap;
-  }
-  .header nav button,
-  .handheld-shell .header nav button {
-    border: 1px solid transparent;
-    border-radius: 999px;
-    min-height: 40px;
-    min-width: 68px;
-    padding: 6px 18px;
-    background: transparent;
-    color: rgba(244, 239, 230, 0.62);
-    font-weight: 620;
-    transition: background 160ms ease, color 160ms ease, border-color 160ms ease;
-  }
-  .handheld-shell .header nav button:hover {
-    color: #f7f3eb;
-    background: rgba(255, 255, 255, 0.06);
-  }
-  .header nav button.active,
-  .header nav button.active:hover,
-  .handheld-shell .header nav button.active,
-  .handheld-shell .header nav button.active:hover {
-    background: linear-gradient(135deg, #efe2c6 0%, #d5b880 100%);
-    border-color: #f5ebd5;
-    color: #14110b;
-    font-weight: 720;
-    box-shadow: 0 4px 16px rgba(216, 191, 140, 0.22);
-  }
-  .handheld-shell button,
-  .handheld-shell select {
-    background: rgba(20, 22, 28, 0.92);
-    border: 1px solid rgba(244, 239, 230, 0.12);
-    border-radius: 10px;
-    color: #f4efe6;
-  }
-  .handheld-shell button:hover {
-    background: rgba(30, 33, 42, 0.96);
-    border-color: rgba(216, 191, 140, 0.36);
   }
   .handheld-shell .icon-button {
     display: grid;
     place-items: center;
     padding: 0;
     min-width: var(--hh-target);
-    background: rgba(255, 255, 255, 0.04);
-    border-color: rgba(244, 239, 230, 0.12);
-    color: rgba(244, 239, 230, 0.84);
+    min-height: 40px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: rgba(245, 245, 247, 0.72);
+  }
+  .handheld-shell .icon-button:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: #ffffff;
   }
   .handheld-shell .desktop-exit-btn {
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    min-height: 36px;
     padding: 0 12px;
-    min-height: var(--hh-target);
-    background: rgba(216, 191, 140, 0.1);
-    border: 1px solid rgba(216, 191, 140, 0.28);
-    color: #e6cfa1;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #f5f5f7;
     font-size: 13px;
-    font-weight: 620;
+    font-weight: 560;
     white-space: nowrap;
   }
   .handheld-shell .desktop-exit-btn:hover {
-    background: rgba(216, 191, 140, 0.2);
-    border-color: #e6cfa1;
-  }
-  .handheld-shell button:focus-visible,
-  .handheld-shell select:focus-visible,
-  .handheld-shell input:focus-visible {
-    outline: 2px solid #e6cfa1;
-    outline-offset: 2px;
+    background: rgba(255, 255, 255, 0.16);
+    border-color: rgba(255, 255, 255, 0.32);
   }
 
+  /* Main content stage */
   .body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
     padding: calc(var(--hh-gap) * 1.05) calc(var(--hh-gap) * 1.7);
     gap: calc(var(--hh-gap) * 0.72);
   }
-  .section-heading { min-height: 44px; }
-  .section-heading h1 {
+  .body > :global(.album-index),
+  .body > :global(.album-detail) {
+    flex: 1;
+    min-height: 0;
+  }
+  .inner { padding: 0; gap: 0; }
+  .inner-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 16px;
+    font-size: var(--hh-aux);
+    flex-shrink: 0;
+    background: #111114;
+    color: #f5f5f7;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .inner-heading button { font-size: var(--hh-aux); min-height: 36px; padding: 4px 12px; }
+  .route-content {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    contain: layout paint;
+    isolation: isolate;
+    z-index: 1;
+  }
+
+  /* Library & Discovery headers */
+  .section-heading {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 40px;
+  }
+  .heading-left {
+    display: flex;
+    align-items: baseline;
+    gap: 20px;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+  h1 {
+    margin: 0;
     font-family: "Shippori Mincho", "Noto Serif SC", Georgia, serif;
-    color: #f7f3eb;
-    font-size: clamp(26px, 2.4vw, 38px);
+    font-size: clamp(24px, 2.2vw, 34px);
     font-weight: 600;
     letter-spacing: -0.02em;
+    color: #ffffff;
   }
-  .section-heading > span { color: rgba(244, 239, 230, 0.52); }
+  h2 { font-size: clamp(20px, 2vw, 32px); line-height: 1.25; margin: 10px 0; }
+  .section-heading > span {
+    font-size: 13px;
+    color: rgba(245, 245, 247, 0.44);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .library-switch {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+  }
+  .handheld-shell .library-switch button {
+    position: relative;
+    min-height: 36px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: rgba(245, 245, 247, 0.48);
+    font-size: 14px;
+    font-weight: 560;
+  }
+  .handheld-shell .library-switch button:hover {
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.05);
+  }
+  .handheld-shell .library-switch button.active {
+    color: #ffffff;
+    font-weight: 680;
+    background: rgba(255, 255, 255, 0.1);
+  }
 
-  .library-switch { gap: 6px; }
-  .library-switch button {
-    min-height: 40px;
-    border-radius: 999px;
-    padding-inline: 16px;
+  .filters {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .kind-tabs {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    gap: 4px;
+    overflow: auto;
+  }
+  .handheld-shell .kind-tabs button {
+    min-height: 36px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 6px;
     background: transparent;
-    border-color: rgba(244, 239, 230, 0.1);
-    color: rgba(244, 239, 230, 0.64);
+    color: rgba(245, 245, 247, 0.54);
+    font-size: 14px;
+    font-weight: 540;
   }
-  .library-switch button.active {
-    background: rgba(216, 191, 140, 0.16);
-    color: #f3e4c3;
-    border-color: rgba(216, 191, 140, 0.52);
-    font-weight: 700;
+  .handheld-shell .kind-tabs button:hover {
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.06);
   }
-  .filters { gap: 10px; }
-  .kind-tabs { gap: 6px; }
-  .kind-tabs button {
-    border-radius: 999px;
-    min-height: 40px;
-    padding: 6px 16px;
-    background: transparent;
-    border-color: transparent;
-    color: rgba(244, 239, 230, 0.56);
-  }
-  .kind-tabs button.active {
-    background: linear-gradient(135deg, #efe2c6 0%, #d5b880 100%);
-    color: #14110b;
-    border-color: #f5ebd5;
-    font-weight: 700;
+  .handheld-shell .kind-tabs button.active {
+    background: #ffffff;
+    color: #0b0b0d;
+    font-weight: 680;
   }
   .filters select {
-    background: #14161c;
-    border-color: rgba(244, 239, 230, 0.14);
-    color: #f4efe6;
+    min-height: 36px;
+    padding: 0 12px;
+    font-size: 13px;
+    background: #141417;
+    border-color: rgba(255, 255, 255, 0.12);
+    color: #f5f5f7;
   }
-  option { background: #14161c; color: #f4efe6; }
+  option { background: #141417; color: #f5f5f7; }
 
-  .collection { min-width: 0; }
+  /* SteamOS / Switch Poster Grid — crisp flat physical cases, double-gap solid white focus ring */
+  .collection { display: block; flex: 1; min-height: 0; min-width: 0; }
+  .list-area { height: 100%; min-height: 0; overflow: hidden; }
   .list-area :global(.wh-virtual-list) {
-    --wh-gap: 14px;
-    scrollbar-color: rgba(216, 191, 140, 0.3) transparent;
+    --wh-gap: 16px;
+    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
   }
   .gallery-card {
     position: relative;
     width: 100%;
     height: 100%;
-    overflow: hidden;
-    background: #101218;
-    border: 1px solid rgba(244, 239, 230, 0.11);
-    border-radius: 15px;
-    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42);
+    padding: 4px;
     box-sizing: border-box;
-    transition: border-color 180ms ease, box-shadow 200ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+    background: transparent;
   }
-  .gallery-card:hover {
-    border-color: rgba(216, 191, 140, 0.44);
-  }
-  .gallery-card.selected {
-    border: 2px solid #ecd6a7;
-    box-shadow: 0 0 0 3px rgba(216, 191, 140, 0.18), 0 18px 40px rgba(0, 0, 0, 0.58);
-  }
-  .content-row,
-  .content-row.selected {
-    position: relative;
+  .handheld-shell .content-row,
+  .handheld-shell .content-row.selected {
     width: 100%;
     height: 100%;
     min-height: 0;
-    display: block;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
     text-align: left;
     padding: 0;
     border: 0;
-    border-radius: 13px;
+    border-radius: 6px;
     background: transparent;
-    box-shadow: none;
   }
-  .content-row:hover,
-  .content-row.selected:hover { background: transparent; border-color: transparent; }
+  .handheld-shell .content-row:hover,
+  .handheld-shell .content-row.selected:hover {
+    background: transparent;
+    border-color: transparent;
+  }
   .gallery-art {
-    position: absolute;
-    inset: 0;
+    position: relative;
+    flex: 1;
+    min-height: 0;
     display: grid;
     place-items: center;
     overflow: hidden;
-    border-radius: 0;
-    background: #0d0e13;
+    border-radius: 6px;
+    background: #18181b;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+    transition: box-shadow 150ms ease, transform 180ms ease;
+  }
+  .gallery-card:hover .gallery-art {
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.3);
+  }
+  .gallery-card.selected .gallery-art {
+    box-shadow: 0 0 0 2px #0b0b0d, 0 0 0 4px #ffffff;
   }
   .gallery-art img {
     width: 100%;
     height: 100%;
     object-fit: cover;
-    transition: transform 320ms ease;
   }
-  .gallery-card.selected .gallery-art img { transform: scale(1.04); }
   .row-copy {
-    position: absolute;
-    inset: auto 0 0 0;
-    z-index: 2;
-    height: auto;
-    padding: 36px 13px 13px;
+    flex: none;
+    min-width: 0;
+    padding: 10px 2px 2px;
     display: flex;
     flex-direction: column;
-    justify-content: flex-end;
     gap: 2px;
-    box-sizing: border-box;
-    background: linear-gradient(180deg, transparent 0%, rgba(8, 9, 13, 0.84) 42%, rgba(7, 8, 12, 0.98) 100%);
   }
-  .row-copy small { color: #ecd6a7; font-size: 10.5px; letter-spacing: 0.08em; font-weight: 650; }
-  .row-copy strong { color: #faf6ee; font-weight: 700; font-size: 14.5px; text-shadow: 0 2px 8px rgba(0, 0, 0, 0.6); }
-  .row-copy > span { color: rgba(244, 239, 230, 0.62); font-size: 11.5px; }
-  .card-action {
-    position: absolute;
-    top: 10px;
-    left: 10px;
-    right: auto;
-    z-index: 3;
-    min-height: 32px;
-    max-width: calc(100% - 48px);
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 4px 11px;
-    background: linear-gradient(135deg, #f3e6cb 0%, #d4b57a 100%) !important;
-    color: #14110b !important;
-    border: 1px solid #faf1de !important;
-    border-radius: 999px !important;
-    font-size: 11.5px;
-    font-weight: 750;
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.6);
-  }
-  .collection.single .gallery-card { max-width: 100%; }
-  .collection.single .content-row { display: flex; flex-direction: row; align-items: stretch; gap: 20px; padding: 12px; box-sizing: border-box; }
-  .collection.single .gallery-art { position: relative; inset: auto; width: min(40%, 390px); flex: none; border-radius: 10px; }
-  .collection.single .row-copy { position: relative; inset: auto; height: auto; min-width: 0; flex: 1; justify-content: center; gap: 10px; padding: 14px 20px 70px 0; background: transparent; }
-  .collection.single .row-copy strong { font-size: clamp(25px, 3vw, 42px); white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
-  .collection.single .card-action { top: auto; left: auto; bottom: 22px; right: 24px; min-height: 44px; padding: 8px 18px; font-size: 14px; border-radius: 10px !important; }
-
-  .handheld-shell .primary {
-    background: linear-gradient(135deg, #efe2c6 0%, #d5b880 100%);
-    color: #14110b;
-    border-color: #f5ebd5;
-    font-weight: 720;
-  }
-  .handheld-shell .primary:hover {
-    background: linear-gradient(135deg, #f7edd7 0%, #e0c590 100%);
-  }
-
-  /* Living full-bleed cinema ambient backdrop behind the entire shell */
-  .shell-ambient {
-    position: absolute;
-    inset: 0;
-    z-index: 0;
-    pointer-events: none;
+  .row-copy strong,
+  .row-copy > span {
+    display: block;
     overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .shell-ambient img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    transform: scale(1.12);
-    filter: blur(52px) saturate(1.25) brightness(0.32);
-    opacity: 0.72;
-    transition: opacity 420ms ease;
+  .row-copy strong {
+    font-size: 14px;
+    font-weight: 600;
+    color: rgba(245, 245, 247, 0.78);
   }
-  .shell-ambient::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background:
-      radial-gradient(ellipse 75% 55% at 65% 18%, color-mix(in srgb, var(--hh-accent, #d8bf8c) 18%, transparent), transparent 64%),
-      linear-gradient(180deg, rgba(8, 9, 13, 0.72) 0%, rgba(8, 9, 13, 0.84) 55%, rgba(7, 8, 12, 0.96) 100%);
+  .gallery-card.selected .row-copy strong { color: #ffffff; }
+  .row-copy > span {
+    font-size: 12px;
+    color: rgba(245, 245, 247, 0.42);
   }
-  .header, .body, .hints { position: relative; z-index: 1; }
-  .heading-left { display: flex; align-items: center; gap: 16px; min-width: 0; flex-wrap: wrap; }
-  .card-fav-badge {
-    position: absolute;
-    top: 8px;
-    right: 8px;
-    width: 24px;
-    height: 24px;
-    display: grid;
-    place-items: center;
-    border-radius: 999px;
-    background: rgba(10, 11, 16, 0.72);
-    color: #ff9eb5;
-    backdrop-filter: blur(8px);
-    z-index: 2;
+  .collection.single .content-row {
+    flex-direction: row;
+    align-items: stretch;
+    gap: 24px;
+  }
+  .collection.single .gallery-art {
+    width: min(38%, 360px);
+    flex: none;
+  }
+  .collection.single .row-copy {
+    flex: 1;
+    justify-content: center;
+    gap: 8px;
+    padding: 12px;
+  }
+  .collection.single .row-copy strong {
+    font-size: clamp(24px, 3vw, 40px);
+    white-space: normal;
   }
 
-  /* Live Selected-Work Cinema Inspector Dock in Library */
+  /* Quiet hairline-divided bottom inspector bar — native hardware footer, NOT a floating box */
   .library-spotlight {
     flex: none;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 18px;
-    padding: 14px 20px;
-    border: 1px solid rgba(216, 191, 140, 0.22);
-    border-radius: 15px;
-    background:
-      radial-gradient(circle at 8% 50%, rgba(216, 191, 140, 0.14), transparent 44%),
-      rgba(14, 16, 22, 0.88);
-    backdrop-filter: blur(20px);
-    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.46);
+    gap: 20px;
+    padding: 14px 0 2px;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
   }
   .spotlight-copy {
     flex: 1;
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 3px;
   }
-  .spotlight-meta {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 10px;
-    font-size: 12px;
-    color: rgba(244, 239, 230, 0.62);
-  }
-  .spotlight-kind {
-    padding: 2px 9px;
-    border-radius: 999px;
-    background: rgba(216, 191, 140, 0.16);
-    border: 1px solid rgba(216, 191, 140, 0.34);
-    color: #f0dbb0;
-    font-weight: 700;
-    font-size: 11px;
-  }
-  .spotlight-fav {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    color: #ff9eb5;
-    font-weight: 600;
-  }
-  .spotlight-score {
-    color: #f2ca7e;
-    font-family: var(--font-mono, monospace);
-    font-weight: 700;
-  }
-  .spotlight-title-row {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    min-width: 0;
-  }
-  .spotlight-title-row h3 {
+  .spotlight-copy h3 {
     margin: 0;
     font-family: "Shippori Mincho", "Noto Serif SC", Georgia, serif;
-    font-size: clamp(19px, 1.6vw, 24px);
-    font-weight: 640;
-    color: #faf6ee;
+    font-size: clamp(18px, 1.5vw, 22px);
+    font-weight: 600;
+    color: #ffffff;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .spotlight-tags {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-shrink: 0;
-  }
-  .spotlight-tags span {
-    padding: 2px 8px;
-    border-radius: 6px;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    font-size: 11px;
-    color: rgba(244, 239, 230, 0.72);
+  .spotlight-meta {
+    margin: 0;
+    font-size: 13px;
+    color: rgba(245, 245, 247, 0.52);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .spotlight-actions {
     display: flex;
@@ -957,323 +846,341 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    min-height: 42px;
-    padding: 8px 16px;
+    min-height: 40px;
+    padding: 0 18px;
+    border-radius: 999px;
     font-size: 13px;
-    font-weight: 660;
+    font-weight: 620;
   }
 
-  /* Illustrated Console Profile Header in Mine */
-  .mine-hero {
+  /* Genuine Console Split-Pane System Menu (Switch / PS5 / SteamOS Settings Architecture) */
+  .system-split {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1.45fr) minmax(280px, 0.95fr);
+    gap: 28px;
+    overflow: hidden;
+  }
+  .system-menu {
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+    padding-right: 6px;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+  }
+  .menu-group {
+    display: flex;
+    flex-direction: column;
+  }
+  .menu-group-label {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    color: rgba(245, 245, 247, 0.42);
+    padding: 0 12px 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  }
+  .handheld-shell .menu-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+    min-height: 54px;
+    padding: 0 12px;
+    border: 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 0;
+    background: transparent;
+    color: #f5f5f7;
+    text-align: left;
+  }
+  .handheld-shell .menu-row:hover,
+  .handheld-shell .menu-row:focus-visible {
+    background: rgba(255, 255, 255, 0.08);
+    border-radius: 6px;
+    outline: none;
+  }
+  .handheld-shell .menu-row:focus-visible {
+    box-shadow: inset 3px 0 0 #ffffff;
+  }
+  .menu-row strong {
+    font-size: 15px;
+    font-weight: 560;
+    color: #f5f5f7;
+    white-space: nowrap;
+  }
+  .menu-row small {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    font-size: 13px;
+    color: rgba(245, 245, 247, 0.44);
+    text-align: right;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .menu-row > :global(svg:first-child) { color: rgba(245, 245, 247, 0.62); flex: none; }
+  .menu-row > :global(svg:last-child) { color: rgba(245, 245, 247, 0.34); flex: none; }
+
+  .system-overview {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 24px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: #121215;
+    min-height: 0;
+    overflow: auto;
+  }
+  .overview-metrics {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px 14px;
+    padding: 18px 0;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .overview-metrics strong {
+    display: block;
+    font-family: var(--font-mono, monospace);
+    font-size: 26px;
+    font-weight: 600;
+    line-height: 1.1;
+    color: #ffffff;
+    font-variant-numeric: tabular-nums;
+  }
+  .overview-metrics span {
+    display: block;
+    margin-top: 4px;
+    font-size: 12px;
+    color: rgba(245, 245, 247, 0.46);
+  }
+  .overview-meta {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .overview-meta > div {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 13px;
+  }
+  .overview-meta dt { color: rgba(245, 245, 247, 0.44); }
+  .overview-meta dd { margin: 0; color: rgba(245, 245, 247, 0.86); text-align: right; }
+  .overview-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .overview-actions button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 44px;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 620;
+  }
+
+  .discovery { flex: 1; min-height: 0; }
+  .empty {
+    margin: auto;
+    width: min(100%, 560px);
+    padding: 32px;
+    text-align: center;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 10px;
+    background: #121215;
+    color: #f5f5f7;
+  }
+  .empty-symbol { font-size: 36px; color: rgba(245, 245, 247, 0.4); }
+  .empty > div { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+  p { color: var(--hh-muted); font-size: var(--hh-aux); }
+
+  /* PlayStation / Switch minimal monochrome bottom prompt strip */
+  .hints {
     position: relative;
-    isolation: isolate;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    min-height: 46px;
+    padding: 0 calc(var(--hh-gap) * 1.7);
+    font-size: 13px;
+    flex-shrink: 0;
+    background: #0b0b0d;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    color: rgba(245, 245, 247, 0.62);
+  }
+  .hints > span { display: flex; gap: 7px; align-items: center; white-space: nowrap; }
+  .hints kbd {
+    min-width: 22px;
+    height: 22px;
+    padding: 0 6px;
+    text-align: center;
+    font: 600 11px/20px var(--font-mono, monospace);
+    border-radius: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    background: rgba(255, 255, 255, 0.06);
+    color: #ffffff;
+  }
+  .handheld-shell .hints button {
+    margin-left: auto;
+    min-height: 32px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: rgba(245, 245, 247, 0.72);
+    font-size: 13px;
+  }
+  .handheld-shell .hints button:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: #ffffff;
+  }
+
+  /* SteamOS Quick Access Menu Drawer */
+  .panel-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+  .field { display: flex; flex-direction: column; gap: 10px; margin: 0 0 18px; }
+  .field input:not([type=range]) { min-height: 46px; border-radius: 6px; padding: 10px 12px; width: 100%; box-sizing: border-box; }
+  .field input[type=range] { min-height: 40px; width: 100%; accent-color: #ffffff; }
+  .check { display: flex; gap: 12px; align-items: center; min-height: 44px; cursor: pointer; color: #f5f5f7; }
+  .check input[type="checkbox"] {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 20px;
+    height: 20px;
+    flex: none;
+    margin: 0;
+    border-radius: 4px;
+    border: 1.5px solid rgba(255, 255, 255, 0.36);
+    background: #16161a;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+  }
+  .check input[type="checkbox"]:checked {
+    background: #ffffff;
+    border-color: #ffffff;
+  }
+  .check input[type="checkbox"]:checked::after {
+    content: "";
+    width: 5px;
+    height: 10px;
+    border: solid #0b0b0d;
+    border-width: 0 2px 2px 0;
+    transform: rotate(42deg) translate(-0.5px, -1px);
+  }
+  .keyboard-settings { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 18px; }
+  .keyboard-settings button { font-size: 13px; }
+  .quick-controls { display: grid; align-content: start; gap: 12px; }
+  .quick-controls .field { gap: 6px; margin: 0; }
+  .quick-controls p { margin: 0; }
+  .quick-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 4px; }
+  .quick-links button { padding-inline: 10px; }
+  .quick-links button:last-child {
+    background: #ffffff !important;
+    color: #0b0b0d !important;
+    border-color: #ffffff !important;
+    font-weight: 660;
+  }
+  .local-results, .album-picks {
+    display: grid;
+    gap: 6px;
+    max-height: 34vh;
+    overflow: auto;
+    margin: 14px 0;
+    padding: 12px 0;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+  }
+  .local-results > span { color: rgba(245, 245, 247, 0.62); font-size: 13px; font-weight: 600; }
+  .local-results button, .album-picks button {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 16px;
-    padding: 20px 24px;
-    overflow: hidden;
-    border: 1px solid rgba(216, 191, 140, 0.22);
-    border-radius: 16px;
-    background: linear-gradient(130deg, rgba(16, 18, 25, 0.94), rgba(24, 21, 18, 0.88));
-    flex-shrink: 0;
-  }
-  .mine-hero-art {
-    position: absolute;
-    right: 0;
-    top: 0;
-    width: 55%;
-    height: 100%;
-    object-fit: cover;
-    opacity: 0.24;
-    mask-image: linear-gradient(90deg, transparent 0%, #000 72%);
-    -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 72%);
-    z-index: -1;
-  }
-  .mine-hero-copy {
-    display: flex;
-    flex-direction: column;
     gap: 8px;
-  }
-  .mine-kicker {
-    font-family: var(--font-mono, monospace);
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.22em;
-    color: #d8bf8c;
-  }
-  .mine-hero h1 {
-    font-family: "Shippori Mincho", "Noto Serif SC", Georgia, serif;
-    font-size: clamp(24px, 2.2vw, 34px);
-    line-height: 1.05;
-    color: #faf6ee;
-  }
-  .mine-stats-row {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 16px;
-    margin-top: 2px;
-  }
-  .mine-stat {
-    display: flex;
-    align-items: baseline;
-    gap: 6px;
-    padding-right: 16px;
-    border-right: 1px solid rgba(244, 239, 230, 0.12);
-  }
-  .mine-stat:last-child { border-right: 0; padding-right: 0; }
-  .mine-stat strong {
-    font-family: var(--font-mono, monospace);
-    font-size: 20px;
-    font-weight: 700;
-    color: #faf6ee;
-  }
-  .mine-stat span { font-size: 12px; color: rgba(244, 239, 230, 0.56); }
-  .mine-quick-actions {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex-wrap: wrap;
-  }
-  .handheld-shell .mine-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    min-height: 42px;
-    padding: 8px 16px;
-    border-radius: 10px;
-    font-size: 13px;
-    font-weight: 660;
-    background: rgba(255, 255, 255, 0.06);
-    border-color: rgba(244, 239, 230, 0.16);
-    color: #f4efe6;
-    backdrop-filter: blur(10px);
-  }
-  .handheld-shell .mine-pill.accent {
-    background: linear-gradient(135deg, #f3e6cb 0%, #d4b57a 100%);
-    border-color: #faf1de;
-    color: #14110b;
-  }
-
-  .discover-search-trigger {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    min-height: 40px;
-    padding: 6px 14px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.05);
-    border-color: rgba(244, 239, 230, 0.14);
-    color: rgba(244, 239, 230, 0.84);
-    font-size: 13px;
-  }
-  .discover-search-trigger kbd {
-    min-width: 20px;
-    height: 20px;
-    line-height: 18px;
-    font-size: 11px;
-    border-radius: 5px;
-    border: 1px solid rgba(216, 191, 140, 0.36);
-    background: rgba(216, 191, 140, 0.12);
-    color: #f0dbb0;
-  }
-  .spotlight-thumb {
-    width: 48px;
-    height: 64px;
-    flex: none;
-    border-radius: 8px;
-    overflow: hidden;
-    border: 1px solid rgba(216, 191, 140, 0.28);
-    background: #101218;
-  }
-  .spotlight-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .mine-top-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex-wrap: wrap;
-  }
-  .mine-status-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 3px 10px;
-    border-radius: 999px;
-    background: rgba(110, 231, 183, 0.1);
-    border: 1px solid rgba(110, 231, 183, 0.28);
-    color: #86efac;
-    font-family: var(--font-mono, monospace);
-    font-size: 10px;
-    font-weight: 650;
-  }
-  .mine-status-chip i {
-    width: 5px;
-    height: 5px;
-    border-radius: 999px;
-    background: #6ee7b7;
-    box-shadow: 0 0 8px rgba(110, 231, 183, 0.8);
-  }
-
-  .tools {
-    flex: 1;
-    min-height: 0;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    grid-template-rows: repeat(3, minmax(104px, 1fr));
-    align-content: stretch;
-  }
-  .tools button {
-    background: rgba(16, 18, 25, 0.84);
-    border-color: rgba(244, 239, 230, 0.1);
-    border-radius: 14px;
-    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
-    color: #f4efe6;
-    backdrop-filter: blur(12px);
-    transition: border-color 160ms ease, background 160ms ease, transform 180ms ease;
-  }
-  .tools button:hover {
-    background: rgba(24, 27, 37, 0.94);
-    border-color: color-mix(in srgb, var(--tile-accent, #d8bf8c) 56%, transparent);
-    transform: translateY(-2px);
-  }
-  .tools .tool-tile {
-    display: flex;
-    align-items: center;
-    gap: 15px;
-    min-height: 108px;
-    padding: 16px 18px;
+    width: 100%;
+    min-height: 48px;
     text-align: left;
   }
-  .tool-icon {
-    width: 48px;
-    height: 48px;
-    flex: none;
-    display: grid;
-    place-items: center;
-    border: 1px solid color-mix(in srgb, var(--tile-accent, #d8bf8c) 38%, transparent);
-    border-radius: 12px;
-    background: color-mix(in srgb, var(--tile-accent, #d8bf8c) 12%, transparent);
-    color: var(--tile-accent, #e6cfa1);
-  }
-  .tool-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-  .tool-copy strong { color: #faf6ee; font-size: 16px; line-height: 1.3; font-weight: 660; }
-  .tools small { margin: 0; color: rgba(244, 239, 230, 0.54); font-size: 13px; }
-  .tool-tile > :global(svg:last-child) { color: color-mix(in srgb, var(--tile-accent, #d8bf8c) 68%, transparent); }
-
-  .empty {
-    width: min(100%, 720px);
-    padding: 28px;
-    box-sizing: border-box;
-    border: 1px solid rgba(244, 239, 230, 0.1);
-    border-radius: 16px;
-    background: #13151b;
-    color: #f4efe6;
-  }
-  .empty-symbol { color: #d8bf8c; }
-  .empty p, .handheld-shell p { color: rgba(244, 239, 230, 0.56); }
-
-  .hints {
-    min-height: 50px;
-    background: rgba(10, 11, 15, 0.94);
-    border-top: 1px solid rgba(244, 239, 230, 0.08);
-    backdrop-filter: blur(18px);
-    gap: 18px;
-    color: rgba(244, 239, 230, 0.72);
-  }
-  .hints kbd {
-    background: rgba(255, 255, 255, 0.07);
-    border: 1px solid rgba(216, 191, 140, 0.34);
-    border-radius: 6px;
-    color: #f3e4c3;
-  }
-  .handheld-shell .hints button {
-    border: 1px solid rgba(244, 239, 230, 0.12);
-    border-radius: 999px;
-    min-height: 36px;
-    padding: 4px 14px;
-    background: rgba(255, 255, 255, 0.04);
-    color: #e6cfa1;
-  }
-  .inner-heading {
-    background: #111319;
-    color: #f4efe6;
-    border-bottom: 1px solid rgba(244, 239, 230, 0.09);
-  }
+  .local-results strong { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .local-results small, .album-picks small { color: rgba(245, 245, 247, 0.48); }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
 
   :global(.handheld-drawer) {
-    background: rgba(14, 16, 21, 0.96) !important;
-    color: #f4efe6 !important;
-    border-left: 1px solid rgba(216, 191, 140, 0.2) !important;
-    box-shadow: -24px 0 64px rgba(0, 0, 0, 0.76);
-    width: min(520px, 48vw) !important;
+    bottom: var(--hh-keyboard, 0) !important;
+    font-size: var(--hh-body, 16px);
+    max-height: 100dvh;
+    width: min(460px, 44vw) !important;
+    background: #111114 !important;
+    color: #f5f5f7 !important;
+    border-left: 1px solid rgba(255, 255, 255, 0.1) !important;
+    box-shadow: -20px 0 60px rgba(0, 0, 0, 0.72);
   }
   :global(.handheld-drawer button),
   :global(.handheld-drawer select),
   :global(.handheld-drawer input:not([type="range"]):not([type="checkbox"])) {
-    color: #f4efe6 !important;
-    background: #181b23 !important;
-    border: 1px solid rgba(244, 239, 230, 0.16) !important;
-    border-radius: 10px;
+    color: #f5f5f7 !important;
+    background: #18181c !important;
+    border: 1px solid rgba(255, 255, 255, 0.14) !important;
+    border-radius: 6px;
   }
-  :global(.handheld-drawer select option) {
-    background: #14161c;
-    color: #f4efe6;
-  }
-  :global(.handheld-drawer button:hover) {
-    background: #232734 !important;
-    border-color: rgba(216, 191, 140, 0.48) !important;
-  }
-  .quick-links button:last-child {
-    background: linear-gradient(135deg, #f3e6cb 0%, #d4b57a 100%) !important;
-    color: #14110b !important;
-    border-color: #faf1de !important;
-    font-weight: 700;
-  }
+  :global(.handheld-drawer select option) { background: #141417; color: #f5f5f7; }
+  :global(.handheld-drawer button:hover) { background: #24242b !important; border-color: rgba(255, 255, 255, 0.3) !important; }
   :global(.handheld-drawer .v2-drawer__close) {
-    width: 44px;
-    min-width: 44px;
-    min-height: 44px;
-    border: 1px solid rgba(244, 239, 230, 0.16);
-    border-radius: 10px;
-    background: rgba(255, 255, 255, 0.06);
-    color: #f4efe6;
+    width: 40px;
+    min-width: 40px;
+    min-height: 40px;
+    border-radius: 6px;
   }
   :global(.handheld-drawer .primary) {
-    background: linear-gradient(135deg, #efe2c6 0%, #d5b880 100%) !important;
-    color: #14110b !important;
-    border-color: #f5ebd5 !important;
+    background: #ffffff !important;
+    color: #0b0b0d !important;
+    border-color: #ffffff !important;
+    font-weight: 660;
   }
-  .local-results, .album-picks { border-top: 1px solid rgba(244, 239, 230, 0.1); }
-  .local-results > span { color: #e6cfa1; font-weight: 680; }
-  .local-results small, .album-picks small { color: rgba(244, 239, 230, 0.54); }
-  .local-results button, .album-picks button { min-height: 50px; border-radius: 10px; background: #191c24; }
+
+  .compact .shoulder-hint { display: none; }
+  .compact .filters { gap: 4px; }
+  .compact .kind-tabs { flex: 1 1 auto; }
+  .compact .kind-tabs button { padding-inline: 9px; }
+  .compact .hints { gap: 10px; padding: 0 10px; }
+  .compact :global(.handheld-drawer) { width: 100% !important; max-width: 100% !important; }
 
   @media (max-width: 960px) {
-    .header { padding: 7px 10px; gap: 6px; }
+    .header { padding: 6px 10px; gap: 6px; }
     .brand, .nav-shoulder, .header-clock, .desktop-exit-btn span { display: none; }
     .handheld-shell .desktop-exit-btn { min-width: var(--hh-target); padding: 0; justify-content: center; }
-    .header nav button, .handheld-shell .header nav button { min-width: 0; padding: 6px 11px; }
+    .handheld-shell .header nav button { min-width: 0; padding: 0 10px; font-size: 14px; }
     .body:not(.inner) { padding: 10px; }
-    .gallery-card { border-radius: 10px; }
-    .collection.single .content-row { gap: 10px; }
-    .collection.single .gallery-art { width: 35%; }
-    .collection.single .row-copy { padding: 8px 7px 62px 0; }
-    .collection.single .row-copy strong { font-size: 22px; }
-    .tools { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .tools .tool-tile { min-height: 92px; padding: 12px; gap: 10px; }
-    .tool-icon { width: 40px; height: 40px; }
-    .tool-copy strong { font-size: 15px; }
-    .mine-hero { padding: 12px 14px; gap: 10px; }
-    .library-spotlight { padding: 10px 14px; gap: 10px; }
-    .spotlight-tags { display: none; }
+    .system-split { grid-template-columns: 1fr; overflow: auto; }
+    .system-overview { order: -1; padding: 16px; }
+    .library-spotlight { padding: 10px 0 0; gap: 10px; }
   }
   @media (max-height: 550px) {
     .body:not(.inner) { gap: 5px; }
-    .section-heading { min-height: 36px; }
-    .collection.single .row-copy { gap: 3px; }
-    .collection.single .row-copy strong { font-size: 19px; }
-    .collection.single .card-action { bottom: 8px; right: 9px; }
-    .mine-hero { display: none; }
+    .hints { min-height: 40px; }
+    .section-heading { min-height: 32px; }
+    .short-heading { display: none; }
+    .filters select { max-width: 104px; }
+    .quick-controls { gap: 6px; }
+    .quick-controls .field input[type=range] { min-height: 32px; }
+    .quick-controls .check { min-height: 36px; }
+    .quick-controls p { font-size: 12px; }
+    .system-overview { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .handheld-shell * { scroll-behavior: auto !important; transition: none !important; }
   }
 </style>

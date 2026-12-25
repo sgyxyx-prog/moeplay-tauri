@@ -59,37 +59,39 @@
   .wheel-list button strong {flex:1;}.wheel-panel p {position:absolute;bottom:12px;margin:0;font-size:13px;color:#667084;}
   @media(max-height:780px) {.wheel-circle {width:390px;height:390px;}.wheel-action {transform:translate(-50%,-50%) rotate(var(--wheel-angle)) translateY(-152px) rotate(calc(-1 * var(--wheel-angle)));}}
   @media(prefers-reduced-motion:reduce) {.wheel-backdrop {backdrop-filter:none;}.wheel-action {transition:none;}}
-  .wheel-backdrop { background: rgba(6, 7, 10, 0.82); color: #f4efe6; backdrop-filter: blur(16px); }
-  .wheel-backdrop.light { background: rgba(7, 8, 12, 0.92); backdrop-filter: none; }
+  .wheel-backdrop { background: rgba(7, 7, 9, 0.84); color: #f5f5f7; backdrop-filter: blur(14px); }
+  .wheel-backdrop.light { background: rgba(7, 7, 9, 0.94); backdrop-filter: none; }
   .wheel-panel {
-    background: radial-gradient(circle at 50% 48%, #1a1b22 0, #111218 58%, #0b0c10 100%);
-    border: 1px solid rgba(216, 191, 140, 0.24);
-    border-radius: 20px;
+    background: #121215;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 14px;
     box-shadow: 0 32px 84px rgba(0, 0, 0, 0.72);
   }
-  .wheel-head { color: #e6cfa1; letter-spacing: 0.06em; }
-  .wheel-head button { background: rgba(255, 255, 255, 0.06); border-color: rgba(244, 239, 230, 0.16); color: #f4efe6; }
+  .wheel-head { color: #f5f5f7; font-size: 16px; }
+  .wheel-head button { background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.14); color: #f5f5f7; border-radius: 8px; }
   .wheel-circle {
-    background: radial-gradient(circle, #1c1d24 0 28%, #13141a 67%, #0c0d12 100%);
-    border-color: rgba(216, 191, 140, 0.24);
+    background: #16161a;
+    border-color: rgba(255, 255, 255, 0.1);
   }
-  .wheel-circle:before { border-color: rgba(216, 191, 140, 0.16); }
-  .center-art { background: #1d1f26; border: 1px solid rgba(216, 191, 140, 0.28); color: #e6cfa1; }
+  .wheel-circle:before { border-color: rgba(255, 255, 255, 0.08); }
+  .center-art { background: #1e1e23; border: 1px solid rgba(255, 255, 255, 0.12); color: #f5f5f7; border-radius: 10px; }
   .wheel-action {
-    background: rgba(22, 24, 31, 0.94);
-    border-color: rgba(244, 239, 230, 0.16);
-    color: #f4efe6;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.56);
+    background: #1b1b20;
+    border-color: rgba(255, 255, 255, 0.14);
+    border-radius: 10px;
+    color: #f5f5f7;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   }
   .wheel-action.active,
   .wheel-action:focus-visible,
   .wheel-list button.active,
   .wheel-list button:focus-visible {
-    outline-color: #e6cfa1;
-    border-color: #f5ebd5;
-    background: linear-gradient(135deg, #efe2c6 0%, #d5b880 100%);
-    color: #14110b;
+    outline: 2px solid #ffffff;
+    outline-offset: 3px;
+    border-color: #ffffff;
+    background: #ffffff;
+    color: #0b0b0d;
   }
-  .wheel-list button { background: #16181f; border-color: rgba(244, 239, 230, 0.14); color: #f4efe6; }
-  .wheel-panel p { color: rgba(244, 239, 230, 0.56); }
+  .wheel-list button { background: #1b1b20; border-color: rgba(255, 255, 255, 0.12); border-radius: 8px; color: #f5f5f7; }
+  .wheel-panel p { color: rgba(245, 245, 247, 0.48); }
 </style>
