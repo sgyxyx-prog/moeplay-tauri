@@ -19,20 +19,30 @@ let preferredMirrorIndex = 0;
 async function fetchBaoziWithMirrors(
   fetchText: BaoziTextFetch,
   pathAndQuery: string,
+  validate?: (html: string) => boolean,
 ): Promise<{ html: string; base: string }> {
   const ordered = [
     ...BAOZI_MIRRORS.slice(preferredMirrorIndex),
     ...BAOZI_MIRRORS.slice(0, preferredMirrorIndex),
   ];
   let lastError: unknown = null;
+  let fallbackResponse: { html: string; base: string } | null = null;
   for (const base of ordered) {
     try {
       const html = await fetchText(`${base}${pathAndQuery}`);
-      preferredMirrorIndex = BAOZI_MIRRORS.indexOf(base);
-      return { html, base };
+      if (!validate || validate(html)) {
+        preferredMirrorIndex = BAOZI_MIRRORS.indexOf(base);
+        return { html, base };
+      }
+      if (!fallbackResponse) {
+        fallbackResponse = { html, base };
+      }
     } catch (error) {
       lastError = error;
     }
+  }
+  if (fallbackResponse) {
+    return fallbackResponse;
   }
   throw lastError instanceof Error ? lastError : new Error(String(lastError ?? "包子漫画所有镜像均不可用"));
 }
@@ -40,30 +50,48 @@ async function fetchBaoziWithMirrors(
 async function fetchBaoziUrlWithMirrorFallback(
   fetchText: BaoziTextFetch,
   url: string,
+  validate?: (html: string) => boolean,
 ): Promise<{ html: string; resolvedUrl: string }> {
+  let firstError: unknown = null;
+  let fallbackResponse: { html: string; resolvedUrl: string } | null = null;
   try {
-    return { html: await fetchText(url), resolvedUrl: url };
-  } catch (firstError) {
-    let parsed: URL;
-    try {
-      parsed = new URL(url);
-    } catch {
-      throw firstError;
+    const html = await fetchText(url);
+    if (!validate || validate(html)) {
+      return { html, resolvedUrl: url };
     }
-    const pathAndQuery = `${parsed.pathname}${parsed.search}`;
-    for (const mirror of BAOZI_MIRRORS) {
-      if (mirror === parsed.origin) continue;
-      const candidate = `${mirror}${pathAndQuery}`;
-      try {
-        const html = await fetchText(candidate);
+    fallbackResponse = { html, resolvedUrl: url };
+  } catch (error) {
+    firstError = error;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    if (fallbackResponse) return fallbackResponse;
+    throw firstError instanceof Error ? firstError : new Error(String(firstError ?? "包子漫画地址无效"));
+  }
+  const pathAndQuery = `${parsed.pathname}${parsed.search}`;
+  for (const mirror of BAOZI_MIRRORS) {
+    if (mirror === parsed.origin) continue;
+    const candidate = `${mirror}${pathAndQuery}`;
+    try {
+      const html = await fetchText(candidate);
+      if (!validate || validate(html)) {
         preferredMirrorIndex = BAOZI_MIRRORS.indexOf(mirror);
         return { html, resolvedUrl: candidate };
-      } catch {
-        // continue to next mirror
       }
+      if (!fallbackResponse) {
+        fallbackResponse = { html, resolvedUrl: candidate };
+      }
+    } catch {
+      // continue to next mirror
     }
-    throw firstError;
   }
+  if (fallbackResponse) {
+    return fallbackResponse;
+  }
+  throw firstError instanceof Error ? firstError : new Error(String(firstError ?? "包子漫画所有镜像均不可用"));
 }
 
 function parseHtml(html: string): Document {
@@ -242,6 +270,7 @@ export async function searchBaozi(fetchText: BaoziTextFetch, keyword: string): P
   const { html } = await fetchBaoziWithMirrors(
     fetchText,
     `/search?q=${encodeURIComponent(keyword.trim())}`,
+    (body) => body.includes("comics-card__poster") || body.includes("classify-items"),
   );
   return parseBaoziSearchResults(html);
 }
@@ -252,7 +281,11 @@ export async function loadBaoziDetail(
 ): Promise<{ detail: ComicDetail; chapters: ComicChapter[] }> {
   const comicId = rawId(id).replace(/^\/+|\/+$/g, "");
   if (!comicId || comicId.includes("..")) throw new Error("包子漫画 ID 无效");
-  const { html } = await fetchBaoziWithMirrors(fetchText, `/comic/${comicId}`);
+  const { html } = await fetchBaoziWithMirrors(
+    fetchText,
+    `/comic/${comicId}`,
+    (body) => body.includes("comics-detail__title") || body.includes("chapter-items"),
+  );
   return parseBaoziDetail(html, comicId);
 }
 
@@ -264,7 +297,11 @@ export async function loadBaoziChapterImages(fetchText: BaoziTextFetch, chapterU
 
   for (let page = 0; page < 80 && currentUrl && !visitedPages.has(currentUrl); page += 1) {
     visitedPages.add(currentUrl);
-    const { html, resolvedUrl } = await fetchBaoziUrlWithMirrorFallback(fetchText, currentUrl);
+    const { html, resolvedUrl } = await fetchBaoziUrlWithMirrorFallback(
+      fetchText,
+      currentUrl,
+      (body) => body.includes("comic-contain"),
+    );
     const parsed = parseBaoziChapterPage(html, resolvedUrl);
     for (const url of parsed.images) {
       if (seenImages.has(url)) continue;
