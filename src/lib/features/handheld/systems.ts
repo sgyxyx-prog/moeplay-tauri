@@ -64,6 +64,16 @@ const PLATFORM_LABELS: Record<string, string> = {
   windows: "PC",
   steam: "Steam",
   epic: "Epic",
+  wegame: "WeGame",
+  hoyoplay: "HoYoPlay",
+  kuro: "库洛游戏",
+  gog: "GOG",
+  ubisoft: "Ubisoft",
+  ea: "EA",
+  "battle.net": "Battle.net",
+  battlenet: "Battle.net",
+  xbox: "Xbox",
+  riot: "Riot",
 };
 
 /**

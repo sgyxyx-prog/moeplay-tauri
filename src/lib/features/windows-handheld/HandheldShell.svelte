@@ -281,7 +281,7 @@
             <button class="menu-row" onclick={() => { switchTab("library"); handheldSession.patch({ filter: "all", kind: "all" }); }}><Icon name="clock" size={18} /><strong>完整历史与内容库</strong><small>按最近使用排序</small><Icon name="chevronRight" size={16} /></button>
             <button class="menu-row" onclick={() => { switchTab("library"); handheldSession.patch({ filter: "favorites", kind: "all" }); }}><Icon name="heart" size={18} /><strong>收藏</strong><small>已收藏的游戏与媒体</small><Icon name="chevronRight" size={16} /></button>
             <button class="menu-row" onclick={() => void gameStore.importGame()}><Icon name="plus" size={18} /><strong>导入本地游戏</strong><small>选择本机可执行文件</small><Icon name="chevronRight" size={16} /></button>
-            <button class="menu-row" onclick={() => navigateTo("steam-import")}><Icon name="steam" size={18} /><strong>平台导入</strong><small>Steam 游戏库</small><Icon name="chevronRight" size={16} /></button>
+            <button class="menu-row" onclick={() => navigateTo("steam-import")}><Icon name="steam" size={18} /><strong>平台导入</strong><small>Steam · WeGame · 多平台</small><Icon name="chevronRight" size={16} /></button>
           </div>
           <div class="menu-group">
             <span class="menu-group-label">系统与维护</span>

@@ -19,10 +19,22 @@ function launchPathFromUri(uri: string | null): string | null {
   }
 }
 
+const PLATFORM_DISPLAY_LABELS: Record<string, string> = {
+  steam: "Steam",
+  epic: "Epic",
+  wegame: "WeGame",
+  hoyoplay: "HoYoPlay",
+  kuro: "Kuro",
+  gog: "GOG",
+  ubisoft: "Ubisoft",
+  ea: "EA",
+  battlenet: "Battle.net",
+  xbox: "Xbox",
+  riot: "Riot",
+};
+
 function platformLabel(source: string): string {
-  if (source.toLowerCase() === "steam") return "Steam";
-  if (source.toLowerCase() === "epic") return "Epic";
-  return source;
+  return PLATFORM_DISPLAY_LABELS[source.toLowerCase()] ?? source;
 }
 
 export function platformCandidateToImportRecord(candidate: PlatformGameCandidate): ImportSourceRecord {

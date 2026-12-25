@@ -10,10 +10,19 @@ export interface ImportedGame {
 }
 
 
-export type PlatformImportSource = "steam" | "epic";
+export type PlatformImportSource = "steam" | "epic" | "wegame" | "hoyoplay" | "kuro" | "gog" | "ubisoft" | "ea" | "battlenet" | "xbox" | "riot";
 
 export type PlatformImportMode = "local" | "account" | "combined";
 
+
+export interface DetectedPlatformInfo {
+  source: PlatformImportSource | string;
+  display_name: string;
+  group: "global" | "china" | string;
+  detected: boolean;
+  install_path?: string | null;
+  hint: string;
+}
 
 export interface PlatformImportStatus {
   steam_path?: string | null;
@@ -23,6 +32,7 @@ export interface PlatformImportStatus {
   steam_can_sync_account: boolean;
   epic_manifest_path?: string | null;
   epic_manifest_available: boolean;
+  platforms?: DetectedPlatformInfo[];
 }
 
 
