@@ -142,6 +142,28 @@
     animeStore.openSourceSheet();
   }
 
+  async function quickPlayCurrentSource() {
+    if (loadingSource || !ruleName || !animeStore.detailUrl) return;
+    loadingSource = true;
+    try {
+      await animeStore.loadRoadsForSource(ruleName, animeStore.detailUrl);
+      const availableRoads = animeStore.roads;
+      if (availableRoads.length > 0) {
+        const resumeEpisode = historyEntry ? Math.max(0, historyEntry.lastEpisode) : 0;
+        const episodeCount = availableRoads[0]?.episodes.length ?? 0;
+        if (episodeCount > 0) {
+          await animeStore.playEpisode(0, Math.min(resumeEpisode, episodeCount - 1), historyEntry?.progressMs);
+          return;
+        }
+      }
+      animeStore.openSourceSheet();
+    } catch {
+      animeStore.openSourceSheet();
+    } finally {
+      loadingSource = false;
+    }
+  }
+
 </script>
 
 <DetailPanel
@@ -437,25 +459,38 @@
     {/if}
   </div>
 
-  <!-- Floating play button → opens SourceSheet（常驻，任意 tab 都能开始观看） -->
-  <button
-    class="fab-play"
-    type="button"
-    data-autofocus
-    data-anime-source-trigger
-    aria-haspopup="dialog"
-    aria-expanded={animeStore.sourceSheetOpen}
-    aria-busy={loadingSource}
-    onclick={() => void startWatching()}
-  >
-    <span class="fab-glow"></span>
-    <Icon name={loadingSource ? "refresh" : "play"} size={20} />
-    {#if historyEntry}
-      <span>{loadingSource ? "读取线路…" : `继续 · ${historyEntry.lastEpisodeName || `第${historyEntry.lastEpisode + 1}集`}`}</span>
-    {:else}
-      <span>{loadingSource ? "读取线路…" : "开始观看"}</span>
+  <!-- Floating play actions → opens SourceSheet（常驻，任意 tab 都能开始观看） -->
+  <div class="fab-group">
+    {#if !platformStore.isAndroid && ruleName && animeStore.detailUrl}
+      <button
+        class="fab-quick"
+        type="button"
+        disabled={loadingSource}
+        onclick={() => void quickPlayCurrentSource()}
+      >
+        <Icon name="zap" size={16} />
+        <span>{loadingSource ? "读取中…" : `直达「${ruleName}」播放`}</span>
+      </button>
     {/if}
-  </button>
+    <button
+      class="fab-play"
+      type="button"
+      data-autofocus
+      data-anime-source-trigger
+      aria-haspopup="dialog"
+      aria-expanded={animeStore.sourceSheetOpen}
+      aria-busy={loadingSource}
+      onclick={() => void startWatching()}
+    >
+      <span class="fab-glow"></span>
+      <Icon name={loadingSource ? "refresh" : "play"} size={20} />
+      {#if historyEntry}
+        <span>{loadingSource ? "读取线路…" : `继续 · ${historyEntry.lastEpisodeName || `第${historyEntry.lastEpisode + 1}集`}`}</span>
+      {:else}
+        <span>{loadingSource ? "读取线路…" : "开始观看"}</span>
+      {/if}
+    </button>
+  </div>
   </div>
 </DetailPanel>
 
@@ -1054,11 +1089,42 @@
   }
 
   /* ── Floating action button ─────────────────────────────────────────── */
-  .fab-play {
+  .fab-group {
     position: absolute;
     bottom: max(6.5rem, env(safe-area-inset-bottom));
     right: 28px;
     z-index: 15;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .fab-quick {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 46px;
+    padding: 0 18px;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    border-radius: 30px;
+    background: rgba(17, 21, 31, 0.86);
+    backdrop-filter: blur(14px);
+    color: #f2f4f8;
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    transition: border-color 0.2s ease, transform 0.2s ease, background 0.2s ease;
+  }
+  .fab-quick:hover:not(:disabled) {
+    border-color: #e8557f;
+    background: rgba(232, 85, 127, 0.16);
+    transform: translateY(-2px);
+  }
+  .fab-quick:disabled { opacity: 0.6; cursor: wait; }
+  .fab-play {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 10px;

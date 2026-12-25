@@ -186,6 +186,88 @@
   const pickerEpisodes = $derived(roads[pickerRoadIdx]?.episodes ?? []);
   const virtualEpisodes = $derived(pickerEpisodes.map((episode, index) => ({ episode, index, key: `${pickerRoadIdx}:${index}` })));
 
+  // ── 体验增强状态（跳过片头 / 画面适应 / 下一集倒计时 / 快捷键浮层） ──
+  const SKIP_INTRO_SECONDS = 85;
+  let videoFitMode = $state<'contain' | 'cover' | 'fill'>('contain');
+  let showShortcutsHelp = $state(false);
+  let skipToast = $state('');
+  let skipToastTimer: number | null = null;
+  let nextEpCountdown = $state<number | null>(null);
+  let nextEpCountdownTimer: number | null = null;
+
+  function showTransientHint(text: string) {
+    skipToast = text;
+    if (skipToastTimer !== null) clearTimeout(skipToastTimer);
+    skipToastTimer = window.setTimeout(() => {
+      skipToast = '';
+      skipToastTimer = null;
+    }, 1800);
+  }
+
+  function skipIntro() {
+    if (!videoEl || status !== 'found') return;
+    const duration = Number.isFinite(videoEl.duration) && videoEl.duration > 0 ? videoEl.duration : (mediaDuration || Infinity);
+    videoEl.currentTime = Math.min(duration, videoEl.currentTime + SKIP_INTRO_SECONDS);
+    currentTime = videoEl.currentTime;
+    showTransientHint(`已跳过片头 +${SKIP_INTRO_SECONDS}s`);
+  }
+
+  function cycleVideoFitMode() {
+    const order: Array<'contain' | 'cover' | 'fill'> = ['contain', 'cover', 'fill'];
+    videoFitMode = order[(order.indexOf(videoFitMode) + 1) % order.length];
+    const labels = { contain: '画面：适应', cover: '画面：铺满', fill: '画面：拉伸' } as const;
+    showTransientHint(labels[videoFitMode]);
+  }
+
+  function captureScreenshot() {
+    if (!videoEl || status !== 'found' || videoEl.videoWidth <= 0 || videoEl.videoHeight <= 0) {
+      uiStore.notify('当前暂无可截取的视频画面', 'info');
+      return;
+    }
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = videoEl.videoWidth;
+      canvas.height = videoEl.videoHeight;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('canvas unavailable');
+      ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL('image/png');
+      const safeTitle = (animeStore.detailName || 'anime').replace(/[<>:"/\\|?*]/g, '_');
+      const link = document.createElement('a');
+      link.href = dataUrl;
+      link.download = `moeplay-${safeTitle}-${Math.floor(videoEl.currentTime)}s.png`;
+      link.click();
+      showTransientHint('已保存当前截图');
+    } catch {
+      uiStore.notify('当前视频源受跨域限制，无法直接截帧', 'info');
+    }
+  }
+
+  function cancelNextEpisodeCountdown() {
+    if (nextEpCountdownTimer !== null) {
+      clearInterval(nextEpCountdownTimer);
+      nextEpCountdownTimer = null;
+    }
+    nextEpCountdown = null;
+  }
+
+  function startNextEpisodeCountdown() {
+    if (nextEpCountdown !== null || !hasNext) return;
+    nextEpCountdown = 5;
+    nextEpCountdownTimer = window.setInterval(() => {
+      if (nextEpCountdown === null) {
+        cancelNextEpisodeCountdown();
+        return;
+      }
+      if (nextEpCountdown <= 1) {
+        cancelNextEpisodeCountdown();
+        goNext();
+      } else {
+        nextEpCountdown -= 1;
+      }
+    }, 1000);
+  }
+
   // 控制栏隐藏统一由 `useIdleTimer` action + player store 驱动（FR-06）：
   // 移除散落的 playerChromeTimer / pointermove 监听；下拉菜单开合通过
   // `openMenuCount` 暂停隐藏计时。
@@ -195,7 +277,8 @@
       (showDanmakuSettings ? 1 : 0) +
       (showWindowsSettings ? 1 : 0) +
       (showEpisodePanel ? 1 : 0) +
-      (showCommentsPanel ? 1 : 0);
+      (showCommentsPanel ? 1 : 0) +
+      (showShortcutsHelp ? 1 : 0);
     openMenuCount.set(base + ($showSourceSuggest ? 1 : 0));
   });
 
@@ -350,6 +433,8 @@
     if (extractTimer) clearInterval(extractTimer);
     if (restoreFullscreenTimer) clearTimeout(restoreFullscreenTimer);
     if (fullscreenGuardTimer) clearInterval(fullscreenGuardTimer);
+    if (skipToastTimer !== null) clearTimeout(skipToastTimer);
+    cancelNextEpisodeCountdown();
     clearTopNavTimer();
     // 注销本组件注册的处理器与 store 状态，避免跨实例/跨页面泄漏
     setRetryHandler(null);
@@ -525,6 +610,8 @@
   }
 
   async function closePlayer() {
+    cancelNextEpisodeCountdown();
+    showShortcutsHelp = false;
     const returnRoad = roadIdx;
     const returnEpisode = epIdx;
     await setPlayerFullscreen(false);
@@ -536,6 +623,7 @@
   }
 
   function handlePlayerEscape() {
+    if (showShortcutsHelp) { showShortcutsHelp = false; return; }
     if (displayProfile.enabled) { closeTopOverlay(); return; }
     if (isFullscreen) toggleFullscreen();
     else void closePlayer();
@@ -723,11 +811,11 @@
     };
     v.addEventListener('error', onVideoError);
 
-    // 自动连播 + 跳片尾
+    // 自动连播倒计时 + 跳片尾
     const onEnded = () => {
       debugLog("[播放器] 视频播放结束");
       if (autoNext && hasNext) {
-        animeStore.nextEpisode();
+        startNextEpisodeCountdown();
       }
     };
     v.addEventListener('ended', onEnded);
@@ -735,7 +823,7 @@
     const onTimeUpdateForSkip = () => {
       if (animeStore.skipEnding > 0 && v.duration > 0 && v.currentTime >= v.duration - animeStore.skipEnding) {
         if (autoNext && hasNext) {
-          animeStore.nextEpisode();
+          startNextEpisodeCountdown();
         }
       }
     };
@@ -1083,8 +1171,8 @@
       console.warn("外部播放器启动失败:", e);
     }
   }
-  function goPrev() { useWebFallback = false; webFrameLoaded = false; webFrameTimedOut = false; animeStore.prevEpisode(); }
-  function goNext() { useWebFallback = false; webFrameLoaded = false; webFrameTimedOut = false; animeStore.nextEpisode(); }
+  function goPrev() { cancelNextEpisodeCountdown(); useWebFallback = false; webFrameLoaded = false; webFrameTimedOut = false; animeStore.prevEpisode(); }
+  function goNext() { cancelNextEpisodeCountdown(); useWebFallback = false; webFrameLoaded = false; webFrameTimedOut = false; animeStore.nextEpisode(); }
 
   // 倍速切换
   function setPlaybackRate(rate: number) {
@@ -1211,6 +1299,12 @@
 
     if (isFullscreen) controlsVisible.set(true);
 
+    if (e.key === '?') {
+      e.preventDefault();
+      showShortcutsHelp = !showShortcutsHelp;
+      return;
+    }
+
     if (e.key === 'f' || e.key === 'F') {
       e.preventDefault();
       toggleFullscreen();
@@ -1241,20 +1335,32 @@
         e.preventDefault();
         if (videoEl) videoEl.volume = Math.max(0, videoEl.volume - 0.1);
         break;
+      case 's':
+      case 'S':
+        e.preventDefault();
+        skipIntro();
+        break;
+      case 'e':
+      case 'E':
+        e.preventDefault();
+        toggleEpisodePanel();
+        break;
       case 'd':
       case 'D':
         e.preventDefault();
         animeStore.danmakuEnabled = !animeStore.danmakuEnabled;
         break;
-      case 'n':
-      case 'N':
-        e.preventDefault();
-        goNext();
-        break;
+      case '[':
       case 'p':
       case 'P':
         e.preventDefault();
         goPrev();
+        break;
+      case ']':
+      case 'n':
+      case 'N':
+        e.preventDefault();
+        goNext();
         break;
     }
   }
@@ -1472,6 +1578,43 @@
         </button>
       {/if}
       {#if status === "found"}
+        <button
+          class="nav-btn skip-intro-btn"
+          type="button"
+          aria-label="跳过片头 85 秒"
+          title="跳过片头 (+85s / S)"
+          onclick={skipIntro}
+        >
+          <Icon name="arrowRight" size={14} /> 跳过片头
+        </button>
+        <button
+          class="nav-btn fit-mode-btn"
+          type="button"
+          aria-label="切换画面比例模式"
+          title="切换画面适应模式"
+          onclick={cycleVideoFitMode}
+        >
+          {videoFitMode === 'cover' ? '画面：铺满' : videoFitMode === 'fill' ? '画面：拉伸' : '画面：适应'}
+        </button>
+        <button
+          class="nav-btn screenshot-btn"
+          type="button"
+          aria-label="截取当前画面"
+          title="保存当前截图"
+          onclick={captureScreenshot}
+        >
+          <Icon name="image" size={14} /> 截图
+        </button>
+        <button
+          class="nav-btn shortcuts-btn"
+          type="button"
+          aria-label="快捷键说明"
+          title="快捷键说明 (?)"
+          class:active={showShortcutsHelp}
+          onclick={() => (showShortcutsHelp = !showShortcutsHelp)}
+        >
+          ?
+        </button>
         <!-- 倍速控制 -->
         <div class="speed-control">
           <button
@@ -1641,6 +1784,8 @@
         <video
           bind:this={videoEl}
           class="player-video"
+          class:fit-cover={videoFitMode === 'cover'}
+          class:fit-fill={videoFitMode === 'fill'}
           controls={!enhancementActive}
           controlslist="nofullscreen noremoteplayback"
           crossorigin="anonymous"
@@ -1702,6 +1847,45 @@
         {#if isLongPressing}
           <div class="long-press-hint">
             <span>{animeStore.longPressRate}x ▶▶</span>
+          </div>
+        {/if}
+        {#if skipToast}
+          <div class="skip-hud-pill" role="status" aria-live="polite">{skipToast}</div>
+        {/if}
+        {#if nextEpCountdown !== null && hasNext}
+          <div class="next-ep-countdown" role="status" aria-live="polite">
+            <div class="next-ep-info">
+              <span class="next-ep-kicker">即将播放下一集</span>
+              <strong>{nextEpisodeTitle || '下一集'} ({nextEpCountdown}s)</strong>
+            </div>
+            <div class="next-ep-actions">
+              <button type="button" class="next-ep-now" onclick={goNext}>立即播放</button>
+              <button type="button" class="next-ep-cancel" onclick={cancelNextEpisodeCountdown}>取消</button>
+            </div>
+          </div>
+        {/if}
+        {#if showShortcutsHelp}
+          <!-- svelte-ignore a11y_click_events_have_key_events -->
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div class="shortcuts-overlay" onclick={() => (showShortcutsHelp = false)}>
+            <!-- svelte-ignore a11y_click_events_have_key_events -->
+            <div class="shortcuts-card" role="dialog" tabindex="-1" aria-label="播放器快捷键" onclick={(e) => e.stopPropagation()}>
+              <div class="shortcuts-head">
+                <strong>播放器快捷键</strong>
+                <button type="button" aria-label="关闭快捷键说明" onclick={() => (showShortcutsHelp = false)}><Icon name="x" size={14} /></button>
+              </div>
+              <dl>
+                <div><dt>Space / K</dt><dd>播放 / 暂停</dd></div>
+                <div><dt>← / →</dt><dd>后退 / 快进 10 秒</dd></div>
+                <div><dt>↑ / ↓</dt><dd>音量增减 10%</dd></div>
+                <div><dt>S</dt><dd>跳过片头 (+85s)</dd></div>
+                <div><dt>D</dt><dd>开关弹幕</dd></div>
+                <div><dt>E</dt><dd>打开 / 关闭选集</dd></div>
+                <div><dt>[ / ]</dt><dd>上一集 / 下一集</dd></div>
+                <div><dt>F</dt><dd>全屏切换</dd></div>
+                <div><dt>?</dt><dd>显示 / 隐藏本说明</dd></div>
+              </dl>
+            </div>
           </div>
         {/if}
       {:else}
@@ -2559,6 +2743,84 @@
     color: var(--accent);
     background: color-mix(in srgb, var(--accent) 12%, transparent);
   }
+  .player-video.fit-cover { object-fit: cover; }
+  .player-video.fit-fill { object-fit: fill; }
+  .skip-hud-pill {
+    position: absolute;
+    top: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 8;
+    padding: 7px 14px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 999px;
+    background: rgba(11, 14, 20, 0.82);
+    backdrop-filter: blur(14px);
+    color: #fff;
+    font-size: 12.5px;
+    font-weight: 600;
+    pointer-events: none;
+  }
+  .next-ep-countdown {
+    position: absolute;
+    right: 20px;
+    bottom: 66px;
+    z-index: 9;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 16px;
+    border: 1px solid color-mix(in srgb, var(--accent, #e8557f) 50%, rgba(255, 255, 255, 0.14));
+    border-radius: 12px;
+    background: rgba(11, 14, 20, 0.9);
+    backdrop-filter: blur(16px);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52);
+    color: #fff;
+  }
+  .next-ep-info { display: grid; gap: 3px; }
+  .next-ep-kicker { color: var(--accent, #e8557f); font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; }
+  .next-ep-info strong { font-size: 13px; }
+  .next-ep-actions { display: flex; align-items: center; gap: 8px; }
+  .next-ep-now, .next-ep-cancel {
+    min-height: 30px;
+    padding: 0 12px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .next-ep-now { border: 0; background: var(--accent, #e8557f); color: #fff; }
+  .next-ep-cancel { border: 1px solid rgba(255, 255, 255, 0.22); background: transparent; color: rgba(255, 255, 255, 0.85); }
+  .shortcuts-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 12;
+    display: grid;
+    place-items: center;
+    background: rgba(4, 6, 10, 0.62);
+    backdrop-filter: blur(6px);
+  }
+  .shortcuts-card {
+    width: min(380px, calc(100% - 32px));
+    padding: 18px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 14px;
+    background: rgba(15, 19, 28, 0.94);
+    color: #f2f4f8;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+  }
+  .shortcuts-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .shortcuts-head button { border: 0; background: transparent; color: rgba(255, 255, 255, 0.7); cursor: pointer; }
+  .shortcuts-card dl { display: grid; gap: 8px; margin: 0; }
+  .shortcuts-card dl div { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12.5px; }
+  .shortcuts-card dt {
+    padding: 2px 7px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 5px;
+    font: 600 11px/1.3 var(--font-mono, monospace);
+    color: var(--accent, #e8557f);
+  }
+  .shortcuts-card dd { margin: 0; color: rgba(255, 255, 255, 0.82); }
   @media (max-width: 760px) {
     .enhanced-volume, .enhanced-media-controls > :global(svg), .enhanced-badge { display: none; }
     .enhanced-media-controls { right: 8px; bottom: 8px; left: 8px; gap: 6px; }

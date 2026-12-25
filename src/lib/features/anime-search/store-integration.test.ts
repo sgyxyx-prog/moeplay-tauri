@@ -343,4 +343,73 @@ describe("规则目录：updatableRules / updateAllRules / 缓存回退", () => 
     const cached = JSON.parse(localStorage.getItem("anime-rules-catalog-v1") ?? "null");
     expect(cached?.items?.map((r: { name: string }) => r.name)).toEqual(["源A"]);
   });
+
+  it("init() 具备幂等保护：重复调用不重复注册监听器且保留 JSON API 规则", async () => {
+    const eventMod = await import("@tauri-apps/api/event");
+    let importCalls = 0;
+    const store = await loadStore((command) => {
+      if (command === "anime_bangumi_get_username") return { username: "", configured: false };
+      if (command === "anime_get_rules") {
+        return [{
+          name: "api-only-src",
+          version: "1.0",
+          baseUrl: "https://api.example.com",
+          searchURL: "",
+          searchList: "",
+          searchName: "",
+          searchResult: "",
+          chapterRoads: "",
+          chapterResult: "",
+          muliSources: false,
+          useWebview: false,
+          useNativePlayer: true,
+          usePost: false,
+          useLegacyParser: false,
+          adBlocker: false,
+          userAgent: "",
+          referer: "",
+          api: "https://api.example.com/v1",
+          type: "",
+        }];
+      }
+      if (command === "anime_import_kazumi_rules") {
+        importCalls += 1;
+        return { imported: 1, catalogTotal: 1, synced: 1, unchanged: 0, syncFailed: 0, invalid: 0 };
+      }
+      if (command === "anime_github_rules_index") return [];
+      return null;
+    });
+
+    await store.init();
+    await store.init();
+
+    expect(importCalls).toBe(1);
+    expect(vi.mocked(eventMod.listen)).toHaveBeenCalledTimes(2);
+    expect(store.rules.some((r) => r.name === "api-only-src")).toBe(true);
+  });
+
+  it("testRule 正确区分 ok / empty / unsupported / captcha / error 并支持重置健康", async () => {
+    const store = await loadStore((command, args) => {
+      if (command === "anime_record_source_health") return null;
+      if (command === "anime_search") {
+        if (args?.ruleName === "ok") return [{ name: "鬼灭之刃", url: "https://ok/1" }];
+        if (args?.ruleName === "empty") return [];
+        if (args?.ruleName === "unsup") throw new Error("UNSUPPORTED_SEARCH: 未配置搜索地址");
+        if (args?.ruleName === "cap") throw new Error("CAPTCHA_REQUIRED: 需要验证");
+        throw new Error("timeout");
+      }
+      return null;
+    });
+
+    expect(await store.testRule("ok")).toMatchObject({ status: "ok", count: 1 });
+    expect(await store.testRule("empty")).toMatchObject({ status: "empty", count: 0 });
+    expect(await store.testRule("unsup")).toMatchObject({ status: "unsupported", count: 0 });
+    expect(await store.testRule("cap")).toMatchObject({ status: "captcha", count: 0 });
+    expect(await store.testRule("err")).toMatchObject({ status: "error", count: 0 });
+
+    expect(store.getSourceHealth("err").consecutiveFailures).toBe(1);
+    expect(store.getSourceHealth("unsup").failureCount).toBe(0);
+    store.resetRuleHealth("err");
+    expect(store.getSourceHealth("err").consecutiveFailures).toBe(0);
+  });
 });

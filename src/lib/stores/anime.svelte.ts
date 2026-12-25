@@ -115,12 +115,14 @@ export interface AnimeSourceStatus {
 }
 
 function classifySourceSearchError(err: unknown): AnimeSourceStatus {
-  const msg = String(err ?? "");
-  if (msg.startsWith("UNSUPPORTED_SEARCH:")) {
-    return { status: "unsupported", count: 0, error: msg.replace(/^UNSUPPORTED_SEARCH:\s*/, "") };
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  const unsupIdx = msg.indexOf("UNSUPPORTED_SEARCH:");
+  if (unsupIdx >= 0) {
+    return { status: "unsupported", count: 0, error: msg.slice(unsupIdx).replace(/^UNSUPPORTED_SEARCH:\s*/, "") };
   }
-  if (msg.startsWith("CAPTCHA_REQUIRED:")) {
-    return { status: "captcha", count: 0, error: msg.replace(/^CAPTCHA_REQUIRED:\s*/, "") };
+  const capIdx = msg.indexOf("CAPTCHA_REQUIRED:");
+  if (capIdx >= 0) {
+    return { status: "captcha", count: 0, error: msg.slice(capIdx).replace(/^CAPTCHA_REQUIRED:\s*/, "") };
   }
   return { status: "error", count: 0, error: msg };
 }
@@ -456,6 +458,9 @@ const VIDEO_CACHE_TTL = 30 * 60 * 1000; // 30 分钟（CDN token 一般 1-2 小�
 // 视频代理服务器就绪状态（Rust 启动代理后会 emit 'video-proxy-ready'）
 let _proxyPort = $state(0);
 let _proxyReady = $derived(_proxyPort > 0);
+let _initStarted = false;
+let _listenersRegistered = false;
+let _healthRevision = $state(0);
 
 // 上次成功源记忆：animeName → ruleName
 const SUCCESS_SOURCE_KEY = 'anime-last-success-source';
@@ -946,26 +951,31 @@ export const animeStore = {
   // ── 初始化 ────────────────────────────────────────────────────────────
 
   async init() {
-    // 监听视频代理服务器就绪事件
-    listen<number>('video-proxy-ready', (ev) => {
-      _proxyPort = ev.payload;
-      debugLog('[anime-init] 视频代理就绪，端口:', _proxyPort);
-    }).catch((e) => {
-      console.warn('[anime-init] 监听 video-proxy-ready 失败:', e);
-    });
-    // 后台定时同步 KazumiRules 或设置页手动同步后，刷新前端规则列表（源列表与搜索共用）。
-    listen<{ added: number; updated: number }>('kazumi-rules-synced', () => {
-      void invokeCmd<AnimeRule[]>('anime_get_rules')
-        .then((remote) => {
-          if (remote.length === 0) return;
-          _rules = remote;
-          saveJson(RULES_KEY, _rules);
-          debugLog(`[anime-init] KazumiRules 已刷新，共 ${remote.length} 个源`);
-        })
-        .catch((e) => console.warn('[anime-init] 刷新 KazumiRules 失败:', e));
-    }).catch((e) => {
-      console.warn('[anime-init] 监听 kazumi-rules-synced 失败:', e);
-    });
+    if (!_listenersRegistered) {
+      _listenersRegistered = true;
+      // 监听视频代理服务器就绪事件
+      listen<number>('video-proxy-ready', (ev) => {
+        _proxyPort = ev.payload;
+        debugLog('[anime-init] 视频代理就绪，端口:', _proxyPort);
+      }).catch((e) => {
+        console.warn('[anime-init] 监听 video-proxy-ready 失败:', e);
+      });
+      // 后台定时同步 KazumiRules 或设置页手动同步后，刷新前端规则列表（源列表与搜索共用）。
+      listen<{ added: number; updated: number }>('kazumi-rules-synced', () => {
+        void invokeCmd<AnimeRule[]>('anime_get_rules')
+          .then((remote) => {
+            if (remote.length === 0) return;
+            _rules = remote;
+            saveJson(RULES_KEY, _rules);
+            debugLog(`[anime-init] KazumiRules 已刷新，共 ${remote.length} 个源`);
+          })
+          .catch((e) => console.warn('[anime-init] 刷新 KazumiRules 失败:', e));
+      }).catch((e) => {
+        console.warn('[anime-init] 监听 kazumi-rules-synced 失败:', e);
+      });
+    }
+    if (_initStarted) return;
+    _initStarted = true;
 
     // 0.12.1 one-shot migration: send the historical localStorage token only to
     // the validating secure setter. Legacy plaintext is removed after the attempt,
@@ -1024,7 +1034,7 @@ export const animeStore = {
       }>("anime_import_kazumi_rules", { force: false });
       if (kz.imported > 0) {
         const remote = await invokeCmd<AnimeRule[]>("anime_get_rules");
-        const kazumiRules = remote.filter((r) => r.searchURL || r.chapterRoads);
+        const kazumiRules = remote.filter((r) => r.searchURL || r.chapterRoads || r.api);
         let changed = false;
         for (const r of kazumiRules) {
           const idx = _rules.findIndex((x) => x.name === r.name);
@@ -1156,6 +1166,91 @@ export const animeStore = {
     for (const item of this.updatableRules) {
       await this.installRule(item.name);
     }
+  },
+
+  async syncKazumiRules(force = true): Promise<{
+    imported: number;
+    synced: number;
+    unchanged: number;
+    syncFailed: number;
+    total: number;
+  }> {
+    const kz = await invokeCmd<{
+      imported: number;
+      catalogTotal: number;
+      synced: number;
+      unchanged: number;
+      syncFailed: number;
+      invalid: number;
+    }>("anime_import_kazumi_rules", { force });
+    const remote = await invokeCmd<AnimeRule[]>("anime_get_rules");
+    if (Array.isArray(remote) && remote.length > 0) {
+      _rules = remote;
+      saveJson(RULES_KEY, _rules);
+    }
+    return {
+      imported: kz.imported,
+      synced: kz.synced,
+      unchanged: kz.unchanged,
+      syncFailed: kz.syncFailed,
+      total: _rules.length,
+    };
+  },
+
+  async testRule(ruleName: string, keyword = "鬼灭"): Promise<{
+    status: AnimeSourceStatus["status"];
+    count: number;
+    elapsedMs: number;
+    error?: string;
+  }> {
+    const started = typeof performance !== "undefined" ? performance.now() : Date.now();
+    try {
+      const items = await invokeCmd<SearchItem[]>("anime_search", { ruleName, keyword });
+      const elapsedMs = Math.max(0, Math.round((typeof performance !== "undefined" ? performance.now() : Date.now()) - started));
+      const count = Array.isArray(items) ? items.length : 0;
+      if (count > 0) {
+        recordSourceHealth(ruleName, { success: true, elapsedMs });
+        _healthRevision += 1;
+        return { status: "ok", count, elapsedMs };
+      }
+      return { status: "empty", count: 0, elapsedMs };
+    } catch (err) {
+      const elapsedMs = Math.max(0, Math.round((typeof performance !== "undefined" ? performance.now() : Date.now()) - started));
+      const classified = classifySourceSearchError(err);
+      if (classified.status !== "unsupported") {
+        recordSourceHealth(ruleName, {
+          success: false,
+          failureKind: classifyFailure(err),
+          elapsedMs,
+        });
+        _healthRevision += 1;
+      }
+      return {
+        status: classified.status,
+        count: 0,
+        elapsedMs,
+        error: classified.error,
+      };
+    }
+  },
+
+  resetRuleHealth(ruleName: string) {
+    if (!ruleName) return;
+    const map = loadSourceHealth();
+    if (ruleName in map) {
+      delete map[ruleName];
+      saveJson(SOURCE_HEALTH_KEY, map);
+    }
+    _healthRevision += 1;
+  },
+
+  get healthRevision() {
+    return _healthRevision;
+  },
+
+  __resetInitForTests() {
+    _initStarted = false;
+    _listenersRegistered = false;
   },
 
   // ── Bangumi 时间表 ──────────────────────────────────────────────────
