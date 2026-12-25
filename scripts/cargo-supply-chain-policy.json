@@ -2,5 +2,41 @@
   "schemaVersion": 1,
   "cargoDenyVersion": "0.20.2",
   "target": "x86_64-pc-windows-msvc",
-  "advisoryExceptions": []
+  "advisoryExceptions": [
+    {
+      "id": "RUSTSEC-2026-0543",
+      "reason": "chrono 0.4.45 is marked unmaintained with no safe upgrade; used across 33 Rust source files and scheduled for a dedicated migration to jiff/time.",
+      "expiresOn": "2027-06-30"
+    },
+    {
+      "id": "RUSTSEC-2026-0367",
+      "reason": "Transitively pinned to zip 4.6.1 by tauri-plugin-updater 2.10.1 (no stable Tauri v2 release removes zip 4 yet); direct zip dependency is already upgraded to 9.x and updater payloads are Minisign-verified.",
+      "expiresOn": "2027-06-30"
+    },
+    {
+      "id": "RUSTSEC-2026-0368",
+      "reason": "Transitively pinned to zip 4.6.1 by tauri-plugin-updater 2.10.1 (no stable Tauri v2 release removes zip 4 yet); direct zip dependency is already upgraded to 9.x and updater payloads are Minisign-verified.",
+      "expiresOn": "2027-06-30"
+    },
+    {
+      "id": "RUSTSEC-2026-0369",
+      "reason": "Transitively pinned to zip 4.6.1 by tauri-plugin-updater 2.10.1 (no stable Tauri v2 release removes zip 4 yet); direct zip dependency is already upgraded to 9.x and updater payloads are Minisign-verified.",
+      "expiresOn": "2027-06-30"
+    },
+    {
+      "id": "RUSTSEC-2026-0429",
+      "reason": "Transitively pinned to zip 4.6.1 by tauri-plugin-updater 2.10.1 (no stable Tauri v2 release removes zip 4 yet); direct zip dependency is already upgraded to 9.x and updater payloads are Minisign-verified.",
+      "expiresOn": "2027-06-30"
+    },
+    {
+      "id": "RUSTSEC-2026-0545",
+      "reason": "Transitively pinned to zip 4.6.1 by tauri-plugin-updater 2.10.1 (no stable Tauri v2 release removes zip 4 yet); direct zip dependency is already upgraded to 9.x and updater payloads are Minisign-verified.",
+      "expiresOn": "2027-06-30"
+    },
+    {
+      "id": "RUSTSEC-2026-0548",
+      "reason": "Transitively pinned to zip 4.6.1 by tauri-plugin-updater 2.10.1 (no stable Tauri v2 release removes zip 4 yet); direct zip dependency is already upgraded to 9.x and updater payloads are Minisign-verified.",
+      "expiresOn": "2027-06-30"
+    }
+  ]
 }

@@ -189,7 +189,13 @@ fn extract_zip(archive_path: &Path, output_dir: &Path) -> Result<usize, String> 
         let safe_name = match entry.enclosed_name() {
             Some(p) => p.to_path_buf(),
             None => {
-                tracing::warn!("跳过不安全的 zip 条目: {}", entry.name());
+                tracing::warn!(
+                    "跳过不安全的 zip 条目: {}",
+                    entry
+                        .name()
+                        .map(|n| n.into_owned())
+                        .unwrap_or_else(|_| "<invalid>".into())
+                );
                 continue;
             }
         };
@@ -683,7 +689,7 @@ mod tests {
         {
             let file = fs::File::create(&zip_path).unwrap();
             let mut writer = zip::ZipWriter::new(file);
-            let options: zip::write::FileOptions<'_, ()> = zip::write::FileOptions::default()
+            let options: zip::write::FileOptions<'_, '_, ()> = zip::write::FileOptions::default()
                 .compression_method(zip::CompressionMethod::Stored);
             writer.start_file("safe.txt", options).unwrap();
             writer.write_all(b"hello").unwrap();

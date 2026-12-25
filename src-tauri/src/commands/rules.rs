@@ -358,7 +358,8 @@ pub async fn rules_sync_kazumi(
     app: tauri::AppHandle,
     force: Option<bool>,
 ) -> Result<KazumiSyncResult, String> {
-    let (result, _upserted, errors) = sync_and_reload_kazumi(&app, force.unwrap_or(false), false).await?;
+    let (result, _upserted, errors) =
+        sync_and_reload_kazumi(&app, force.unwrap_or(false), false).await?;
     if !errors.is_empty() {
         tracing::warn!("Kazumi 同步后解析旧番剧规则出现 {} 条错误", errors.len());
     }

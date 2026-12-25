@@ -151,7 +151,10 @@ async fn fetch_catalog_from(url: &str) -> Result<Value, String> {
         .await
         .map_err(|e| format!("拉取 Breeze 插件索引失败 ({url}): {e}"))?;
     if !resp.status().is_success() {
-        return Err(format!("Breeze 插件索引返回 HTTP {} ({url})", resp.status()));
+        return Err(format!(
+            "Breeze 插件索引返回 HTTP {} ({url})",
+            resp.status()
+        ));
     }
     let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
     if bytes.len() > 4 * 1024 * 1024 {
@@ -432,8 +435,9 @@ fn setup_breeze_sandbox(
         .map(read_config_map)
         .unwrap_or_default();
     let config_state = Arc::new(Mutex::new(initial_config));
-    let initial_json = serde_json::to_string(&*config_state.lock().unwrap_or_else(|e| e.into_inner()))
-        .unwrap_or_else(|_| "{}".into());
+    let initial_json =
+        serde_json::to_string(&*config_state.lock().unwrap_or_else(|e| e.into_inner()))
+            .unwrap_or_else(|_| "{}".into());
 
     let save_state = config_state.clone();
     let save_path = config_path;
@@ -621,16 +625,12 @@ impl BreezeWorkerPool {
         let tx = {
             let uuid = uuid.to_string();
             let script = script.to_string();
-            let pool_hit = self
-                .workers
-                .lock()
-                .ok()
-                .and_then(|mut map| {
-                    map.get_mut(&uuid).map(|entry| {
-                        entry.last_used = Instant::now();
-                        entry.tx.clone()
-                    })
-                });
+            let pool_hit = self.workers.lock().ok().and_then(|mut map| {
+                map.get_mut(&uuid).map(|entry| {
+                    entry.last_used = Instant::now();
+                    entry.tx.clone()
+                })
+            });
             match pool_hit {
                 Some(tx) => tx,
                 None => self.get_or_create(&uuid, &script, config_path.clone())?,

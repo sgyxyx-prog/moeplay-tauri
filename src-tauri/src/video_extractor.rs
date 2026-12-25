@@ -847,7 +847,8 @@ async fn run_sniff(
                 let mute = || -> windows_core::Result<()> {
                     let core = platform.controller().CoreWebView2()?;
                     let audio = core
-                        .cast::<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8>()?;
+                        .cast::<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8>(
+                    )?;
                     audio.SetIsMuted(true)
                 };
                 if let Err(error) = mute() {
@@ -858,7 +859,10 @@ async fn run_sniff(
                         use webview2_com::Microsoft::Web::WebView2::Win32::{
                             ICoreWebView2Environment2, ICoreWebView2_2,
                         };
-                        let core2 = platform.controller().CoreWebView2()?.cast::<ICoreWebView2_2>()?;
+                        let core2 = platform
+                            .controller()
+                            .CoreWebView2()?
+                            .cast::<ICoreWebView2_2>()?;
                         let env2 = platform.environment().cast::<ICoreWebView2Environment2>()?;
                         let uri = windows_core::HSTRING::from(nav_url.as_str());
                         let method = windows_core::HSTRING::from("GET");
@@ -1213,11 +1217,7 @@ pub async fn anime_extract_video_url(
     if let Some(direct) =
         try_direct_stream_result(&episode_url, referer.as_deref(), session_id.clone())
     {
-        tracing::info!(
-            "直链短路命中: {} (source: {})",
-            direct.url,
-            direct.source
-        );
+        tracing::info!("直链短路命中: {} (source: {})", direct.url, direct.source);
         return Ok(direct);
     }
 
@@ -1417,7 +1417,9 @@ mod tests {
         assert_eq!(wrapped.source, "direct:unwrapped");
         assert_eq!(wrapped.url, "https://cdn.example.com/video.mp4");
 
-        assert!(try_direct_stream_result("https://site.example.com/play/123", None, None).is_none());
+        assert!(
+            try_direct_stream_result("https://site.example.com/play/123", None, None).is_none()
+        );
     }
 
     #[test]

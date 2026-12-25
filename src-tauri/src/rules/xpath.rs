@@ -231,12 +231,9 @@ pub fn is_attribute_expression(expression: &str) -> bool {
     if expression.is_empty() {
         return false;
     }
-    split_top_level(expression, '|').into_iter().any(|branch| {
-        parse_attr_branch(branch.trim())
-            .ok()
-            .flatten()
-            .is_some()
-    })
+    split_top_level(expression, '|')
+        .into_iter()
+        .any(|branch| parse_attr_branch(branch.trim()).ok().flatten().is_some())
 }
 
 /// 执行 XPath 并返回字符串结果列表（元素/文本返回文本值，`/@attr` 返回属性值）。
@@ -1368,13 +1365,14 @@ mod tests {
             text_values(html, "//div[@class='card'][not(a)]/span"),
             vec!["无链接"]
         );
-        let attr_nodes: Vec<XPathNode> =
-            serde_json::from_str(&query_fragment_json(
+        let attr_nodes: Vec<XPathNode> = serde_json::from_str(
+            &query_fragment_json(
                 r#"<div class="card"><a href="/v/9">标题</a></div>"#,
                 "./a/@href",
             )
-            .unwrap())
-            .unwrap();
+            .unwrap(),
+        )
+        .unwrap();
         assert_eq!(attr_nodes.len(), 1);
         assert_eq!(attr_nodes[0].t, "#attr");
         assert_eq!(attr_nodes[0].x, "/v/9");

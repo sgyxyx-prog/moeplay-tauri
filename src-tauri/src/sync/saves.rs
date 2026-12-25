@@ -557,7 +557,7 @@ pub fn restore_backup(
 
     for i in 0..archive.len() {
         let mut file = archive.by_index(i).map_err(|e| e.to_string())?;
-        let outpath = target_dir.join(file.mangled_name());
+        let outpath = target_dir.join(file.mangled_name().map_err(|e| e.to_string())?);
 
         if file.is_dir() {
             std::fs::create_dir_all(&outpath).map_err(|e| e.to_string())?;
@@ -1313,7 +1313,7 @@ fn zip_fingerprints(path: &Path) -> Result<HashMap<String, FileFingerprint>, Str
             continue;
         }
 
-        let name = entry.name().replace('\\', "/");
+        let name = entry.name().map_err(|e| e.to_string())?.replace('\\', "/");
         let mut bytes = Vec::new();
         entry.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
         map.insert(

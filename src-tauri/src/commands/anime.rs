@@ -319,7 +319,11 @@ pub async fn anime_search_all(
                     Ok(Err(e)) if e.starts_with("UNSUPPORTED_SEARCH:") => (
                         "unsupported",
                         0,
-                        Some(e.trim_start_matches("UNSUPPORTED_SEARCH:").trim().to_string()),
+                        Some(
+                            e.trim_start_matches("UNSUPPORTED_SEARCH:")
+                                .trim()
+                                .to_string(),
+                        ),
                         None,
                     ),
                     Ok(Err(e)) if e.starts_with("CAPTCHA_REQUIRED:") => (

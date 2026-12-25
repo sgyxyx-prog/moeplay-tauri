@@ -446,7 +446,9 @@ fn is_cloudflare_challenge_page(status: reqwest::StatusCode, html: &str) -> bool
         return true;
     }
     matches!(status.as_u16(), 403 | 503)
-        && (lower.contains("cloudflare") || lower.contains("turnstile") || lower.contains("attention required!"))
+        && (lower.contains("cloudflare")
+            || lower.contains("turnstile")
+            || lower.contains("attention required!"))
 }
 
 fn extract_link_attr(node: ego_tree::NodeRef<'_, scraper::node::Node>) -> Option<String> {
@@ -561,7 +563,10 @@ fn parse_search_html(rule: &AnimeRule, html: &str) -> Result<Vec<SearchItem>, St
         } else if crate::rules::xpath::is_attribute_expression(&rule.search_result) {
             let values = crate::rules::xpath::select_strings(elem, &rule.search_result)
                 .map_err(|e| format!("XPath 错误 (searchResult: {}): {}", rule.search_result, e))?;
-            values.first().map(|v| v.trim().to_string()).unwrap_or_default()
+            values
+                .first()
+                .map(|v| v.trim().to_string())
+                .unwrap_or_default()
         } else {
             let nodes = crate::rules::xpath::select(elem, &rule.search_result)
                 .map_err(|e| format!("XPath 错误 (searchResult: {}): {}", rule.search_result, e))?;

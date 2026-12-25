@@ -155,8 +155,8 @@ impl FetchBridge {
         let (tx, rx) = std::sync::mpsc::channel();
         shared_fetch_runtime().spawn(async move {
             let res = async {
-                let method =
-                    reqwest::Method::from_bytes(method_str.as_bytes()).map_err(|e| e.to_string())?;
+                let method = reqwest::Method::from_bytes(method_str.as_bytes())
+                    .map_err(|e| e.to_string())?;
                 let mut req = http.request(method, &url);
                 for (k, v) in &headers {
                     req = req.header(k, v);
@@ -335,13 +335,13 @@ impl Sandbox {
         args: Vec<JsonValue>,
     ) -> Result<JsonValue, RuleExecError> {
         self.context.with(|ctx| {
-            let f: Function = ctx
-                .globals()
-                .get(fn_name)
-                .map_err(|e| RuleExecError::ScriptError {
-                    message: format!("未找到函数 {fn_name}: {e}"),
-                    line: None,
-                })?;
+            let f: Function =
+                ctx.globals()
+                    .get(fn_name)
+                    .map_err(|e| RuleExecError::ScriptError {
+                        message: format!("未找到函数 {fn_name}: {e}"),
+                        line: None,
+                    })?;
             let js_args: Vec<Value> = args
                 .iter()
                 .map(|a| json_to_js(&ctx, a))
