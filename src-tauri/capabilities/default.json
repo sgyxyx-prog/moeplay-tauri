@@ -418,6 +418,7 @@
     "allow-breeze-detail",
     "allow-breeze-read",
     "allow-breeze-image",
+    "allow-breeze-import-local",
     "allow-history-batch-import",
     "allow-history-clear-by-type",
     "allow-history-delete",

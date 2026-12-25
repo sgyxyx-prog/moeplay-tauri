@@ -310,7 +310,8 @@ pub fn run() {
         .manage(extension_index::ExtensionIndexService::default())
         .manage(ai_changes_service)
         .manage(ai_v2_state)
-        .manage(rules::RuleEngineState(Arc::new(rule_engine)));
+        .manage(rules::RuleEngineState(Arc::new(rule_engine)))
+        .manage(breeze::BreezePoolState::default());
 
     // LocaleEmulatorManager / ProcessMonitor / ImportWatcher 的构造在各平台均无副作用，
     // 且 launch_game 等命令的 State 解析发生在函数体之前 —— 移动端也必须注册，
@@ -791,6 +792,7 @@ pub fn run() {
             breeze::breeze_detail,
             breeze::breeze_read,
             breeze::breeze_image,
+            breeze::breeze_import_local,
             // ---- 伴生工具（LE / NTLEAS / Magpie / LunaTranslator）----
             commands::detect_companion_tools,
             commands::get_game_companion_profile,
@@ -1000,31 +1002,18 @@ pub fn run() {
                     // 首 tick 立即返回：先消费掉，启动 60s 后的首轮同步结束后再等 6 小时。
                     interval.tick().await;
                     loop {
-                        let result = rules::kazumi_sync::sync_from_kazumi(false).await;
-                        tracing::info!(
-                            "KazumiRules 自动同步: catalog={} added={} updated={} unchanged={} failed={} invalid={}",
-                            result.catalog_total, result.added, result.updated,
-                            result.unchanged, result.failed, result.invalid,
-                        );
-                        if result.added + result.updated > 0 {
-                            let _ = commands::reload_rules_from_disk(&app_handle).await;
-                            let anime_state = app_handle.state::<anime::AnimeState>();
-                            match commands::import_kazumi_rules_from_disk(&anime_state) {
-                                Ok((count, errors)) => tracing::info!(
-                                    "KazumiRules 自动同步后刷新旧番剧规则: {count} 条，解析错误 {} 条",
-                                    errors.len()
-                                ),
-                                Err(error) => tracing::warn!(
-                                    "KazumiRules 自动同步后刷新旧番剧规则失败: {error}"
-                                ),
+                        match commands::sync_and_reload_kazumi(&app_handle, false, false).await {
+                            Ok((result, count, errors)) => {
+                                tracing::info!(
+                                    "KazumiRules 自动同步: catalog={} added={} updated={} unchanged={} failed={} invalid={} legacy_upserted={} legacy_errors={}",
+                                    result.catalog_total, result.added, result.updated,
+                                    result.unchanged, result.failed, result.invalid,
+                                    count, errors.len(),
+                                );
                             }
-                            let _ = app_handle.emit(
-                                "kazumi-rules-synced",
-                                &serde_json::json!({
-                                    "added": result.added,
-                                    "updated": result.updated,
-                                }),
-                            );
+                            Err(error) => {
+                                tracing::warn!("KazumiRules 自动同步失败: {error}");
+                            }
                         }
                         // 等待下一轮 6 小时检查。
                         interval.tick().await;

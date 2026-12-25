@@ -15,19 +15,42 @@
   import { friendlyRecommendationError } from "../features/anime-home/recommendationError";
   import { platformStore } from "../platform/runtime.svelte";
   import { navigateTo } from "../stores/router.svelte";
+  import { uiStore } from "../stores/ui.svelte";
   import HandheldMediaShell from "../features/handheld/HandheldMediaShell.svelte";
   import HandheldAnimeHub from "../features/handheld/HandheldAnimeHub.svelte";
   import HandheldStatePanel from "../features/handheld/HandheldStatePanel.svelte";
   import { followingStore, type FollowingItem } from "../features/anime-home/following.svelte";
 
   let searchInput = $state("");
+  let searchInputEl = $state<HTMLInputElement | null>(null);
   let isSearching = $state(false);
+
+  $effect(() => {
+    if (uiStore.focusSearchSignal > 0 && uiStore.focusSearchScope === "anime" && searchInputEl) {
+      searchInputEl.focus({ preventScroll: true });
+      searchInputEl.select?.();
+      uiStore.consumeFocusSearchSignal();
+    }
+  });
   let importText = $state("");
   let importMsg = $state("");
+  let searchFocused = $state(false);
+  let syncingKazumi = $state(false);
+  let kazumiSyncMsg = $state("");
+  let kazumiSyncError = $state(false);
+  let ruleQuery = $state("");
+  let ruleFilter = $state<"all" | "updatable" | "api" | "webview" | "captcha" | "unhealthy">("all");
+  let ruleTestStates = $state<Record<string, {
+    loading: boolean;
+    status?: "ok" | "empty" | "unsupported" | "captcha" | "error";
+    count?: number;
+    elapsedMs?: number;
+    error?: string;
+  }>>({});
   let providerV2Active = $state(false);
   let detailReturnFocus = $state<HTMLElement | null>(null);
   let providerV2ReturnFocus = $state<HTMLElement | null>(null);
-  let mainTabRefs: Array<HTMLButtonElement | null> = [];
+  let mainTabRefs = $state<Array<HTMLButtonElement | null>>([]);
 
   const MAIN_TABS = [
     { id: "recommend", label: "推荐", icon: "star" },
@@ -52,10 +75,53 @@
 
   async function handleSearch(e: Event) {
     e.preventDefault();
-    if (!searchInput.trim()) return;
+    const keyword = searchInput.trim();
+    if (!keyword) return;
+    searchFocused = false;
+    animeStore.addSearchHistory(keyword);
     isSearching = true;
-    await animeStore.search(searchInput.trim());
+    await animeStore.search(keyword);
     isSearching = false;
+  }
+
+  async function runQuickHistorySearch(keyword: string) {
+    searchInput = keyword;
+    searchFocused = false;
+    animeStore.addSearchHistory(keyword);
+    isSearching = true;
+    await animeStore.search(keyword);
+    isSearching = false;
+  }
+
+  async function handleSyncKazumi() {
+    if (syncingKazumi) return;
+    syncingKazumi = true;
+    kazumiSyncMsg = "";
+    kazumiSyncError = false;
+    try {
+      const res = await animeStore.syncKazumiRules(true);
+      kazumiSyncMsg = `Kazumi 同步完成：共 ${res.total} 个源（新增 ${res.imported}，跳过 ${res.unchanged}${res.syncFailed > 0 ? `，失败 ${res.syncFailed}` : ""}）`;
+      kazumiSyncError = res.syncFailed > 0;
+    } catch (e) {
+      kazumiSyncMsg = `Kazumi 同步失败：${String(e)}`;
+      kazumiSyncError = true;
+    } finally {
+      syncingKazumi = false;
+    }
+  }
+
+  async function handleTestRule(ruleName: string) {
+    if (ruleTestStates[ruleName]?.loading) return;
+    ruleTestStates = { ...ruleTestStates, [ruleName]: { loading: true } };
+    const result = await animeStore.testRule(ruleName);
+    ruleTestStates = { ...ruleTestStates, [ruleName]: { loading: false, ...result } };
+  }
+
+  function handleResetRuleHealth(ruleName: string) {
+    animeStore.resetRuleHealth(ruleName);
+    const next = { ...ruleTestStates };
+    delete next[ruleName];
+    ruleTestStates = next;
   }
 
   async function searchFromHandheld(keyword: string) {
@@ -90,22 +156,54 @@
   let showAllResults = $state(false);
   const mergedResults = $derived(animeStore.mergedSearchResults);
   const updatableCount = $derived(animeStore.updatableRules.length);
+  const filteredCatalog = $derived.by(() => {
+    const q = ruleQuery.trim().toLowerCase();
+    return animeStore.catalog.filter((item) => {
+      if (q && !item.name.toLowerCase().includes(q) && !item.author.toLowerCase().includes(q)) return false;
+      if (ruleFilter === "updatable") {
+        return animeStore.isRuleInstalled(item.name) && animeStore.getRuleVersion(item.name) !== item.version;
+      }
+      if (ruleFilter === "captcha") return Boolean(item.antiCrawlerEnabled);
+      if (ruleFilter === "api" || ruleFilter === "webview" || ruleFilter === "unhealthy") return false;
+      return true;
+    });
+  });
+  const filteredInstalledRules = $derived.by(() => {
+    void animeStore.healthRevision;
+    const q = ruleQuery.trim().toLowerCase();
+    return animeStore.rules.filter((rule) => {
+      if (q && !rule.name.toLowerCase().includes(q) && !rule.baseUrl.toLowerCase().includes(q)) return false;
+      if (ruleFilter === "updatable") {
+        const cat = animeStore.catalog.find((c) => c.name === rule.name);
+        return Boolean(cat && cat.version !== rule.version);
+      }
+      if (ruleFilter === "api") return Boolean(rule.api);
+      if (ruleFilter === "webview") return Boolean(rule.useWebview);
+      if (ruleFilter === "captcha") return Boolean(rule.antiCrawlerConfig?.enabled);
+      if (ruleFilter === "unhealthy") return animeStore.getSourceHealth(rule.name).consecutiveFailures > 0;
+      return true;
+    });
+  });
   // Native/fixture backends may return null while the calendar is unavailable.
   // Keep the page renderable and let the dedicated calendar state communicate the
   // failure instead of leaking a TypeError through the page shell.
   const calendarItems = $derived(animeStore.calendar ?? []);
-  // 逐源搜索状态汇总（成功/无结果/失败）
+  // 逐源搜索状态汇总（成功/无结果/无搜索配置/需验证/失败）
   const sourceStatusSummary = $derived.by(() => {
     const values = Object.values(animeStore.searchSourceStatus);
     return {
       total: values.length,
       ok: values.filter((s) => s.status === "ok").length,
       empty: values.filter((s) => s.status === "empty").length,
+      unsupported: values.filter((s) => s.status === "unsupported").length,
+      captcha: values.filter((s) => s.status === "captcha").length,
       error: values.filter((s) => s.status === "error").length,
     };
   });
   const failedSourceDetails = $derived(
-    Object.entries(animeStore.searchSourceStatus).filter(([, s]) => s.status === "error"),
+    Object.entries(animeStore.searchSourceStatus).filter(
+      ([, s]) => s.status === "error" || s.status === "captcha" || s.status === "unsupported",
+    ),
   );
   let showSourceFailures = $state(false);
   const visibleMergedResults = $derived(showAllResults ? mergedResults : mergedResults.slice(0, SEARCH_GRID_LIMIT));
@@ -247,12 +345,24 @@
   <div class="anime-shell" class:hidden-by-overlay={providerV2Active || animeStore.view === "detail" || animeStore.view === "player"}>
     <header class="editorial-chrome">
       <div class="editorial-identity">
+        <span class="editorial-kicker">MOEPLAY // ANIME</span>
         <strong>番剧节目画报</strong>
       </div>
       <form class="search-form" onsubmit={handleSearch}>
         <label class="search-wrap" aria-label="搜索番剧">
           <Icon name="search" size={14} />
-          <input class="search-input" type="search" placeholder="搜索番剧..." bind:value={searchInput} aria-busy={animeStore.loading} data-search-scope="anime" data-gamepad-nav-down="#anime-tab-recommend" />
+          <input
+            bind:this={searchInputEl}
+            class="search-input"
+            type="search"
+            placeholder="搜索番剧..."
+            bind:value={searchInput}
+            aria-busy={animeStore.loading}
+            data-search-scope="anime"
+            data-gamepad-nav-down="#anime-tab-recommend"
+            onfocus={() => (searchFocused = true)}
+            onblur={() => setTimeout(() => { searchFocused = false; }, 160)}
+          />
           {#if searchInput}<button class="search-clear" type="button" aria-label="清空搜索" onclick={clearSearch}><Icon name="x" size={13} /></button>{/if}
         </label>
         {#if animeStore.rules.length > 0}
@@ -262,6 +372,18 @@
       </form>
       <button class="provider-v2-entry" type="button" onclick={openProviderV2}><Icon name="layers" size={15} /><span>Provider v2</span></button>
     </header>
+
+    {#if searchFocused && !searchInput.trim() && animeStore.searchHistory.length > 0}
+      <div class="search-history-strip" aria-label="最近搜索">
+        <span class="history-strip-label">最近搜索</span>
+        <div class="history-strip-chips">
+          {#each animeStore.searchHistory.slice(0, 8) as kw (kw)}
+            <button type="button" class="history-chip" onmousedown={(e) => { e.preventDefault(); void runQuickHistorySearch(kw); }}>{kw}</button>
+          {/each}
+        </div>
+        <button type="button" class="history-strip-clear" onmousedown={(e) => { e.preventDefault(); animeStore.clearSearchHistory(); }}>清空</button>
+      </div>
+    {/if}
 
     <!-- Tab Bar -->
     <div class="tab-bar" role="tablist" aria-label="番剧内容分类">
@@ -319,10 +441,20 @@
               {#if sourceStatusSummary.empty > 0}
                 <span class="source-status-empty">· {sourceStatusSummary.empty} 源无结果</span>
               {/if}
+              {#if sourceStatusSummary.unsupported > 0}
+                <span class="source-status-empty">· {sourceStatusSummary.unsupported} 源无搜索</span>
+              {/if}
+              {#if sourceStatusSummary.captcha > 0}
+                <button type="button" class="source-status-error" onclick={() => (showSourceFailures = !showSourceFailures)}>
+                  · {sourceStatusSummary.captcha} 源需验证 {showSourceFailures ? "▲" : "▼"}
+                </button>
+              {/if}
               {#if sourceStatusSummary.error > 0}
                 <button type="button" class="source-status-error" onclick={() => (showSourceFailures = !showSourceFailures)}>
                   · {sourceStatusSummary.error} 源失败 {showSourceFailures ? "▲" : "▼"}
                 </button>
+              {/if}
+              {#if sourceStatusSummary.error > 0 || sourceStatusSummary.captcha > 0}
                 <Button variant="ghost" size="sm" press={() => animeStore.retryFailedSources()}
                   disabled={animeStore.retryingSources.size > 0}>
                   {animeStore.retryingSources.size > 0 ? "重试中..." : "重试失败源"}
@@ -335,7 +467,18 @@
             {#if showSourceFailures && failedSourceDetails.length > 0}
               <ul class="source-failure-list">
                 {#each failedSourceDetails as [name, st] (name)}
-                  <li><span class="failure-source">{name}</span><span class="failure-reason">{st.error || "未知错误"}</span></li>
+                  <li>
+                    <span class="failure-source">{name}</span>
+                    <span class="failure-reason">
+                      {st.status === "captcha" ? "需验证" : st.status === "unsupported" ? "无搜索" : "失败"}
+                      · {st.error || "未知错误"}
+                    </span>
+                    {#if st.status === "captcha"}
+                      <Button variant="secondary" size="sm" press={() => void animeStore.openRuleVerification(name, animeStore.searchKeyword, "search")}>
+                        打开源站验证
+                      </Button>
+                    {/if}
+                  </li>
                 {/each}
               </ul>
             {/if}
@@ -739,9 +882,14 @@
             <div class="catalog-header">
               <div>
                 <h3 class="import-title">Kazumi 规则仓库</h3>
-                <p class="import-desc">从 GitHub 一键安装 / 更新社区规则</p>
+                <p class="import-desc">从 GitHub 一键安装 / 更新社区规则，支持按协议筛选与单源测活</p>
               </div>
               <div class="catalog-actions">
+                <Button variant="secondary" size="sm" press={() => void handleSyncKazumi()}
+                  disabled={syncingKazumi}>
+                  <Icon name="refresh" size={13} />
+                  {syncingKazumi ? "同步中..." : "同步 Kazumi 规则库"}
+                </Button>
                 <Button variant="secondary" size="sm" press={() => animeStore.loadCatalog()}
                   disabled={animeStore.catalogLoading}>
                   <Icon name="refresh" size={13} />
@@ -762,6 +910,36 @@
               </div>
             </div>
 
+            {#if kazumiSyncMsg}
+              <div class="kazumi-sync-banner" class:error={kazumiSyncError} role="status">
+                <span>{kazumiSyncMsg}</span>
+                <button type="button" aria-label="关闭同步提示" onclick={() => (kazumiSyncMsg = "")}><Icon name="x" size={12} /></button>
+              </div>
+            {/if}
+
+            <div class="rules-filter-bar">
+              <label class="rules-search-field">
+                <Icon name="search" size={13} />
+                <input type="search" bind:value={ruleQuery} placeholder="按名称或域名筛选规则…" aria-label="筛选规则" />
+              </label>
+              <div class="rules-filter-pills" role="group" aria-label="规则筛选条件">
+                {#each [
+                  { id: "all", label: "全部" },
+                  { id: "updatable", label: `可更新 (${updatableCount})` },
+                  { id: "api", label: "JSON API" },
+                  { id: "webview", label: "WebView" },
+                  { id: "captcha", label: "含验证码" },
+                  { id: "unhealthy", label: "异常" },
+                ] as pill (pill.id)}
+                  <button
+                    type="button"
+                    class:active={ruleFilter === pill.id}
+                    onclick={() => (ruleFilter = pill.id as typeof ruleFilter)}
+                  >{pill.label}</button>
+                {/each}
+              </div>
+            </div>
+
             {#if animeStore.catalogError}
               <div class="catalog-error">
                 <Icon name="x" size={14} />
@@ -769,9 +947,9 @@
               </div>
             {/if}
 
-            {#if animeStore.catalog.length > 0}
+            {#if filteredCatalog.length > 0}
               <div class="catalog-grid">
-                {#each animeStore.catalog as item (item.name)}
+                {#each filteredCatalog as item (item.name)}
                   {@const installed = animeStore.isRuleInstalled(item.name)}
                   {@const localVer = animeStore.getRuleVersion(item.name)}
                   {@const hasUpdate = installed && localVer !== item.version}
@@ -834,15 +1012,18 @@
           <!-- 已安装规则列表 -->
           {#if animeStore.rules.length > 0}
             <div class="rules-list">
-              <h3 class="rules-title">已安装规则 ({animeStore.rules.length})</h3>
-              {#each animeStore.rules as rule (rule.name)}
+              <h3 class="rules-title">已安装规则 ({filteredInstalledRules.length} / {animeStore.rules.length})</h3>
+              {#each filteredInstalledRules as rule (rule.name)}
                 {@const health = animeStore.getSourceHealth(rule.name)}
+                {@const probe = ruleTestStates[rule.name]}
                 <div class="rule-row">
                   <div class="rule-info">
                     <span class="rule-name">{rule.name}</span>
                     <span class="rule-meta">
                       v{rule.version}
                       · {rule.baseUrl}
+                      {#if rule.api}<span class="rule-badge rule-badge--api">API</span>{/if}
+                      {#if rule.usePost}<span class="rule-badge">POST</span>{/if}
                       {#if rule.useWebview}<span class="rule-badge">WebView</span>{/if}
                       {#if rule.adBlocker}<span class="rule-badge">AdBlock</span>{/if}
                       {#if animeStore.isBuiltinRule(rule.name)}<span class="rule-badge rule-badge--builtin">内置</span>{/if}
@@ -853,11 +1034,28 @@
                       {/if}
                     </span>
                   </div>
-                  {#if !animeStore.isBuiltinRule(rule.name)}
-                    <Button variant="quiet" size="sm" press={() => animeStore.removeRule(rule.name)} ariaLabel="删除规则" class="remove-rule">
-                      <Icon name="trash" size={14} />
+                  <div class="rule-row-actions">
+                    {#if probe && !probe.loading && probe.status}
+                      <span class={`rule-probe-badge is-${probe.status}`}>
+                        {#if probe.status === "ok"}✓ {probe.count}条 · {probe.elapsedMs}ms
+                        {:else if probe.status === "empty"}无结果 · {probe.elapsedMs}ms
+                        {:else if probe.status === "captcha"}需验证
+                        {:else if probe.status === "unsupported"}无搜索
+                        {:else}失败{/if}
+                      </span>
+                    {/if}
+                    <Button variant="secondary" size="sm" disabled={probe?.loading} press={() => void handleTestRule(rule.name)}>
+                      {probe?.loading ? "测活中…" : "测活"}
                     </Button>
-                  {/if}
+                    {#if health.consecutiveFailures > 0}
+                      <Button variant="quiet" size="sm" press={() => handleResetRuleHealth(rule.name)}>重置健康</Button>
+                    {/if}
+                    {#if !animeStore.isBuiltinRule(rule.name)}
+                      <Button variant="quiet" size="sm" press={() => animeStore.removeRule(rule.name)} ariaLabel="删除规则" class="remove-rule">
+                        <Icon name="trash" size={14} />
+                      </Button>
+                    {/if}
+                  </div>
                 </div>
               {/each}
             </div>
@@ -1010,7 +1208,28 @@
     border-bottom: 1px solid var(--border);
     background: var(--bg-deep, var(--bg-base));
   }
-  .editorial-identity { display: flex; align-items: baseline; min-width: 0; }
+  .editorial-identity { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .editorial-kicker {
+    color: var(--accent, #e8557f);
+    font: 700 9.5px/1 var(--font-mono, monospace);
+    letter-spacing: 0.16em;
+  }
+  .search-history-strip {
+    flex: 0 0 auto;
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 8px clamp(1.25rem, 3vw, 2.5rem);
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-elev);
+  }
+  .history-strip-label { color: var(--text-muted); font-size: 11.5px; }
+  .history-strip-chips { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 0; }
+  .history-chip {
+    padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px;
+    background: transparent; color: var(--text-secondary); font-size: 12px; cursor: pointer;
+  }
+  .history-chip:hover { border-color: var(--accent); color: var(--text-primary); }
+  .history-strip-clear { border: 0; background: transparent; color: var(--text-muted); font-size: 11.5px; cursor: pointer; }
+  .history-strip-clear:hover { color: var(--text-primary); }
   .editorial-identity strong {
     color: var(--text-primary);
     font-family: var(--v2-font-heading, "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif);
@@ -1134,8 +1353,8 @@
     right: 0;
     bottom: -1px;
     left: 0;
-    height: 1.5px;
-    background: var(--text-primary);
+    height: 2px;
+    background: var(--accent, #e8557f);
   }
   .tab-btn:not(.active):hover, .tab-btn:focus-visible { color: var(--text-primary); outline: none; }
   .tab-btn:focus-visible { box-shadow: 0 2px 0 var(--border-hover); }
@@ -1664,6 +1883,40 @@
   }
   .rule-health { color: var(--v2-color-success, #4ade80); }
   .rule-health.unhealthy { color: var(--v2-color-danger, #f87171); }
+  .kazumi-sync-banner {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 9px 12px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+    border-radius: 4px; background: color-mix(in srgb, var(--accent) 10%, var(--bg-elev));
+    color: var(--text-primary); font-size: 12.5px;
+  }
+  .kazumi-sync-banner.error { border-color: rgba(248, 113, 113, 0.45); background: rgba(248, 113, 113, 0.1); }
+  .kazumi-sync-banner button { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; }
+  .rules-filter-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .rules-search-field {
+    display: flex; align-items: center; gap: 7px; min-width: 210px; flex: 1 1 240px; max-width: 360px;
+    padding: 0 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-elev);
+    color: var(--text-muted);
+  }
+  .rules-search-field input { width: 100%; height: 32px; border: 0; outline: 0; background: transparent; color: var(--text-primary); font: inherit; font-size: 12.5px; }
+  .rules-filter-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .rules-filter-pills button {
+    padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px;
+    background: transparent; color: var(--text-secondary); font-size: 11.5px; cursor: pointer;
+  }
+  .rules-filter-pills button.active {
+    border-color: var(--accent, #e8557f);
+    background: color-mix(in srgb, var(--accent, #e8557f) 16%, transparent);
+    color: var(--text-primary);
+  }
+  .rule-badge--api { border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--accent); }
+  .rule-row-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; flex-wrap: wrap; }
+  .rule-probe-badge {
+    padding: 2px 7px; border-radius: 999px; font: 600 11px/1.3 var(--font-mono, monospace);
+    border: 1px solid var(--border); color: var(--text-secondary);
+  }
+  .rule-probe-badge.is-ok { border-color: rgba(74, 222, 128, 0.45); color: #4ade80; }
+  .rule-probe-badge.is-captcha { border-color: rgba(250, 204, 21, 0.45); color: #facc15; }
+  .rule-probe-badge.is-error { border-color: rgba(248, 113, 113, 0.45); color: #f87171; }
   .rule-badge {
     display: inline-block; padding: 1px 5px; border-radius: 2px;
     border: 1px solid var(--border);

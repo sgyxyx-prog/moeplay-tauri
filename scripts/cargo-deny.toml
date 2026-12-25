@@ -10,7 +10,15 @@ unsound = "workspace"
 yanked = "deny"
 maximum-db-staleness = "P7D"
 unused-ignored-advisory = "deny"
-ignore = []
+ignore = [
+  { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.45 is marked unmaintained with no safe upgrade; used across 33 Rust source files and scheduled for a dedicated migration to jiff/time." },
+  { id = "RUSTSEC-2026-0367", reason = "Transitively pinned to zip 4.6.1 by tauri-plugin-updater 2.10.1; direct zip is upgraded to 9.x and updater payloads are Minisign-verified." },
+  { id = "RUSTSEC-2026-0368", reason = "Transitively pinned to zip 4.6.1 by tauri-plugin-updater 2.10.1; direct zip is upgraded to 9.x and updater payloads are Minisign-verified." },
+  { id = "RUSTSEC-2026-0369", reason = "Transitively pinned to zip 4.6.1 by tauri-plugin-updater 2.10.1; direct zip is upgraded to 9.x and updater payloads are Minisign-verified." },
+  { id = "RUSTSEC-2026-0429", reason = "Transitively pinned to zip 4.6.1 by tauri-plugin-updater 2.10.1; direct zip is upgraded to 9.x and updater payloads are Minisign-verified." },
+  { id = "RUSTSEC-2026-0545", reason = "Transitively pinned to zip 4.6.1 by tauri-plugin-updater 2.10.1; direct zip is upgraded to 9.x and updater payloads are Minisign-verified." },
+  { id = "RUSTSEC-2026-0548", reason = "Transitively pinned to zip 4.6.1 by tauri-plugin-updater 2.10.1; direct zip is upgraded to 9.x and updater payloads are Minisign-verified." },
+]
 
 [licenses]
 confidence-threshold = 0.8
@@ -29,6 +37,7 @@ allow = [
   "Unicode-3.0",
   "Unlicense",
   "Zlib",
+  "bzip2-1.0.6",
 ]
 
 [licenses.private]

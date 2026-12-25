@@ -9,6 +9,11 @@
     index,
     comicId,
     chapterId,
+    eager = false,
+    fitMode = "width",
+    retrySignal = 0,
+    onloaded,
+    onerror,
   }: {
     uuid: string;
     url: string;
@@ -16,6 +21,11 @@
     index: number;
     comicId: string;
     chapterId: string;
+    eager?: boolean;
+    fitMode?: "width" | "height";
+    retrySignal?: number;
+    onloaded?: (index: number) => void;
+    onerror?: (index: number) => void;
   } = $props();
 
   let container: HTMLElement | undefined = $state();
@@ -23,6 +33,7 @@
   let error = $state("");
   let loading = $state(false);
   let observed = false;
+  let lastRetrySignal = 0;
   let requestId = 0;
   let observer: IntersectionObserver | undefined;
 
@@ -35,17 +46,39 @@
       const result = await breezeImage(uuid, url, extern);
       if (current !== requestId) return;
       src = result;
+      onloaded?.(index);
     } catch (cause) {
-      if (current === requestId) error = breezeErrorMessage(cause);
+      if (current === requestId) {
+        error = breezeErrorMessage(cause);
+        onerror?.(index);
+      }
     } finally {
       if (current === requestId) loading = false;
     }
   }
 
+  $effect(() => {
+    const signal = retrySignal;
+    if (signal > lastRetrySignal) {
+      lastRetrySignal = signal;
+      if (error) {
+        error = "";
+        void loadPage();
+      }
+    }
+  });
+
+  $effect(() => {
+    if (eager && !src && !loading && !error) {
+      observer?.disconnect();
+      void loadPage();
+    }
+  });
+
   function observe() {
     if (observed) return;
     observed = true;
-    if (typeof IntersectionObserver === "undefined") {
+    if (eager || typeof IntersectionObserver === "undefined") {
       void loadPage();
       return;
     }
@@ -65,7 +98,14 @@
   });
 </script>
 
-<figure class="bz-image-page" bind:this={container} data-comic-id={comicId} data-chapter-id={chapterId}>
+<figure
+  class="bz-image-page"
+  class:is-fit-height={fitMode === "height"}
+  bind:this={container}
+  data-comic-id={comicId}
+  data-chapter-id={chapterId}
+  data-page-index={index}
+>
   {#if src}
     <img {src} alt={`第 ${index + 1} 页`} decoding="async" draggable="false" />
   {:else if loading}
@@ -90,10 +130,10 @@
   .bz-image-page {
     display: block;
     width: 100%;
-    max-width: 980px;
+    max-width: 100%;
     margin: 0 auto;
     border-radius: 2px;
-    background: var(--v2-color-surface, #121214);
+    background: var(--bz-paper-surface, var(--v2-color-surface, #121214));
     overflow: hidden;
   }
   .bz-image-page img {
@@ -103,6 +143,28 @@
     min-height: 120px;
     background: var(--v2-color-surface-subtle, rgba(240, 237, 230, 0.06));
     user-select: none;
+  }
+  .bz-image-page.is-fit-height {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: auto;
+    max-width: 100%;
+    background: transparent;
+    overflow: visible;
+  }
+  .bz-image-page.is-fit-height img {
+    width: auto;
+    max-width: 100%;
+    max-height: calc(100vh - 88px);
+    object-fit: contain;
+    min-height: 0;
+  }
+  .bz-image-page.is-fit-height .page-placeholder {
+    min-width: min(360px, 80vw);
+    min-height: min(480px, 65vh);
+    border-radius: 8px;
+    background: var(--bz-paper-surface, var(--v2-color-surface, #121214));
   }
   .page-placeholder {
     display: flex;

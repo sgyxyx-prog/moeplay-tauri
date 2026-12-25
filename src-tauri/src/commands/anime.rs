@@ -316,10 +316,26 @@ pub async fn anime_search_all(
                         ("ok", items.len(), None, Some(items))
                     }
                     Ok(Ok(_)) => ("empty", 0, None, None),
+                    Ok(Err(e)) if e.starts_with("UNSUPPORTED_SEARCH:") => (
+                        "unsupported",
+                        0,
+                        Some(
+                            e.trim_start_matches("UNSUPPORTED_SEARCH:")
+                                .trim()
+                                .to_string(),
+                        ),
+                        None,
+                    ),
+                    Ok(Err(e)) if e.starts_with("CAPTCHA_REQUIRED:") => (
+                        "captcha",
+                        0,
+                        Some(e.trim_start_matches("CAPTCHA_REQUIRED:").trim().to_string()),
+                        None,
+                    ),
                     Ok(Err(e)) => ("error", 0, Some(e), None),
                     Err(_) => ("error", 0, Some("搜索超时 (10s)".to_string()), None),
                 };
-                // 透传每个源的成败状态：前端据此区分「无匹配」与「源不可用」
+                // 透传每个源的成败状态：前端据此区分「无匹配」「无搜索地址」「需验证」与「源不可用」
                 let _ = app.emit(
                     "anime-search-source-status",
                     SearchSourceStatus {
@@ -330,6 +346,7 @@ pub async fn anime_search_all(
                     },
                 );
                 let (success, failure_kind) = match status {
+                    "captcha" => (false, Some("captcha".to_string())),
                     "error" => (
                         false,
                         Some(if error.as_deref().is_some_and(|m| m.contains("超时")) {
@@ -338,7 +355,7 @@ pub async fn anime_search_all(
                             "error".to_string()
                         }),
                     ),
-                    // 空结果不算源故障：源可达只是无匹配，不计入连续失败
+                    // 空结果与无搜索配置不算源故障，不计入连续失败
                     _ => (true, None),
                 };
                 RuleSearchOutcome {
@@ -524,8 +541,29 @@ fn sanitize_label(input: &str) -> String {
 
 fn verification_init_script(rule: &AnimeRule) -> String {
     let config = &rule.anti_crawler_config;
+    const MAX_CAPTCHA_SCRIPT_LEN: usize = 32 * 1024;
+    let raw_script = config.captcha_script.trim();
+    let safe_script = if config.captcha_type == "3" && !raw_script.is_empty() {
+        if raw_script.len() > MAX_CAPTCHA_SCRIPT_LEN {
+            tracing::warn!(
+                "规则 '{}' 的 captchaScript 过长 ({} bytes)，跳过注入",
+                rule.name,
+                raw_script.len()
+            );
+            ""
+        } else {
+            tracing::info!(
+                "规则 '{}' 在验证窗口注入 captchaScript ({} bytes)",
+                rule.name,
+                raw_script.len()
+            );
+            raw_script
+        }
+    } else {
+        ""
+    };
     let button = serde_json::to_string(&config.captcha_button).unwrap_or_else(|_| "\"\"".into());
-    let script = serde_json::to_string(&config.captcha_script).unwrap_or_else(|_| "\"\"".into());
+    let script = serde_json::to_string(safe_script).unwrap_or_else(|_| "\"\"".into());
     let captcha_type =
         serde_json::to_string(&config.captcha_type).unwrap_or_else(|_| "\"\"".into());
     format!(
@@ -1363,25 +1401,16 @@ pub(crate) fn import_kazumi_rules_from_disk(
     Ok((upserted, errors))
 }
 
-/// 从 KazumiRules 同步规则并导入旧规则系统（前端规则列表直接可用）。
+/// 从 KazumiRules 同步规则并同时刷新新规则引擎与旧规则系统（前端规则列表直接可用）。
 /// 返回同步+导入统计。
 #[tauri::command]
 pub async fn anime_import_kazumi_rules(
     app: tauri::AppHandle,
-    state: State<'_, AnimeState>,
+    _state: State<'_, AnimeState>,
     force: Option<bool>,
 ) -> Result<serde_json::Value, String> {
-    let sync = crate::rules::kazumi_sync::sync_from_kazumi(force.unwrap_or(false)).await;
-    let (upserted, errors) = import_kazumi_rules_from_disk(&state)?;
-    if upserted > 0 {
-        let _ = app.emit(
-            "kazumi-rules-synced",
-            serde_json::json!({
-                "added": sync.added,
-                "updated": sync.updated,
-            }),
-        );
-    }
+    let (sync, upserted, errors) =
+        crate::commands::sync_and_reload_kazumi(&app, force.unwrap_or(false), true).await?;
     Ok(serde_json::json!({
         "imported": upserted,
         "catalogTotal": sync.catalog_total,

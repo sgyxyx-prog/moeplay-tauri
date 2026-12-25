@@ -6,7 +6,8 @@
   import { uiStore } from "../stores/ui.svelte";
   import { handleBackNavigation } from "../stores/router.svelte";
   import { platformStore } from "../platform";
-  import { formatPlayTime, updateExePath, updateGameDescription, updateGameName, updateInstallDir } from "../api";
+  import { formatPlayTime, updateCompletionStatus, updateExePath, updateGameDescription, updateGameName, updateInstallDir } from "../api";
+  import type { CompletionStatus } from "../api/types";
   import type { Game } from "../stores/games.svelte";
   import { fileSrc } from "../utils";
   import { Button, Card, Dialog, Input } from "./ui";
@@ -80,6 +81,89 @@
       .sort((a, b) => new Date(b.start_time).getTime() - new Date(a.start_time).getTime())
       .slice(0, 3)
   );
+
+  const isFavorite = $derived(Boolean(game?.favorite));
+  const currentCompletionStatus = $derived<CompletionStatus>((game?.play_tracker?.completion_status as CompletionStatus | undefined) ?? "not_started");
+  const COMPLETION_OPTIONS: ReadonlyArray<{ value: CompletionStatus; label: string }> = [
+    { value: "not_started", label: "未开玩" },
+    { value: "plan_to_play", label: "计划游玩" },
+    { value: "playing", label: "游玩中" },
+    { value: "completed", label: "已通关" },
+    { value: "replaying", label: "二周目" },
+    { value: "on_hold", label: "搁置" },
+    { value: "dropped", label: "放弃" },
+  ];
+  let lightboxIndex = $state<number | null>(null);
+  let statusBusy = $state(false);
+  let favBusy = $state(false);
+
+  async function handleToggleFavorite() {
+    if (!game || favBusy) return;
+    favBusy = true;
+    try {
+      await gameStore.toggleFavorite(game.id);
+    } catch (e) {
+      uiStore.notify(`收藏操作失败：${e}`, "error");
+    } finally {
+      favBusy = false;
+    }
+  }
+
+  async function handleCompletionChange(event: Event) {
+    if (!game || statusBusy) return;
+    const nextStatus = (event.currentTarget as HTMLSelectElement).value as CompletionStatus;
+    statusBusy = true;
+    try {
+      await updateCompletionStatus(game.id, nextStatus);
+      await gameStore.load();
+      const label = COMPLETION_OPTIONS.find((opt) => opt.value === nextStatus)?.label ?? nextStatus;
+      uiStore.notify(`已更新游玩状态为「${label}」`, "success");
+    } catch (e) {
+      uiStore.notify(`更新状态失败：${e}`, "error");
+    } finally {
+      statusBusy = false;
+    }
+  }
+
+  async function handleCopyPath() {
+    const targetPath = game?.install_dir || game?.exe_path || "";
+    if (!targetPath) return;
+    try {
+      await navigator.clipboard.writeText(targetPath);
+      uiStore.notify("路径已复制到剪贴板", "success");
+    } catch {
+      uiStore.notify("复制路径失败", "error");
+    }
+  }
+
+  function openLightbox(index: number) {
+    if (screenshots.length === 0) return;
+    lightboxIndex = Math.max(0, Math.min(screenshots.length - 1, index));
+  }
+
+  function closeLightbox() {
+    lightboxIndex = null;
+  }
+
+  function stepLightbox(delta: number) {
+    if (lightboxIndex === null || screenshots.length === 0) return;
+    lightboxIndex = (lightboxIndex + delta + screenshots.length) % screenshots.length;
+  }
+
+  function handleLightboxKeydown(event: KeyboardEvent) {
+    if (lightboxIndex === null) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      closeLightbox();
+    } else if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      stepLightbox(-1);
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault();
+      stepLightbox(1);
+    }
+  }
 
   function sessionDate(value: string): string {
     const date = new Date(value);
@@ -195,6 +279,8 @@
   }
 </script>
 
+<svelte:window onkeydowncapture={handleLightboxKeydown} />
+
 <DetailPanel
   open
   title={game?.name ?? i18n.t("gamedetail.missing_title")}
@@ -216,12 +302,20 @@
           <span class="contact-label">画面索引</span>
           <div class="contact-grid">
             {#each screenshots.slice(0, 3) as shot, index}
-              <figure class:contact-wide={index === 0}><img src={shot} alt={i18n.t("gamedetail.visual_archive_alt", { name: game.name, index: index + 1 })} loading={index === 0 ? "eager" : "lazy"} /></figure>
+              <figure class:contact-wide={index === 0}>
+                <button type="button" class="shot-trigger" aria-label={`预览截图 ${index + 1}`} onclick={() => openLightbox(index)}>
+                  <img src={shot} alt={i18n.t("gamedetail.visual_archive_alt", { name: game.name, index: index + 1 })} loading={index === 0 ? "eager" : "lazy"} />
+                </button>
+              </figure>
             {/each}
             {#if screenshots.length === 0 && coverSource}
               <figure class="contact-wide"><CachedImage source={coverSource} cacheKey={`detail-contact-${game.id}`} alt={i18n.t("gamedetail.cover_alt", { name: game.name })} loading="eager" /></figure>
             {/if}
           </div>
+          <i class="vf-corner tl" aria-hidden="true"></i>
+          <i class="vf-corner tr" aria-hidden="true"></i>
+          <i class="vf-corner bl" aria-hidden="true"></i>
+          <i class="vf-corner br" aria-hidden="true"></i>
         </aside>
 
         <div class="hero-floor">
@@ -270,6 +364,36 @@
               {#if profileIncomplete}
                 <span class="profile-incomplete-badge" role="status">资料不完整 · 点击刮削补全</span>
               {/if}
+              <button
+                type="button"
+                class="detail-fav-btn"
+                class:is-fav={isFavorite}
+                aria-pressed={isFavorite}
+                aria-label={isFavorite ? "取消收藏" : "收藏游戏"}
+                disabled={favBusy}
+                onclick={() => void handleToggleFavorite()}
+              >
+                <Icon name={isFavorite ? "heartFill" : "heart"} size={15} />
+                <span>{isFavorite ? "已收藏" : "收藏"}</span>
+              </button>
+              <label class="status-pill-select">
+                <span class="sr-only">游玩状态</span>
+                <select
+                  aria-label="游玩状态"
+                  value={currentCompletionStatus}
+                  disabled={statusBusy}
+                  onchange={(e) => void handleCompletionChange(e)}
+                >
+                  {#each COMPLETION_OPTIONS as opt (opt.value)}
+                    <option value={opt.value}>{opt.label}</option>
+                  {/each}
+                </select>
+              </label>
+              {#if game.install_dir || game.exe_path}
+                <Button variant="ghost" class="game-detail-quiet" press={() => void handleCopyPath()}>
+                  <Icon name="folder" size={14} />复制路径
+                </Button>
+              {/if}
               <Button variant="secondary" class="game-detail-secondary" press={handleScrape} gamepadActivate="抓取元数据" gamepadSecondaryAction>{i18n.t("button.scrape")}</Button>
               <Button variant="ghost" class="game-detail-quiet" press={openEdit} gamepadActivate="编辑档案">{i18n.t("gamedetail.edit")}</Button>
             </div>
@@ -300,9 +424,16 @@
         {#if screenshots.length}
           <section class="gallery" bind:this={galleryEl} aria-label={i18n.t("gamedetail.screenshots_aria")}>
             <div class="gallery-track">
-              {#each screenshots.slice(0, 8) as shot, index}
-                <figure class="shot"><img src={shot} alt={i18n.t("gamedetail.screenshot_alt", { name: game.name, index: index + 1 })} loading="lazy" /></figure>
+              {#each screenshots.slice(0, 12) as shot, index}
+                <figure class="shot">
+                  <button type="button" class="shot-trigger" aria-label={`放大查看截图 ${index + 1}`} onclick={() => openLightbox(index)}>
+                    <img src={shot} alt={i18n.t("gamedetail.screenshot_alt", { name: game.name, index: index + 1 })} loading="lazy" />
+                  </button>
+                </figure>
               {/each}
+              {#if screenshots.length > 12}
+                <button type="button" class="shot-more" onclick={() => openLightbox(12)}>+{screenshots.length - 12} 张截图</button>
+              {/if}
             </div>
           </section>
         {/if}
@@ -357,6 +488,47 @@
           </footer>
         </div>
       </Dialog>
+
+      {#if lightboxIndex !== null && screenshots[lightboxIndex]}
+        <div class="lightbox-overlay" role="dialog" aria-modal="true" tabindex="-1" aria-label="游戏截图预览">
+          <header class="lightbox-bar">
+            <div class="lightbox-title">
+              <strong>{game.name}</strong>
+              <span>{lightboxIndex + 1} / {screenshots.length}</span>
+            </div>
+            <button type="button" class="lightbox-close" aria-label="关闭截图预览" onclick={closeLightbox}>
+              <Icon name="x" size={18} />
+            </button>
+          </header>
+          <div class="lightbox-stage">
+            {#if screenshots.length > 1}
+              <button type="button" class="lightbox-nav prev" aria-label="上一张截图" onclick={() => stepLightbox(-1)}>
+                <Icon name="chevronLeft" size={22} />
+              </button>
+            {/if}
+            <img src={screenshots[lightboxIndex]} alt={`${game.name} 截图 ${lightboxIndex + 1}`} />
+            {#if screenshots.length > 1}
+              <button type="button" class="lightbox-nav next" aria-label="下一张截图" onclick={() => stepLightbox(1)}>
+                <Icon name="chevronRight" size={22} />
+              </button>
+            {/if}
+          </div>
+          {#if screenshots.length > 1}
+            <div class="lightbox-strip" aria-label="截图缩略图">
+              {#each screenshots as thumb, idx (thumb + idx)}
+                <button
+                  type="button"
+                  class:is-active={idx === lightboxIndex}
+                  aria-label={`跳转到第 ${idx + 1} 张截图`}
+                  onclick={() => (lightboxIndex = idx)}
+                >
+                  <img src={thumb} alt="" loading="lazy" />
+                </button>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {/if}
     </section>
   {:else}
     <AsyncState
@@ -443,6 +615,68 @@
     display: grid;
     gap: 8px;
   }
+  .vf-corner { position: absolute; z-index: 3; width: 12px; height: 12px; pointer-events: none; }
+  .vf-corner.tl { top: 20px; left: -4px; border-top: 1.5px solid var(--accent, #e8557f); border-left: 1.5px solid var(--accent, #e8557f); }
+  .vf-corner.tr { top: 20px; right: -4px; border-top: 1.5px solid var(--accent, #e8557f); border-right: 1.5px solid var(--accent, #e8557f); }
+  .vf-corner.bl { bottom: -4px; left: -4px; border-bottom: 1.5px solid var(--accent, #e8557f); border-left: 1.5px solid var(--accent, #e8557f); }
+  .vf-corner.br { bottom: -4px; right: -4px; border-bottom: 1.5px solid var(--accent, #e8557f); border-right: 1.5px solid var(--accent, #e8557f); }
+  .shot-trigger { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
+  .shot-more {
+    flex: 0 0 auto; min-width: 140px; border: 1px dashed var(--border-hover); border-radius: 4px;
+    background: var(--bg-elev); color: var(--text-primary); font-size: 13px; cursor: pointer;
+  }
+  .shot-more:hover { border-color: var(--accent, #e8557f); }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+  .detail-fav-btn {
+    display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px;
+    border: 1px solid var(--border); border-radius: 2px; background: transparent;
+    color: var(--text-primary); font-size: 13px; font-weight: 500; cursor: pointer;
+    transition: border-color 160ms ease, background 160ms ease, color 160ms ease;
+  }
+  .detail-fav-btn.is-fav {
+    border-color: color-mix(in srgb, var(--accent, #e8557f) 65%, transparent);
+    background: color-mix(in srgb, var(--accent, #e8557f) 16%, transparent);
+    color: var(--accent, #e8557f);
+  }
+  .detail-fav-btn:hover:not(:disabled) { border-color: var(--accent, #e8557f); }
+  .status-pill-select select {
+    min-height: 36px; padding: 0 12px; border: 1px solid var(--border); border-radius: 2px;
+    background: var(--bg-elev); color: var(--text-primary); font: 500 13px/1 var(--v2-font-body, var(--font-ui));
+    cursor: pointer; outline: none;
+  }
+  .status-pill-select select:focus { border-color: var(--accent, #e8557f); }
+  .lightbox-overlay {
+    position: fixed; inset: 0; z-index: 120; display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+    background: rgba(5, 7, 12, 0.94); backdrop-filter: blur(18px); color: #f2f4f8;
+  }
+  .lightbox-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 14px 20px; border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  }
+  .lightbox-title { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+  .lightbox-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
+  .lightbox-title span { color: var(--accent, #e8557f); font: 600 12px/1 var(--font-mono, monospace); font-variant-numeric: tabular-nums; }
+  .lightbox-close, .lightbox-nav {
+    display: grid; place-items: center; width: 40px; height: 40px;
+    border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 50%;
+    background: rgba(17, 21, 31, 0.8); color: #fff; cursor: pointer;
+  }
+  .lightbox-close:hover, .lightbox-nav:hover { border-color: var(--accent, #e8557f); }
+  .lightbox-stage { position: relative; display: grid; place-items: center; padding: 20px 68px; min-height: 0; overflow: hidden; }
+  .lightbox-stage img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6); }
+  .lightbox-nav { position: absolute; top: 50%; transform: translateY(-50%); }
+  .lightbox-nav.prev { left: 16px; }
+  .lightbox-nav.next { right: 16px; }
+  .lightbox-strip {
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    padding: 10px 18px 16px; overflow-x: auto; border-top: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .lightbox-strip button {
+    flex: 0 0 auto; width: 84px; height: 48px; padding: 0; overflow: hidden;
+    border: 2px solid transparent; border-radius: 4px; background: #111; opacity: 0.58; cursor: pointer;
+  }
+  .lightbox-strip button.is-active, .lightbox-strip button:hover { opacity: 1; border-color: var(--accent, #e8557f); }
+  .lightbox-strip img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .contact-label { color: var(--text-muted); font: 400 11px/1.2 var(--v2-font-body, var(--font-ui)); letter-spacing: 0.08em; }
   .contact-grid { display: grid; grid-template-columns: 1.45fr .75fr; grid-template-rows: repeat(2, minmax(56px, 1fr)); gap: 4px; height: clamp(128px, 22vh, 220px); padding: 4px; border: 1px solid var(--border); border-radius: 2px; background: color-mix(in srgb, var(--bg-deep) 88%, transparent); }
   .contact-grid figure { min-width: 0; min-height: 0; margin: 0; overflow: hidden; border-radius: 1px; background: var(--bg-surface, var(--bg-elev)); }
@@ -585,19 +819,20 @@
   }
 
   .actions :global(.ui-button.game-detail-primary) {
-    background: var(--text-primary);
-    border: 1px solid var(--text-primary);
-    color: var(--bg-deep);
-    font-weight: 500;
-    padding-inline: 22px;
+    background: linear-gradient(135deg, color-mix(in srgb, var(--accent, #e8557f) 88%, #000), var(--accent, #e8557f));
+    border: 1px solid var(--accent, #e8557f);
+    color: #fff;
+    font-weight: 600;
+    padding-inline: 24px;
+    box-shadow: 0 10px 26px -12px color-mix(in srgb, var(--accent, #e8557f) 75%, transparent);
   }
 
   .actions :global(.ui-button.game-detail-primary:hover:not(:disabled)) {
-    opacity: 0.86;
-    background: var(--text-primary);
-    border-color: var(--text-primary);
-    transform: none;
-    box-shadow: none;
+    filter: brightness(1.08);
+    background: linear-gradient(135deg, color-mix(in srgb, var(--accent, #e8557f) 88%, #000), var(--accent, #e8557f));
+    border-color: var(--accent, #e8557f);
+    transform: translateY(-1px);
+    box-shadow: 0 14px 30px -10px color-mix(in srgb, var(--accent, #e8557f) 82%, transparent);
   }
 
   .actions :global(.ui-button.game-detail-secondary) {
@@ -689,7 +924,7 @@
     transition: border-color 180ms ease;
   }
   .shot:hover {
-    border-color: var(--border-hover, var(--text-primary));
+    border-color: var(--accent, #e8557f);
   }
 
   .shot img {
@@ -697,7 +932,9 @@
     height: 100%;
     object-fit: cover;
     display: block;
+    transition: transform 240ms ease;
   }
+  .shot:hover img { transform: scale(1.04); }
 
   /* ── Panels ── */
   .panels {
@@ -966,20 +1203,26 @@
     .bg-layer { animation: none; }
     .poster-frame,
     .shot,
+    .shot img,
+    .detail-fav-btn,
     .session-row,
     .achieve-bar i,
     .contact-grid img,
     .contact-grid :global(.cached-image) { transition: none; }
+    .shot:hover img { transform: none; }
     .contact-grid figure:hover img,
     .contact-grid figure:hover :global(.cached-image) { opacity: 1; }
   }
   :global([data-motion="reduce"]) .bg-layer { animation: none; }
   :global([data-motion="reduce"]) .poster-frame,
   :global([data-motion="reduce"]) .shot,
+  :global([data-motion="reduce"]) .shot img,
+  :global([data-motion="reduce"]) .detail-fav-btn,
   :global([data-motion="reduce"]) .session-row,
   :global([data-motion="reduce"]) .achieve-bar i,
   :global([data-motion="reduce"]) .contact-grid img,
   :global([data-motion="reduce"]) .contact-grid :global(.cached-image) { transition: none; }
+  :global([data-motion="reduce"]) .shot:hover img { transform: none; }
   :global([data-motion="reduce"]) .contact-grid figure:hover img,
   :global([data-motion="reduce"]) .contact-grid figure:hover :global(.cached-image) { opacity: 1; }
 </style>

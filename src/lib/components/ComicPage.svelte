@@ -49,8 +49,8 @@
       comicReaderPromise = import("./comic/ComicReader.svelte");
     }
   });
-  let sourceTabRefs: Array<HTMLButtonElement | null> = [];
-  let picacgTabRefs: Array<HTMLButtonElement | null> = [];
+  let sourceTabRefs = $state<Array<HTMLButtonElement | null>>([]);
+  let picacgTabRefs = $state<Array<HTMLButtonElement | null>>([]);
 
   async function openBreeze() {
     pageMode = "breeze";
@@ -402,6 +402,16 @@
                 <div class="source-register"><strong>4 个公开来源</strong><small>自动并行检索，保留可用结果</small></div>
                 <div class="reading-count"><strong>{comicStore.readHistory.length ? `已读 ${comicStore.readHistory.length} 本` : "阅读记录尚未建立"}</strong><small>{comicStore.readHistory.length ? "最近打开的作品见上方「继续阅读」。" : "打开任意章节后自动记录。"}</small></div>
               </section>
+              <section class="breeze-promo-banner" aria-label="Breeze 漫画插件源">
+                <div class="breeze-promo-copy">
+                  <span class="breeze-promo-kicker">BREEZE // PLUGIN ENGINE</span>
+                  <strong>Breeze 插件源 · 社区漫画扩展</strong>
+                  <small>支持多源并行搜索、条漫 / 单页 / 双页暗房阅读器、本地书架与精确页码续读。</small>
+                </div>
+                <Button variant="primary" size="sm" press={() => void openBreeze()}>
+                  <Icon name="layers" size={14} />进入 Breeze 漫画源
+                </Button>
+              </section>
             </div>
           {/if}
         </AsyncSection>
@@ -626,7 +636,10 @@
     min-height: 0;
     overflow: hidden;
     color: var(--text-primary, var(--v2-color-text));
-    background: var(--bg-deep, var(--v2-color-canvas));
+    background-color: var(--bg-deep, var(--v2-color-canvas));
+    background-image:
+      radial-gradient(circle at 84% -8%, color-mix(in srgb, var(--accent, #e8557f) 14%, transparent), transparent 44%),
+      radial-gradient(circle at 12% 108%, color-mix(in srgb, var(--color-info, #60a5fa) 8%, transparent), transparent 40%);
   }
   :global(.comic-v2-shell) { position: relative; z-index: 1; height: 100%; padding: 0; }
   :global(.comic-v2-shell .v2-page-shell__inner) { display: flex; min-height: 100%; max-width: none; padding: 0; flex-direction: column; }
@@ -898,6 +911,27 @@
     min-width: 0;
     background: transparent;
   }
+  .breeze-promo-banner {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-top: 4px;
+    padding: 18px 22px;
+    border: 1px solid var(--border, var(--v2-color-border));
+    border-left: 3px solid var(--accent, #e8557f);
+    background: linear-gradient(90deg, color-mix(in srgb, var(--accent, #e8557f) 10%, transparent), transparent 65%);
+  }
+  .breeze-promo-copy { display: grid; gap: 4px; min-width: 0; }
+  .breeze-promo-kicker {
+    color: var(--accent, #e8557f);
+    font: 700 10px/1 var(--font-mono, monospace);
+    letter-spacing: 0.14em;
+  }
+  .breeze-promo-copy strong { color: var(--text-primary, var(--v2-color-text)); font-size: 1rem; font-weight: 600; }
+  .breeze-promo-copy small { color: var(--text-secondary, var(--v2-color-text-secondary)); font-size: 0.8125rem; line-height: 1.5; }
   .source-register, .reading-count {
     display: grid;
     align-content: center;

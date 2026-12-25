@@ -47,6 +47,7 @@ describe("shortcuts", () => {
     const back = catalog.find(item => item.id === "back")!;
     expect(slash.description).toContain("当前页面");
     expect(modK.description).toContain("当前页面");
+    expect(modK.trigger.modifier).toEqual([["ctrl", "shift"], ["meta", "shift"]]);
     expect(back.description).toContain("按层级");
   });
 

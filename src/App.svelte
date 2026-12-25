@@ -298,13 +298,18 @@
     });
   }
 
+  let focusSearchRunId = 0;
+
   function focusCurrentSearch() {
     if (isBigPicture) return;
     const view = uiStore.currentView;
+    const runId = ++focusSearchRunId;
+    const deadline = Date.now() + 4500;
     uiStore.requestFocusSearch(view);
     const originActive = document.activeElement;
     let attempt = 0;
     const focus = () => {
+      if (runId !== focusSearchRunId) return;
       if (uiStore.currentView !== view) {
         uiStore.consumeFocusSearchSignal();
         return;
@@ -322,9 +327,12 @@
         uiStore.consumeFocusSearchSignal();
         return;
       }
-      focusCurrentRouteSearch(view);
+      if (focusCurrentRouteSearch(view)) {
+        uiStore.consumeFocusSearchSignal();
+        return;
+      }
       attempt++;
-      if (attempt < 4) window.setTimeout(focus, attempt * 75);
+      if (Date.now() < deadline) window.setTimeout(focus, 80);
       else uiStore.consumeFocusSearchSignal();
     };
     queueMicrotask(focus);

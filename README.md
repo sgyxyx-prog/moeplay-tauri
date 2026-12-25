@@ -29,7 +29,7 @@
 
 下载页与 Release 的 `release-manifest.json` 列出实际附件、版本、大小和 SHA-256。以已发布清单为准；仓库版本号不代表已完成发布。
 
-当前版本为 v0.25.1，补全 Kazumi XPath 规则兼容并让 KazumiRules 自动同步、热更新，同时保留 v0.25.0 的 Breeze 社区漫画源、JSON API 规则兼容和阅读器改进。实际可下载内容与文件校验值以发布清单为准；完整变更见 [CHANGELOG](CHANGELOG.md)。
+当前版本为 v0.25.2，全面升级番剧画报/选源/播放器、Breeze 漫画阅读器、小说文库本阅读器与游戏详情截图灯箱，加固 Kazumi XPath 与直链提取，修复全局 `i18n` 插值、搜索快捷键及依赖安全公告（恢复 CI `quality-gate`）。实际可下载内容与文件校验值以发布清单为准；完整变更见 [CHANGELOG](CHANGELOG.md)。
 
 ## 安装与升级
 

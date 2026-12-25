@@ -104,10 +104,12 @@ function kzText(node) {
   return t.replace(/\s+/g, ' ').trim();
 }
 
-// href 提取
+// href 提取（兼容 /@attr 末步与 data-href/data-url/src 回退）
 function kzHref(node) {
-  if (!node || !node.a) return '';
-  return node.a.href || node.a.src || '';
+  if (!node) return '';
+  if (node.t === '#attr') return String(node.x || '').trim();
+  if (!node.a) return '';
+  return node.a.href || node.a['data-href'] || node.a['data-url'] || node.a.src || '';
 }
 
 // 相对 URL → 绝对
@@ -560,7 +562,11 @@ function kzApiEpisodeUrl(config, variables, rawUrl, roadIndex, episodeIndex) {
 }
 
 function kzApiSearch(config, keyword, page) {
-  var vars = { keyword: String(keyword === undefined || keyword === null ? '' : keyword) };
+  var pageNum = Number(page);
+  var vars = {
+    keyword: String(keyword === undefined || keyword === null ? '' : keyword),
+    page: Number.isFinite(pageNum) && pageNum > 0 ? Math.floor(pageNum) : 1
+  };
   return kzApiRequest(config.request, vars, config).then(function (body) {
     var list = kzJsonSelect(body, config.listPath);
     var out = [];

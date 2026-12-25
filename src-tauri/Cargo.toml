@@ -1,6 +1,6 @@
 [package]
 name = "moeplay"
-version = "0.25.1"
+version = "0.25.2"
 description = "萌游 MoeGame — 游戏与番剧管理器"
 authors = ["MoeGame Dev"]
 edition = "2021"
@@ -42,7 +42,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "str
 ureq = "2"
 futures-util = "0.3"
 log = "0.4"
-zip = "2"
+zip = "9"
 # 只保留实际使用的特性（rt-multi-thread/macros/sync/time/net/fs/io-util），
 # 替代 full：缩短编译时间、减小最终二进制。
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "fs", "io-util"] }
@@ -50,7 +50,7 @@ tokio-util = { version = "0.7", features = ["rt"] }
 # `parallel`：让 rquickjs 的 Runtime 成为 Send+Sync，从而引擎可持有 worker 的
 # Runtime 句柄并在取消/超时时直接调用 `runtime.set_interrupt_handler` 触发 JS 中断
 # （spec §3.3 / 并发取消回归契约）。
-rquickjs = { version = "0.8", features = ["loader", "macro", "array-buffer", "futures", "parallel"] }
+rquickjs = { version = "0.15", features = ["loader", "macro", "array-buffer", "futures", "parallel"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "5"
@@ -60,7 +60,7 @@ regex = "1"
 encoding_rs = "0.8"
 notify = "6"
 thiserror = "2.0.18"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 tracing-appender = "0.2"
@@ -77,7 +77,7 @@ base64 = "0.22"
 scraper = "0.22"
 ego-tree = "0.10"
 # 规则包热更新（spec task-02 §2.2）：ed25519 签名校验 / 版本比较 / 签名 base64 编码。
-ed25519-dalek = "2"
+ed25519-dalek = "3"
 semver = "1"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
@@ -106,7 +106,7 @@ ndk-context = "0.1.1"
 # rquickjs-sys 未发布 Android 预生成绑定（0.8.1 至最新版均无），
 # Android 目标需在构建期用 bindgen 现场生成（需 LIBCLANG_PATH 指向 libclang，
 # 并通过 BINDGEN_EXTRA_CLANG_ARGS_<TARGET> 传入 NDK sysroot）。
-rquickjs = { version = "0.8", features = ["bindgen"] }
+rquickjs = { version = "0.15", features = ["bindgen"] }
 
 # 发布优化：thin LTO + 单 codegen 单元减小二进制并改善启动；strip 去掉符号表。
 # 收益可用 scripts/measure-tauri-startup.ps1 量化对比。

@@ -1,6 +1,6 @@
 <script lang="ts">
-    import { animeStore } from '../../stores/anime.svelte';
-import { invokeCmd } from '../../api/core';
+  import { animeStore } from '../../stores/anime.svelte';
+  import { invokeCmd } from '../../api/core';
   import type { SearchItem, Road } from '../../stores/anime.svelte';
   import Icon from '../Icon.svelte';
   import { Button, EmptyState } from '../ui';
@@ -20,29 +20,117 @@ import { invokeCmd } from '../../api/core';
     animeStore.sourceSheetNonce === readyNonce
   );
 
-  type SourceStatus = 'pending' | 'success' | 'error' | 'noResult' | 'captchaRequired' | 'verifying';
+  type SourceStatus = 'pending' | 'success' | 'error' | 'noResult' | 'unsupported' | 'captchaRequired' | 'verifying';
   type SourceResult = { items: SearchItem[]; status: SourceStatus; message?: string };
 
   // ── 第一步：搜索状态 (组件内部管理, 不污染 store) ──
+  let searchQuery = $state('');
+  let activeSearchKeyword = $state('');
   let searchResults = $state<Map<string, SourceResult>>(new Map());
-  let activeSourceIdx = $state(0);
+  let activeRuleName = $state('');
+  let onlyHits = $state(false);
   let searchToken = 0;
 
   // ── 第二步：选集状态 ──
-  // 点了某个搜索结果后，拉取线路 → 展示「线路 + 分集」让用户挑，而不是盲目播第 1 集。
   let step = $state<'search' | 'episodes'>('search');
   let episodeRoads = $state<Road[]>([]);
   let episodeRuleName = $state('');
   let episodeSourceUrl = $state('');
   let episodeItemName = $state('');
   let activeRoadIdx = $state(0);
+  let episodeReversed = $state(false);
+  let episodeFilter = $state('');
   let loadingRoads = $state(false);
   let loadError = $state<string | null>(null);
-  let sourceTabRefs: Array<HTMLButtonElement | null> = [];
-  let roadTabRefs: Array<HTMLButtonElement | null> = [];
+  let sourceTabRefs = $state<Array<HTMLButtonElement | null>>([]);
+  let roadTabRefs = $state<Array<HTMLButtonElement | null>>([]);
 
-  // 每次「打开」面板用单调递增 nonce 触发一次搜索。nonce 每次必变 →
-  // 永不会像旧的 prevOpen 布尔那样在反复进出后错位、卡死「开始观看没反应」。
+  const SEASON_SUFFIX_RE = /\s*(?:第[一二三四五六七八九十\d]+[季部期]|Season\s*\d+|S\d+|Part\s*\d+).*$/i;
+
+  const aliasChips = $derived.by(() => {
+    const chips: string[] = [];
+    const seen = new Set<string>();
+    const add = (value: string | undefined) => {
+      const clean = (value ?? '').trim();
+      if (!clean || seen.has(clean.toLowerCase())) return;
+      seen.add(clean.toLowerCase());
+      chips.push(clean);
+    };
+    const stripped = detailName.replace(SEASON_SUFFIX_RE, '').trim();
+    if (stripped && stripped !== detailName.trim()) add(stripped);
+    const originalTitle = animeStore.detailSubject?.name;
+    if (originalTitle && originalTitle.trim() !== detailName.trim()) add(originalTitle);
+    if (detailName.trim() && chips.length > 0) add(detailName);
+    return chips;
+  });
+
+  function classifySearchError(err: unknown): { status: SourceStatus; message: string } {
+    const msg = err instanceof Error ? err.message : String(err ?? '');
+    const unsupIdx = msg.indexOf('UNSUPPORTED_SEARCH:');
+    if (unsupIdx >= 0) {
+      return { status: 'unsupported', message: msg.slice(unsupIdx).replace(/^UNSUPPORTED_SEARCH:\s*/, '') || '该规则未配置搜索地址' };
+    }
+    const capIdx = msg.indexOf('CAPTCHA_REQUIRED:');
+    if (capIdx >= 0 || msg.includes('需要验证') || msg.toLowerCase().includes('captcha')) {
+      return { status: 'captchaRequired', message: (capIdx >= 0 ? msg.slice(capIdx) : msg).replace(/^CAPTCHA_REQUIRED:\s*/, '') || '需要源站验证' };
+    }
+    return { status: 'error', message: msg };
+  }
+
+  function statusRank(result: SourceResult | undefined): number {
+    switch (result?.status ?? 'pending') {
+      case 'success': return 0;
+      case 'pending': return 1;
+      case 'verifying': return 2;
+      case 'captchaRequired': return 3;
+      case 'noResult': return 4;
+      case 'unsupported': return 5;
+      case 'error': return 6;
+      default: return 7;
+    }
+  }
+
+  const summary = $derived.by(() => {
+    let hits = 0;
+    let pending = 0;
+    let captcha = 0;
+    let unsupported = 0;
+    let failed = 0;
+    for (const rule of rules) {
+      const st = searchResults.get(rule.name)?.status ?? 'pending';
+      if (st === 'success') hits += 1;
+      else if (st === 'pending' || st === 'verifying') pending += 1;
+      else if (st === 'captchaRequired') captcha += 1;
+      else if (st === 'unsupported') unsupported += 1;
+      else if (st === 'error') failed += 1;
+    }
+    return { hits, pending, captcha, unsupported, failed };
+  });
+
+  const sortedRules = $derived.by(() => {
+    const ordered = [...rules].sort((a, b) => {
+      const ra = searchResults.get(a.name);
+      const rb = searchResults.get(b.name);
+      const diff = statusRank(ra) - statusRank(rb);
+      if (diff !== 0) return diff;
+      if (ra?.status === 'success' && rb?.status === 'success') {
+        return rb.items.length - ra.items.length;
+      }
+      return 0;
+    });
+    if (onlyHits && summary.hits > 0) {
+      return ordered.filter((r) => searchResults.get(r.name)?.status === 'success');
+    }
+    return ordered;
+  });
+
+  const activeSourceIdx = $derived.by(() => {
+    if (sortedRules.length === 0) return -1;
+    const idx = sortedRules.findIndex((r) => r.name === activeRuleName);
+    return idx >= 0 ? idx : 0;
+  });
+
+  // 每次「打开」面板用单调递增 nonce 触发一次搜索
   $effect(() => {
     const nonce = animeStore.sourceSheetNonce;
     const open = animeStore.sourceSheetOpen;
@@ -52,92 +140,127 @@ import { invokeCmd } from '../../api/core';
       episodeRoads = [];
       episodeItemName = '';
       activeRoadIdx = 0;
+      episodeReversed = false;
+      episodeFilter = '';
+      onlyHits = false;
       loadError = null;
+      searchQuery = animeStore.detailName;
+      activeSearchKeyword = animeStore.detailName;
       readyNonce = nonce;
-      startSearch();
+      startSearch(animeStore.detailName);
     } else if (open && nonce === readyNonce && animeStore.detailName && ruleCount > 0 && searchResults.size === 0) {
-      // 规则可能正在页面启动时从后端/规则仓库恢复。旧逻辑在 0 条规则时
-      // 静默退出，恢复完成后也没有第二次触发，最终表现为「开始观看没反应」。
-      startSearch();
+      searchQuery = animeStore.detailName;
+      activeSearchKeyword = animeStore.detailName;
+      startSearch(animeStore.detailName);
     }
   });
 
-  function startSearch() {
-    if (!detailName) {
-      return;
+  // 如果用户取消或无命中，自动关闭“只看命中”
+  $effect(() => {
+    if (onlyHits && summary.hits === 0 && summary.pending === 0) {
+      onlyHits = false;
     }
+  });
+
+  function startSearch(keywordInput?: string) {
+    const keyword = (keywordInput ?? searchQuery ?? detailName).trim();
+    if (!keyword) return;
     if (rules.length === 0) {
-      console.warn('[SourceSheet] startSearch bail:', { detailName, rulesLen: rules.length });
+      console.warn('[SourceSheet] startSearch bail:', { keyword, rulesLen: rules.length });
       return;
     }
     const token = ++searchToken;
+    activeSearchKeyword = keyword;
+    searchQuery = keyword;
     loadError = null;
-    activeSourceIdx = 0;
+    if (!activeRuleName || !rules.some((r) => r.name === activeRuleName)) {
+      activeRuleName = rules[0].name;
+    }
     const init = new Map<string, SourceResult>();
     for (const rule of rules) init.set(rule.name, { items: [], status: 'pending' });
     searchResults = init;
-    debugLog(`[SourceSheet] searching "${detailName}" across ${rules.length} rules (token=${token})`);
+    debugLog(`[SourceSheet] searching "${keyword}" across ${rules.length} rules (token=${token})`);
 
-    for (const rule of rules) {
-      const ruleName = rule.name;
-      invokeCmd<SearchItem[]>('anime_search', { ruleName, keyword: detailName })
-        .then(items => {
+    const targets = [...rules];
+    let cursor = 0;
+    const concurrency = Math.min(6, targets.length);
+    const worker = async () => {
+      while (cursor < targets.length) {
+        if (token !== searchToken) return;
+        const rule = targets[cursor++];
+        const ruleName = rule.name;
+        try {
+          const items = await invokeCmd<SearchItem[]>('anime_search', { ruleName, keyword });
           debugLog(`[SourceSheet] ${ruleName}: ${items.length} results (token=${token}, current=${searchToken})`);
           if (token !== searchToken) return;
           const ok = items.length > 0;
           const next = new Map(searchResults);
-          next.set(ruleName, { items: rankSearchItems(detailName, items), status: ok ? 'success' : 'noResult' });
+          next.set(ruleName, { items: rankSearchItems(keyword, items), status: ok ? 'success' : 'noResult' });
           searchResults = next;
           if (ok) {
-            const cur = rules[activeSourceIdx]?.name;
-            const curOk = cur && next.get(cur)?.status === 'success';
-            if (!curOk) activeSourceIdx = rules.findIndex(r => r.name === ruleName);
+            const curOk = activeRuleName && next.get(activeRuleName)?.status === 'success';
+            if (!curOk) activeRuleName = ruleName;
           }
-        })
-        .catch(err => {
+        } catch (err) {
           console.error(`[SourceSheet] ${ruleName} FAILED (token=${token}, current=${searchToken}):`, err);
           if (token !== searchToken) return;
+          const classified = classifySearchError(err);
           const next = new Map(searchResults);
-          next.set(ruleName, { items: [], status: isCaptchaError(err) ? 'captchaRequired' : 'error', message: String(err) });
+          next.set(ruleName, { items: [], status: classified.status, message: classified.message });
           searchResults = next;
-        });
-    }
+        }
+      }
+    };
+    for (let i = 0; i < concurrency; i += 1) void worker();
   }
 
-  function isCaptchaError(err: unknown): boolean {
-    const msg = String(err ?? '');
-    return msg.includes('CAPTCHA_REQUIRED') || msg.includes('需要验证') || msg.toLowerCase().includes('captcha');
+  function submitSearch(event: Event) {
+    event.preventDefault();
+    if (!searchQuery.trim()) return;
+    startSearch(searchQuery.trim());
   }
 
   // 单源重试：只重新搜索指定的源，不动其它源
   function retrySource(ruleName: string) {
-    if (!detailName) return;
+    const keyword = (activeSearchKeyword || detailName).trim();
+    if (!keyword) return;
     const token = searchToken;
     const next = new Map(searchResults);
     next.set(ruleName, { items: [], status: 'pending' });
     searchResults = next;
-    invokeCmd<SearchItem[]>('anime_search', { ruleName, keyword: detailName })
-      .then(items => {
+    invokeCmd<SearchItem[]>('anime_search', { ruleName, keyword })
+      .then((items) => {
         if (token !== searchToken) return;
         const ok = items.length > 0;
         const n = new Map(searchResults);
-        n.set(ruleName, { items: rankSearchItems(detailName, items), status: ok ? 'success' : 'noResult' });
+        n.set(ruleName, { items: rankSearchItems(keyword, items), status: ok ? 'success' : 'noResult' });
         searchResults = n;
       })
       .catch((err) => {
         if (token !== searchToken) return;
+        const classified = classifySearchError(err);
         const n = new Map(searchResults);
-        n.set(ruleName, { items: [], status: isCaptchaError(err) ? 'captchaRequired' : 'error', message: String(err) });
+        n.set(ruleName, { items: [], status: classified.status, message: classified.message });
         searchResults = n;
       });
   }
 
+  function retryFailedSources() {
+    for (const rule of rules) {
+      const st = searchResults.get(rule.name)?.status;
+      if (st === 'error' || st === 'captchaRequired') {
+        retrySource(rule.name);
+      }
+    }
+  }
+
   function verifySource(ruleName: string) {
-    if (!detailName) return;
+    const keyword = (activeSearchKeyword || detailName).trim();
+    if (!keyword) return;
     const next = new Map(searchResults);
     next.set(ruleName, { items: [], status: 'verifying', message: '验证窗口已打开' });
     searchResults = next;
-    invokeCmd('anime_verify_rule_webview', { ruleName, keywordOrUrl: detailName, mode: 'search' })
+    invokeCmd('anime_verify_rule_webview', { ruleName, keywordOrUrl: keyword, mode: 'search' })
       .then(() => {
         const n = new Map(searchResults);
         n.set(ruleName, { items: [], status: 'captchaRequired', message: '完成源站验证后，点击重试该源' });
@@ -150,7 +273,6 @@ import { invokeCmd } from '../../api/core';
       });
   }
 
-  // 点击搜索结果 → 拉取线路 → 进入「选集」步（不再盲目自动播第 1 集）
   async function onSelectResult(ruleName: string, item: SearchItem) {
     loadingRoads = true;
     loadError = null;
@@ -165,6 +287,8 @@ import { invokeCmd } from '../../api/core';
       if (roads.length > 0) {
         episodeRoads = roads;
         activeRoadIdx = 0;
+        episodeReversed = false;
+        episodeFilter = '';
         step = 'episodes';
       } else {
         loadError = '未能解析到播放线路';
@@ -184,7 +308,6 @@ import { invokeCmd } from '../../api/core';
     return '读取剧集失败，请重试或切换其它来源';
   }
 
-  // 在选集步点某一集 → 设置线路数据、关面板、播放该集
   function playEpisodeFromSheet(epIdx: number) {
     animeStore.setRoadsForPlayback(episodeRoads, episodeRuleName, episodeSourceUrl);
     animeStore.sourceSheetOpen = false;
@@ -204,6 +327,7 @@ import { invokeCmd } from '../../api/core';
     switch (status) {
       case 'success': return '#4ade80';
       case 'noResult': return '#fb923c';
+      case 'unsupported': return '#94a3b8';
       case 'captchaRequired': return '#facc15';
       case 'verifying': return '#60a5fa';
       case 'error': return '#f87171';
@@ -211,14 +335,15 @@ import { invokeCmd } from '../../api/core';
     }
   }
 
-
   function selectSource(index: number) {
-    activeSourceIdx = index;
+    const target = sortedRules[index];
+    if (!target) return;
+    activeRuleName = target.name;
     focusRovingItem(sourceTabRefs, index);
   }
 
   function handleSourceKeydown(event: KeyboardEvent, index: number) {
-    const next = nextRovingIndex(event.key, index, rules.length, 'vertical');
+    const next = nextRovingIndex(event.key, index, sortedRules.length, 'vertical');
     if (next === null) return;
     event.preventDefault();
     selectSource(next);
@@ -237,13 +362,26 @@ import { invokeCmd } from '../../api/core';
   }
 
   // 当前源的搜索结果
-  const currentSource = $derived(rules[activeSourceIdx]);
+  const currentSource = $derived(activeSourceIdx >= 0 ? sortedRules[activeSourceIdx] : undefined);
   const currentResult = $derived(currentSource ? searchResults.get(currentSource.name) : undefined);
   // 当前线路的分集
   const currentEpisodes = $derived(episodeRoads[activeRoadIdx]?.episodes ?? []);
+  const visibleEpisodeEntries = $derived.by(() => {
+    const q = episodeFilter.trim().toLowerCase();
+    const mapped = currentEpisodes.map((ep, idx) => ({ ep, idx }));
+    const filtered = q
+      ? mapped.filter(({ ep, idx }) => (ep.name || `第${idx + 1}集`).toLowerCase().includes(q) || String(idx + 1).includes(q))
+      : mapped;
+    return episodeReversed ? [...filtered].reverse() : filtered;
+  });
   // 历史记录：上次看到的集数
-  const historyEntry = $derived(animeStore.history.find(h => h.name === detailName));
+  const historyEntry = $derived(animeStore.history.find((h) => h.name === detailName));
   const lastWatchedEp = $derived(historyEntry?.lastEpisode ?? -1);
+  const lastWatchedEpName = $derived(
+    lastWatchedEp >= 0 && lastWatchedEp < currentEpisodes.length
+      ? (currentEpisodes[lastWatchedEp]?.name || `第${lastWatchedEp + 1}集`)
+      : '',
+  );
 </script>
 
 {#snippet sheetActions()}
@@ -257,7 +395,7 @@ import { invokeCmd } from '../../api/core';
 <Drawer
   open={isOpen}
   title={step === 'episodes' ? (episodeItemName || '选择剧集') : '选择播放源'}
-  description={step === 'episodes' ? '选择线路与剧集；关闭播放器后会回到当前剧集。' : `正在为“${detailName}”检查可用经典来源。`}
+  description={step === 'episodes' ? '选择线路与剧集；关闭播放器后会回到当前剧集。' : `正在为“${activeSearchKeyword || detailName}”检查可用经典来源。`}
   actions={sheetActions}
   side={platformStore.isAndroid ? "right" : "bottom"}
   size="lg"
@@ -271,42 +409,68 @@ import { invokeCmd } from '../../api/core';
     {#if step === 'episodes'}
       <!-- ── 第二步：线路 + 分集选择 ── -->
       <div class="episode-view">
-        {#if episodeRoads.length > 1}
-          <div class="road-tabs" role="tablist" aria-label="播放线路">
-            {#each episodeRoads as road, i}
+        <div class="episode-toolbar">
+          {#if episodeRoads.length > 1}
+            <div class="road-tabs" role="tablist" aria-label="播放线路">
+              {#each episodeRoads as road, i}
+                <button
+                  bind:this={roadTabRefs[i]}
+                  type="button"
+                  role="tab"
+                  class="road-tab"
+                  class:active={activeRoadIdx === i}
+                  aria-selected={activeRoadIdx === i}
+                  tabindex={activeRoadIdx === i ? 0 : -1}
+                  onclick={() => selectRoad(i)}
+                  onkeydown={(event) => handleRoadKeydown(event, i)}
+                >{road.name || `线路${i + 1}`}</button>
+              {/each}
+            </div>
+          {/if}
+          <div class="episode-tools">
+            {#if lastWatchedEp >= 0 && lastWatchedEp < currentEpisodes.length}
               <button
-                bind:this={roadTabRefs[i]}
                 type="button"
-                role="tab"
-                class="road-tab"
-                class:active={activeRoadIdx === i}
-                aria-selected={activeRoadIdx === i}
-                tabindex={activeRoadIdx === i ? 0 : -1}
-                onclick={() => selectRoad(i)}
-                onkeydown={(event) => handleRoadKeydown(event, i)}
-              >{road.name || `线路${i + 1}`}</button>
-            {/each}
+                class="ep-tool-pill is-accent"
+                onclick={() => playEpisodeFromSheet(lastWatchedEp)}
+              >续播 · {lastWatchedEpName}</button>
+            {/if}
+            {#if currentEpisodes.length > 20}
+              <label class="ep-filter-input">
+                <Icon name="search" size={13} />
+                <input type="search" bind:value={episodeFilter} placeholder="筛选集数…" aria-label="筛选剧集" />
+              </label>
+            {/if}
+            {#if currentEpisodes.length > 1}
+              <button
+                type="button"
+                class="ep-tool-pill"
+                onclick={() => (episodeReversed = !episodeReversed)}
+              >{episodeReversed ? '倒序' : '正序'}</button>
+            {/if}
           </div>
-        {/if}
+        </div>
 
         <div class="episode-scroll">
           {#if currentEpisodes.length === 0}
             <EmptyState icon="film" title="该线路暂无剧集" class="source-empty" />
+          {:else if visibleEpisodeEntries.length === 0}
+            <EmptyState icon="search" title={`未找到匹配“${episodeFilter}”的剧集`} class="source-empty" />
           {:else}
             <div class="episode-grid">
-              {#each currentEpisodes as ep, i (ep.url + i)}
+              {#each visibleEpisodeEntries as { ep, idx } (ep.url + idx)}
                 <button
                   class="episode-btn"
                   type="button"
-                  data-episode-key={`${activeRoadIdx}-${i}`}
-                  aria-current={i === lastWatchedEp ? "step" : undefined}
-                  class:watched={i <= lastWatchedEp}
-                  class:last-watched={i === lastWatchedEp}
-                  onclick={() => playEpisodeFromSheet(i)}
+                  data-episode-key={`${activeRoadIdx}-${idx}`}
+                  aria-current={idx === lastWatchedEp ? "step" : undefined}
+                  class:watched={idx <= lastWatchedEp}
+                  class:last-watched={idx === lastWatchedEp}
+                  onclick={() => playEpisodeFromSheet(idx)}
                   title={ep.name}
                 >
-                  {ep.name || `第${i + 1}集`}
-                  {#if i === lastWatchedEp}
+                  {ep.name || `第${idx + 1}集`}
+                  {#if idx === lastWatchedEp}
                     <span class="ep-badge">续</span>
                   {/if}
                 </button>
@@ -316,10 +480,60 @@ import { invokeCmd } from '../../api/core';
         </div>
       </div>
     {:else}
-      <!-- ── 第一步：选源 ── -->
+      <!-- ── 第一步：可编辑搜索栏 + 汇总筛选 + 选源 ── -->
+      <div class="source-search-head">
+        <form class="source-search-form" aria-label="调整选源搜索词" onsubmit={submitSearch}>
+          <label class="source-search-field">
+            <Icon name="search" size={14} />
+            <input
+              type="search"
+              bind:value={searchQuery}
+              placeholder="输入番名或别名重新检索…"
+              aria-label="选源搜索词"
+            />
+          </label>
+          <Button type="submit" variant="primary" size="sm" disabled={!searchQuery.trim()}>重新搜索</Button>
+        </form>
+        {#if aliasChips.length > 0}
+          <div class="alias-chips" aria-label="标题别名快捷搜索">
+            {#each aliasChips as chip (chip)}
+              <button
+                type="button"
+                class="alias-chip"
+                class:active={activeSearchKeyword === chip}
+                onclick={() => startSearch(chip)}
+              >{chip}</button>
+            {/each}
+          </div>
+        {/if}
+        {#if rules.length > 0}
+          <div class="source-summary-bar" role="status">
+            <div class="summary-stats">
+              <span class="stat-ok">{summary.hits} 命中</span>
+              {#if summary.pending > 0}<span>· {summary.pending} 检索中</span>{/if}
+              {#if summary.captcha > 0}<span class="stat-warn">· {summary.captcha} 需验证</span>{/if}
+              {#if summary.unsupported > 0}<span>· {summary.unsupported} 无搜索</span>{/if}
+              {#if summary.failed > 0}<span class="stat-err">· {summary.failed} 失败</span>{/if}
+            </div>
+            <div class="summary-actions">
+              <button
+                type="button"
+                class="summary-pill"
+                class:active={onlyHits}
+                disabled={summary.hits === 0}
+                onclick={() => (onlyHits = !onlyHits)}
+              >只看命中</button>
+              {#if summary.failed > 0 || summary.captcha > 0}
+                <button type="button" class="summary-pill" onclick={retryFailedSources}>重试失败源</button>
+              {/if}
+            </div>
+          </div>
+        {/if}
+      </div>
+
       <div class="source-body">
         <div class="source-tabs" role="tablist" aria-label="经典播放来源" aria-orientation="vertical">
-          {#each rules as rule, i}
+          {#each sortedRules as rule, i (rule.name)}
             {@const result = searchResults.get(rule.name)}
             {@const status = result?.status ?? 'pending'}
             <button
@@ -359,6 +573,13 @@ import { invokeCmd } from '../../api/core';
             <AsyncState state="loading" title="正在检索来源" description="可先切换其他来源查看已返回结果。" compact loadingDelayMs={0} />
           {:else if currentResult.status === 'verifying'}
             <AsyncState state="refreshing" title="等待源站验证" description={currentResult.message || "验证完成后可重试当前来源。"} compact />
+          {:else if currentResult.status === 'unsupported'}
+            <EmptyState
+              icon="info"
+              title="该规则未配置搜索地址"
+              description={currentResult.message || '此来源暂不支持关键词搜索，可切换其他来源。'}
+              class="source-empty"
+            />
           {:else if currentResult.status === 'captchaRequired'}
             <EmptyState
               icon="shield"
@@ -374,20 +595,21 @@ import { invokeCmd } from '../../api/core';
             <EmptyState
               icon="x"
               title="检索失败"
+              description={currentResult.message || undefined}
               action={{ label: '重试', onclick: () => currentSource && retrySource(currentSource.name) }}
               class="source-empty"
             />
           {:else if currentResult.status === 'noResult' || currentResult.items.length === 0}
             <EmptyState
               icon="search"
-              title={`该源未找到「${detailName}」`}
+              title={`该源未找到「${activeSearchKeyword || detailName}」`}
               action={{ label: '重试该源', onclick: () => currentSource && retrySource(currentSource.name) }}
               class="source-empty"
             />
           {:else}
             <div class="result-list">
               {#each currentResult.items as item (item.url)}
-                <Button variant="quiet" fullWidth class="result-item" press={() => onSelectResult(currentSource.name, item)}>
+                <Button variant="quiet" fullWidth class="result-item" press={() => currentSource && onSelectResult(currentSource.name, item)}>
                   <Icon name="film" size={16} />
                   <span class="result-name" title={item.name}>{item.name}</span>
                   <Icon name="chevronRight" size={14} />
@@ -406,7 +628,7 @@ import { invokeCmd } from '../../api/core';
 </Drawer>
 
 <style>
-  :global(.v2-drawer.anime-source-drawer) { width: min(62rem, calc(100vw - 1rem)); max-height: min(82vh, 54rem); }
+  :global(.v2-drawer.anime-source-drawer) { width: min(64rem, calc(100vw - 1rem)); max-height: min(84vh, 56rem); }
   :global(.v2-drawer.anime-source-drawer .v2-drawer__body) { padding: 0; }
   @media (orientation: landscape) and (max-width: 900px) {
     :global(.v2-drawer--right.anime-source-drawer) {
@@ -429,251 +651,244 @@ import { invokeCmd } from '../../api/core';
     .episode-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
     .episode-btn { min-height: 44px; padding-inline: 5px; font-size: 12px; }
   }
-  .source-back { min-height: 2.5rem; display: inline-flex; align-items: center; gap: .35rem; border: 1px solid var(--v2-color-border); border-radius: .55rem; background: transparent; color: var(--v2-color-text); padding: .45rem .7rem; cursor: pointer; }
-  .road-tab { min-height: 2.5rem; padding: .45rem .8rem; border: 1px solid rgba(255,255,255,.1); border-radius: .6rem; background: rgba(255,255,255,.03); color: rgba(255,255,255,.7); cursor: pointer; }
-  .road-tab.active { color: #fff; border-color: rgba(232,85,127,.55); background: rgba(232,85,127,.12); }
-
-
+  .source-back {
+    min-height: 2.3rem;
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+    border-radius: .55rem;
+    background: transparent;
+    color: var(--text-primary, #f2f4f8);
+    padding: .4rem .7rem;
+    cursor: pointer;
+  }
   .source-sheet {
     position: fixed;
     bottom: 0;
     left: 50%;
     transform: translateX(-50%);
-    width: min(640px, 90vw);
-    height: min(600px, 80vh);
-    background: #161b22;
+    width: min(680px, 92vw);
+    height: min(640px, 82vh);
+    background: var(--bg-surface, #11151f);
     border-radius: 16px 16px 0 0;
     z-index: 41;
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    animation: slide-up 0.25s ease;
-    box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.5);
+    animation: slide-up 0.24s ease;
+    box-shadow: 0 -10px 36px rgba(0, 0, 0, 0.55);
   }
-  :global(.ui-button.source-back) {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    border: none;
-    border-radius: 50%;
-    background: rgba(255, 255, 255, 0.06);
-    color: rgba(255, 255, 255, 0.7);
-    cursor: pointer;
-    transition: all 0.15s;
+  .source-search-head {
+    display: grid;
+    gap: 8px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border, rgba(255, 255, 255, 0.08));
+    background: var(--bg-elev, #161b27);
     flex-shrink: 0;
   }
-  :global(.ui-button.source-back:hover) { background: rgba(232, 85, 127, 0.15); color: #e8557f; }
-  :global(.ui-button.source-close) {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    border: none;
-    border-radius: 50%;
-    background: rgba(255, 255, 255, 0.06);
-    color: rgba(255, 255, 255, 0.5);
-    cursor: pointer;
-    transition: all 0.15s;
-    flex-shrink: 0;
-  }
-  :global(.ui-button.source-close:hover) { background: rgba(255, 255, 255, 0.1); color: #fff; }
-
-  .source-body {
-    display: flex;
+  .source-search-form { display: flex; align-items: center; gap: 8px; }
+  .source-search-field {
     flex: 1;
-    min-height: 0;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 11px;
+    border: 1px solid var(--border, rgba(255, 255, 255, 0.1));
+    border-radius: 8px;
+    background: var(--bg-deep, #0b0e14);
+    color: var(--text-muted, #6b7488);
   }
+  .source-search-field:focus-within { border-color: var(--accent, #e8557f); }
+  .source-search-field input {
+    width: 100%;
+    height: 34px;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--text-primary, #f2f4f8);
+    font: inherit;
+    font-size: 13px;
+  }
+  .alias-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .alias-chip {
+    padding: 3px 9px;
+    border: 1px solid var(--border, rgba(255, 255, 255, 0.1));
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-secondary, #aeb6c6);
+    font-size: 11.5px;
+    cursor: pointer;
+    transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+  }
+  .alias-chip.active, .alias-chip:hover {
+    border-color: var(--accent, #e8557f);
+    background: color-mix(in srgb, var(--accent, #e8557f) 14%, transparent);
+    color: var(--text-primary, #f2f4f8);
+  }
+  .source-summary-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--text-secondary, #aeb6c6);
+  }
+  .summary-stats, .summary-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .stat-ok { color: #4ade80; font-weight: 600; }
+  .stat-warn { color: #facc15; }
+  .stat-err { color: #f87171; }
+  .summary-pill {
+    padding: 3px 9px;
+    border: 1px solid var(--border, rgba(255, 255, 255, 0.14));
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-secondary, #aeb6c6);
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+  .summary-pill.active {
+    border-color: var(--accent, #e8557f);
+    background: color-mix(in srgb, var(--accent, #e8557f) 18%, transparent);
+    color: var(--text-primary, #f2f4f8);
+  }
+  .summary-pill:disabled { opacity: 0.4; cursor: not-allowed; }
 
-  /* ── Source tabs (vertical) ── */
+  .source-body { display: flex; flex: 1; min-height: 0; }
   .source-tabs {
-    width: 160px;
+    width: 184px;
     flex-shrink: 0;
     overflow-y: auto;
-    border-right: 1px solid rgba(255, 255, 255, 0.06);
+    border-right: 1px solid var(--border, rgba(255, 255, 255, 0.08));
     padding: 8px 0;
+    background: color-mix(in srgb, var(--bg-deep, #0b0e14) 50%, transparent);
   }
   .source-tab {
     display: flex;
     align-items: center;
     gap: 8px;
     width: 100%;
-    padding: 10px 16px;
+    padding: 10px 14px;
     border: none;
+    border-right: 2px solid transparent;
     background: transparent;
-    color: rgba(255, 255, 255, 0.6);
+    color: var(--text-secondary, #aeb6c6);
     font-size: 13px;
     cursor: pointer;
-    transition: all 0.12s;
+    transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
     text-align: left;
   }
-  .source-tab:hover { background: rgba(255, 255, 255, 0.04); color: #fff; }
+  .source-tab:hover { background: rgba(255, 255, 255, 0.05); color: var(--text-primary, #f2f4f8); }
   .source-tab.active {
-    background: rgba(232, 85, 127, 0.08);
-    color: #e8557f;
-    border-right: 2px solid #e8557f;
+    background: color-mix(in srgb, var(--accent, #e8557f) 12%, transparent);
+    color: var(--text-primary, #f2f4f8);
+    border-right-color: var(--accent, #e8557f);
   }
-  .source-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    flex-shrink: 0;
-  }
-  .source-name {
-    flex: 1;
-    min-width: 0;
-    overflow-wrap: anywhere;
-    line-height: 1.3;
-    padding: 2px 0;
-  }
+  .source-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .source-name { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.3; }
   .source-count {
-    font-size: 11px;
-    color: rgba(255, 255, 255, 0.3);
-    font-family: var(--font-mono);
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(74, 222, 128, 0.14);
+    color: #4ade80;
+    font: 700 10.5px/1.4 var(--font-mono, monospace);
   }
-
-  /* ── Results ── */
-  .source-results {
-    flex: 1;
-    overflow-y: auto;
-    padding: 8px 0;
-    min-width: 0;
-  }
+  .source-results { flex: 1; overflow-y: auto; padding: 10px 0; min-width: 0; }
   :global(.ui-empty.source-empty) {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    padding: 40px 20px;
-    color: rgba(255, 255, 255, 0.35);
-    font-size: 13px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 10px; padding: 40px 20px; color: var(--text-muted, #6b7488); font-size: 13px;
   }
   :global(.ui-empty.source-empty p) { margin: 0; }
-  .captcha-actions {
-    display: flex;
-    justify-content: center;
-    padding: 0 20px 24px;
-  }
-  .result-list {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 0 8px;
-  }
+  .captcha-actions { display: flex; justify-content: center; padding: 0 20px 24px; }
+  .result-list { display: flex; flex-direction: column; gap: 3px; padding: 0 10px; }
   :global(.ui-button.result-item) {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 12px 16px;
-    border: none;
-    border-radius: 8px;
-    background: transparent;
-    color: rgba(255, 255, 255, 0.8);
-    font-size: 13.5px;
-    cursor: pointer;
-    transition: all 0.12s;
-    text-align: left;
-    width: 100%;
+    display: flex; align-items: center; gap: 10px; padding: 12px 14px;
+    border: 1px solid transparent; border-radius: 8px; background: transparent;
+    color: var(--text-secondary, #aeb6c6); font-size: 13.5px; cursor: pointer;
+    transition: background 140ms ease, color 140ms ease, border-color 140ms ease; text-align: left; width: 100%;
   }
   :global(.ui-button.result-item:hover) {
-    background: rgba(232, 85, 127, 0.08);
-    color: #fff;
+    border-color: color-mix(in srgb, var(--accent, #e8557f) 35%, transparent);
+    background: color-mix(in srgb, var(--accent, #e8557f) 10%, transparent);
+    color: var(--text-primary, #f2f4f8);
   }
-  .result-name {
-    flex: 1;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .load-error {
-    text-align: center;
-    padding: 12px;
-    color: #f87171;
-    font-size: 12px;
-  }
+  .result-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .load-error { text-align: center; padding: 12px; color: #f87171; font-size: 12px; }
 
   /* ── 第二步：选集 ── */
-  .episode-view {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
+  .episode-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .episode-toolbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    padding: 12px 16px 8px; border-bottom: 1px solid var(--border, rgba(255, 255, 255, 0.08)); flex-shrink: 0;
   }
-  .road-tabs {
-    display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
-    padding: 12px 16px 4px;
-    flex-shrink: 0;
+  .road-tabs { display: flex; gap: 7px; flex-wrap: wrap; }
+  .road-tab {
+    min-height: 2.2rem; padding: .35rem .8rem;
+    border: 1px solid var(--border, rgba(255, 255, 255, 0.1)); border-radius: .6rem;
+    background: rgba(255, 255, 255, .03); color: var(--text-secondary, #aeb6c6); cursor: pointer;
   }
-  .episode-scroll {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    padding: 12px 16px 16px;
+  .road-tab.active {
+    color: #fff;
+    border-color: color-mix(in srgb, var(--accent, #e8557f) 60%, transparent);
+    background: color-mix(in srgb, var(--accent, #e8557f) 16%, transparent);
   }
-  .episode-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
-    gap: 8px;
+  .episode-tools { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .ep-filter-input {
+    display: flex; align-items: center; gap: 5px; padding: 0 9px;
+    border: 1px solid var(--border, rgba(255, 255, 255, 0.12)); border-radius: 7px;
+    background: var(--bg-deep, #0b0e14); color: var(--text-muted, #6b7488);
   }
+  .ep-filter-input input { width: 108px; height: 28px; border: 0; outline: 0; background: transparent; color: var(--text-primary, #f2f4f8); font: inherit; font-size: 12px; }
+  .ep-tool-pill {
+    min-height: 30px; padding: 0 11px;
+    border: 1px solid var(--border, rgba(255, 255, 255, 0.14)); border-radius: 999px;
+    background: transparent; color: var(--text-secondary, #aeb6c6); font-size: 12px; cursor: pointer;
+  }
+  .ep-tool-pill.is-accent {
+    border-color: var(--accent, #e8557f);
+    background: var(--accent, #e8557f);
+    color: #fff;
+    font-weight: 600;
+  }
+  .episode-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px 16px; }
+  .episode-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
   .episode-btn {
-    position: relative;
-    padding: 11px 8px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 10px;
-    background: rgba(255, 255, 255, 0.03);
-    color: rgba(255, 255, 255, 0.75);
-    font-size: 13px;
-    font-weight: 500;
-    cursor: pointer;
-    transition: all 0.15s;
-    text-align: center;
-    overflow: visible;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    position: relative; padding: 11px 8px;
+    border: 1px solid var(--border, rgba(255, 255, 255, 0.08)); border-radius: 10px;
+    background: rgba(255, 255, 255, 0.03); color: var(--text-secondary, #aeb6c6);
+    font-size: 13px; font-weight: 500; cursor: pointer;
+    transition: border-color 140ms ease, background 140ms ease, color 140ms ease, transform 140ms ease;
+    text-align: center; overflow: visible; text-overflow: ellipsis; white-space: nowrap;
   }
   .episode-btn:hover {
-    border-color: rgba(232, 85, 127, 0.5);
-    background: rgba(232, 85, 127, 0.1);
-    color: #fff;
-    transform: translateY(-1px);
+    border-color: color-mix(in srgb, var(--accent, #e8557f) 60%, transparent);
+    background: color-mix(in srgb, var(--accent, #e8557f) 12%, transparent);
+    color: #fff; transform: translateY(-1px);
   }
-  .episode-btn.watched {
-    color: rgba(255, 255, 255, 0.35);
-    border-color: rgba(255, 255, 255, 0.04);
-  }
+  .episode-btn.watched { color: var(--text-muted, #6b7488); border-color: rgba(255, 255, 255, 0.05); }
   .episode-btn.last-watched {
-    position: relative;
-    border-color: rgba(232, 85, 127, 0.5);
-    background: rgba(232, 85, 127, 0.08);
-    color: #e8557f;
+    border-color: var(--accent, #e8557f);
+    background: color-mix(in srgb, var(--accent, #e8557f) 14%, transparent);
+    color: var(--accent, #e8557f);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #e8557f) 24%, transparent);
   }
   .ep-badge {
-    position: absolute;
-    top: -4px;
-    right: -4px;
-    font-size: 9px;
-    font-weight: 700;
-    background: #e8557f;
-    color: #fff;
-    padding: 1px 4px;
-    border-radius: 6px;
-    line-height: 1.2;
+    position: absolute; top: -5px; right: -5px;
+    font-size: 9px; font-weight: 700;
+    background: var(--accent, #e8557f); color: #fff;
+    padding: 1px 5px; border-radius: 6px; line-height: 1.25;
   }
-  @keyframes spin { to { transform: rotate(360deg); } }
   @keyframes slide-up { from { transform: translate(-50%, 100%); } to { transform: translate(-50%, 0); } }
-  @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
-
-  :global(.v2-drawer.anime-source-drawer) .source-sheet { position: static; width: 100%; height: min(68vh, 44rem); transform: none; border-radius: 0; box-shadow: none; animation: none; z-index: auto; }
+  :global(.v2-drawer.anime-source-drawer) .source-sheet {
+    position: static; width: 100%; height: min(70vh, 46rem); transform: none;
+    border-radius: 0; box-shadow: none; animation: none; z-index: auto;
+  }
   @media (prefers-reduced-motion: reduce) {
     .source-sheet, .source-sheet * { animation: none !important; transition: none !important; }
     .episode-btn:hover { transform: none; }
   }
   :global([data-motion="reduce"]) .source-sheet,
   :global([data-motion="reduce"]) .source-sheet * { animation: none !important; transition: none !important; }
-
 </style>

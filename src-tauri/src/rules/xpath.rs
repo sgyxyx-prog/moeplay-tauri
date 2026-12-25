@@ -54,6 +54,9 @@ enum PredValue {
     Bool(bool),
     Number(f64),
     Text(String),
+    /// Non-empty XPath node-set: truthy even when its text content is empty,
+    /// while `.text()` yields the first matched node/attribute text.
+    NodeText(String),
 }
 
 impl PredValue {
@@ -67,7 +70,22 @@ impl PredValue {
                     value.to_string()
                 }
             }
-            PredValue::Text(value) => value.clone(),
+            PredValue::Text(value) | PredValue::NodeText(value) => value.clone(),
+        }
+    }
+
+    fn as_number(&self) -> Option<f64> {
+        match self {
+            PredValue::Number(value) if value.is_finite() => Some(*value),
+            PredValue::Text(value) | PredValue::NodeText(value) => {
+                let trimmed = value.trim();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    trimmed.parse::<f64>().ok().filter(|n| n.is_finite())
+                }
+            }
+            PredValue::Bool(_) | PredValue::Number(_) => None,
         }
     }
 
@@ -76,6 +94,33 @@ impl PredValue {
             PredValue::Bool(value) => *value,
             PredValue::Number(value) => (*value - position as f64).abs() < f64::EPSILON,
             PredValue::Text(value) => !value.is_empty(),
+            PredValue::NodeText(_) => true,
+        }
+    }
+}
+
+enum XPathMatch<'a> {
+    Node(NodeRef<'a, Node>),
+    Attr(String),
+}
+
+impl<'a> XPathMatch<'a> {
+    fn text(&self) -> String {
+        match self {
+            XPathMatch::Node(node) => node_text(*node),
+            XPathMatch::Attr(value) => value.clone(),
+        }
+    }
+
+    fn serialize(&self) -> XPathNode {
+        match self {
+            XPathMatch::Node(node) => serialize_node(*node),
+            XPathMatch::Attr(value) => XPathNode {
+                t: "#attr".into(),
+                a: BTreeMap::new(),
+                x: value.clone(),
+                html: String::new(),
+            },
         }
     }
 }
@@ -83,8 +128,8 @@ impl PredValue {
 /// 在完整 HTML 文档上查询，返回轻量节点列表（供 QuickJS 适配器）。
 pub fn query_document_json(html: &str, expression: &str) -> Result<String, String> {
     let document = scraper::Html::parse_document(html);
-    let nodes = select(document.tree.root(), expression)?;
-    nodes_to_json(&nodes)
+    let matches = select_matches(document.tree.root(), expression)?;
+    matches_to_json(&matches)
 }
 
 /// 在 HTML 片段上查询，返回轻量节点列表（供 QuickJS 逐条目的相对查询）。
@@ -120,12 +165,12 @@ pub fn query_fragment_json(html: &str, expression: &str) -> Result<String, Strin
             .find(|node| node.value().is_element())
             .unwrap_or(context);
     }
-    let nodes = select(context, expression)?;
-    nodes_to_json(&nodes)
+    let matches = select_matches(context, expression)?;
+    matches_to_json(&matches)
 }
 
-fn nodes_to_json(nodes: &[NodeRef<'_, Node>]) -> Result<String, String> {
-    let output: Vec<XPathNode> = nodes.iter().map(|node| serialize_node(*node)).collect();
+fn matches_to_json(matches: &[XPathMatch<'_>]) -> Result<String, String> {
+    let output: Vec<XPathNode> = matches.iter().map(XPathMatch::serialize).collect();
     serde_json::to_string(&output).map_err(|error| error.to_string())
 }
 
@@ -180,6 +225,157 @@ pub fn node_attr(node: NodeRef<'_, Node>, name: &str) -> Option<String> {
         .map(|(_, value)| value.to_string())
 }
 
+/// 判断表达式是否包含末步属性选择器（`/@attr`、`@attr` 或 `attribute::attr`）。
+pub fn is_attribute_expression(expression: &str) -> bool {
+    let expression = expression.trim();
+    if expression.is_empty() {
+        return false;
+    }
+    split_top_level(expression, '|')
+        .into_iter()
+        .any(|branch| parse_attr_branch(branch.trim()).ok().flatten().is_some())
+}
+
+/// 执行 XPath 并返回字符串结果列表（元素/文本返回文本值，`/@attr` 返回属性值）。
+pub fn select_strings<'a>(
+    context: NodeRef<'a, Node>,
+    expression: &str,
+) -> Result<Vec<String>, String> {
+    Ok(select_matches(context, expression)?
+        .into_iter()
+        .map(|item| item.text())
+        .collect())
+}
+
+fn select_matches<'a>(
+    context: NodeRef<'a, Node>,
+    expression: &str,
+) -> Result<Vec<XPathMatch<'a>>, String> {
+    let expression = expression.trim();
+    if expression.is_empty() {
+        return Err("XPath 表达式不能为空".into());
+    }
+    let branches = split_top_level(expression, '|');
+    if branches.is_empty() {
+        return Err("XPath 表达式不能为空".into());
+    }
+    let mut output: Vec<XPathMatch<'a>> = Vec::new();
+    for branch in branches {
+        let branch = branch.trim();
+        if branch.is_empty() {
+            return Err(format!("XPath 表达式有空分支: {expression}"));
+        }
+        if let Some((node_expr, attr_name)) = parse_attr_branch(branch)? {
+            let nodes = select_branch(context, &node_expr)?;
+            for node in nodes {
+                if let Some(value) = node_attr(node, &attr_name) {
+                    output.push(XPathMatch::Attr(value));
+                    if output.len() >= MAX_RESULTS {
+                        return Ok(output);
+                    }
+                }
+            }
+            continue;
+        }
+        let nodes = select_branch(context, branch)?;
+        for node in nodes {
+            if !output.iter().any(|existing| match existing {
+                XPathMatch::Node(existing_node) => existing_node.id() == node.id(),
+                XPathMatch::Attr(_) => false,
+            }) {
+                output.push(XPathMatch::Node(node));
+                if output.len() >= MAX_RESULTS {
+                    return Ok(output);
+                }
+            }
+        }
+    }
+    Ok(output)
+}
+
+fn parse_attr_branch(branch: &str) -> Result<Option<(String, String)>, String> {
+    let trimmed = branch.trim();
+    let parse_attr_name = |seg: &str| -> Option<String> {
+        let name = seg
+            .strip_prefix('@')
+            .or_else(|| seg.strip_prefix("attribute::"))?
+            .trim();
+        if name.is_empty()
+            || name.contains('/')
+            || name.contains('[')
+            || name.contains(']')
+            || name.contains('(')
+            || name.contains(')')
+            || name.chars().any(char::is_whitespace)
+        {
+            return None;
+        }
+        Some(name.to_string())
+    };
+    if let Some(attr) = parse_attr_name(trimmed) {
+        return Ok(Some((".".into(), attr)));
+    }
+    let bytes = trimmed.as_bytes();
+    let mut bracket = 0i32;
+    let mut paren = 0i32;
+    let mut quote: Option<u8> = None;
+    let mut last_slash: Option<usize> = None;
+    for (index, byte) in bytes.iter().enumerate() {
+        if let Some(quote_char) = quote {
+            if *byte == quote_char {
+                quote = None;
+            }
+        } else {
+            match *byte {
+                b'\'' | b'"' => quote = Some(*byte),
+                b'[' => bracket += 1,
+                b']' => bracket -= 1,
+                b'(' => paren += 1,
+                b')' => paren -= 1,
+                b'/' if bracket == 0 && paren == 0 => last_slash = Some(index),
+                _ => {}
+            }
+        }
+    }
+    let Some(slash_idx) = last_slash else {
+        return Ok(None);
+    };
+    let tail = trimmed[slash_idx + 1..].trim();
+    let Some(attr) = parse_attr_name(tail) else {
+        return Ok(None);
+    };
+    let prefix = trimmed[..slash_idx].trim();
+    let node_expr = if prefix.is_empty() {
+        "/*".to_string()
+    } else if prefix == "/" {
+        "//*".to_string()
+    } else if prefix.ends_with('/') {
+        format!("{prefix}*")
+    } else {
+        prefix.to_string()
+    };
+    Ok(Some((node_expr, attr)))
+}
+
+fn select_branch<'a>(
+    context: NodeRef<'a, Node>,
+    branch: &str,
+) -> Result<Vec<NodeRef<'a, Node>>, String> {
+    let (absolute, steps) = parse_path(branch)?;
+    let mut current = vec![if absolute {
+        document_root(context)
+    } else {
+        context
+    }];
+    for step in steps {
+        current = apply_step(current, &step)?;
+        if current.is_empty() {
+            break;
+        }
+    }
+    Ok(current)
+}
+
 /// 对 scraper 文档树中的任意节点执行 XPath 子集查询。
 ///
 /// 以 `//` 开头的分支按 Kazumi/前端选择器的常见语义解释为「当前节点的后代」，
@@ -203,18 +399,7 @@ pub fn select<'a>(
         if branch.is_empty() {
             return Err(format!("XPath 表达式有空分支: {expression}"));
         }
-        let (absolute, steps) = parse_path(branch)?;
-        let mut current = vec![if absolute {
-            document_root(context)
-        } else {
-            context
-        }];
-        for step in steps {
-            current = apply_step(current, &step)?;
-            if current.is_empty() {
-                break;
-            }
-        }
+        let current = select_branch(context, branch)?;
         for node in current {
             if !output.iter().any(|existing| existing.id() == node.id()) {
                 output.push(node);
@@ -642,17 +827,30 @@ fn eval_predicate(
     if let Some((left, operator, right)) = split_comparison(expression) {
         let left_value = eval_predicate(node, &left, position, last)?;
         let right_value = eval_predicate(node, &right, position, last)?;
-        let equal = match (&left_value, &right_value) {
-            (PredValue::Number(a), PredValue::Number(b)) => (a - b).abs() < f64::EPSILON,
-            _ => left_value.text() == right_value.text(),
+        let numeric_pair = match (&left_value, &right_value) {
+            (PredValue::Number(a), _) => right_value.as_number().map(|b| (*a, b)),
+            (_, PredValue::Number(b)) => left_value.as_number().map(|a| (a, *b)),
+            _ => left_value.as_number().zip(right_value.as_number()),
+        };
+        let equal = match numeric_pair {
+            Some((a, b)) => (a - b).abs() < f64::EPSILON,
+            None => left_value.text() == right_value.text(),
         };
         return Ok(PredValue::Bool(match operator {
             "=" => equal,
             "!=" => !equal,
-            "<" => left_value.text() < right_value.text(),
-            ">" => left_value.text() > right_value.text(),
-            "<=" => left_value.text() <= right_value.text(),
-            ">=" => left_value.text() >= right_value.text(),
+            "<" => numeric_pair
+                .map(|(a, b)| a < b)
+                .unwrap_or_else(|| left_value.text() < right_value.text()),
+            ">" => numeric_pair
+                .map(|(a, b)| a > b)
+                .unwrap_or_else(|| left_value.text() > right_value.text()),
+            "<=" => numeric_pair
+                .map(|(a, b)| a <= b)
+                .unwrap_or_else(|| left_value.text() <= right_value.text()),
+            ">=" => numeric_pair
+                .map(|(a, b)| a >= b)
+                .unwrap_or_else(|| left_value.text() >= right_value.text()),
             _ => false,
         }));
     }
@@ -722,7 +920,32 @@ fn eval_predicate(
     if let Ok(value) = expression.parse::<f64>() {
         return Ok(PredValue::Number(value));
     }
+    if looks_like_subpath(expression) {
+        let matches = select_matches(node, expression)?;
+        return Ok(match matches.into_iter().next() {
+            Some(first) => PredValue::NodeText(first.text()),
+            None => PredValue::Text(String::new()),
+        });
+    }
     Err(format!("不支持的 XPath 谓词: {expression}"))
+}
+
+fn looks_like_subpath(expression: &str) -> bool {
+    let trimmed = expression.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let first = trimmed.chars().next().unwrap_or_default();
+    if first == '.' || first == '/' || first == '*' || first == '@' {
+        return true;
+    }
+    if trimmed.contains('/') || trimmed.contains('[') || trimmed.contains("::") {
+        return first.is_ascii_alphabetic() || first == '_';
+    }
+    trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b':')
+        && first.is_ascii_alphabetic()
 }
 
 fn parse_literal(expression: &str) -> Option<String> {
@@ -1103,5 +1326,59 @@ mod tests {
         .unwrap();
         assert_eq!(direct.len(), 1);
         assert_eq!(direct[0].x, "第一集");
+    }
+
+    #[test]
+    fn numeric_comparison_handles_multi_digit_positions() {
+        let items: String = (1..=12).map(|i| format!("<li>第{i}集</li>")).collect();
+        let html = format!("<ul>{items}</ul>");
+        let matched = text_values(&html, "//li[position() > 2 and position() <= 10]");
+        assert_eq!(matched.len(), 8);
+        assert_eq!(matched.first().map(String::as_str), Some("第3集"));
+        assert_eq!(matched.last().map(String::as_str), Some("第10集"));
+        assert_eq!(text_values(&html, "//li[position() >= 10]").len(), 3);
+        assert_eq!(text_values(&html, "//li[position() < 3]").len(), 2);
+    }
+
+    #[test]
+    fn supports_attribute_step_and_subpath_predicates() {
+        let html = r#"
+          <div class="list">
+            <div class="card"><a href="/v/1"></a><span class="tag ok">新</span></div>
+            <div class="card"><a href="/v/2">番剧二</a><span class="tag">旧</span></div>
+            <div class="card"><span class="tag ok">无链接</span></div>
+          </div>"#;
+        let doc = scraper::Html::parse_document(html);
+        assert!(is_attribute_expression("//div[.//a]/a/@href"));
+        assert_eq!(
+            select_strings(doc.tree.root(), "//div[.//a]/a/@href").unwrap(),
+            vec!["/v/1", "/v/2"]
+        );
+        assert_eq!(
+            text_values(
+                html,
+                "//div[@class='card'][span[contains(@class,'ok')]]/span"
+            ),
+            vec!["新", "无链接"]
+        );
+        assert_eq!(
+            text_values(html, "//div[@class='card'][not(a)]/span"),
+            vec!["无链接"]
+        );
+        let attr_nodes: Vec<XPathNode> = serde_json::from_str(
+            &query_fragment_json(
+                r#"<div class="card"><a href="/v/9">标题</a></div>"#,
+                "./a/@href",
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(attr_nodes.len(), 1);
+        assert_eq!(attr_nodes[0].t, "#attr");
+        assert_eq!(attr_nodes[0].x, "/v/9");
+        assert_eq!(
+            select_strings(doc.tree.root(), "//div[@class='card'][./a/@href='/v/2']/a").unwrap(),
+            vec!["番剧二"]
+        );
     }
 }

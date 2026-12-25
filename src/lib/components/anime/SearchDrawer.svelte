@@ -9,7 +9,7 @@
   let activeSource = $state<string>('all');
   let showImageSearch = $state(false);
   let imageUrlInput = $state('');
-  let sourceTabRefs: Array<HTMLButtonElement | null> = [];
+  let sourceTabRefs = $state<Array<HTMLButtonElement | null>>([]);
   const sourceTabs = $derived([
     { id: 'all', label: '全部' },
     { id: 'image', label: '图片搜番' },

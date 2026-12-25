@@ -865,6 +865,7 @@ mod tests {
             search_api_config: None,
             chapter_api_config: None,
             muli_sources: None,
+            use_post: false,
         }
     }
 

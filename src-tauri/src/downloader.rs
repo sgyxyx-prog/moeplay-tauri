@@ -1471,7 +1471,12 @@ impl Downloader {
                     let safe_name = match e.enclosed_name() {
                         Some(p) => p.to_path_buf(),
                         None => {
-                            tracing::warn!("跳过不安全的下载 zip 条目: {}", e.name());
+                            tracing::warn!(
+                                "跳过不安全的下载 zip 条目: {}",
+                                e.name()
+                                    .map(|n| n.into_owned())
+                                    .unwrap_or_else(|_| "<invalid>".into())
+                            );
                             continue;
                         }
                     };

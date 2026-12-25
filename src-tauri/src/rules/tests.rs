@@ -53,6 +53,7 @@ fn make_manifest(name: &str, search: &str) -> RuleManifest {
         search_api_config: None,
         chapter_api_config: None,
         muli_sources: None,
+        use_post: false,
     }
 }
 
@@ -2497,4 +2498,138 @@ async fn kazumi_xpath_engine_runs_kazumi_predicates_and_relative_paths() {
     assert_eq!(chapters[0].url, format!("{}/play/1", server.uri()));
     assert_eq!(chapters[1].title, "第二话");
     assert_eq!(chapters[1].url, format!("{}/play/2", server.uri()));
+}
+
+#[tokio::test]
+async fn kazumi_adapter_passes_page_and_supports_use_post_and_attr_result() {
+    use wiremock::matchers::{body_string_contains, method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/search"))
+        .and(body_string_contains("wd=%E8%8A%99%E8%8E%89%E8%8E%B2"))
+        .and(body_string_contains("pg=2"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"<div class="card"><a href="/detail/99" title="葬送的芙莉莲">忽略</a></div>"#,
+        ))
+        .mount(&server)
+        .await;
+
+    let raw = format!(
+        r#"{{
+          "api": "10", "type": "anime", "name": "POST 与属性回归", "version": "1.0.0",
+          "baseURL": "{base}/", "usePost": true,
+          "searchURL": "{base}/search?wd=@keyword&pg=@page",
+          "searchList": "//div[@class='card']",
+          "searchName": "./a/@title", "searchResult": "./a/@href",
+          "chapterRoads": "//div", "chapterResult": ".//a"
+        }}"#,
+        base = server.uri()
+    );
+    let mut manifest = RuleManifest::from_str(&raw, RuleFileFormat::Json).unwrap();
+    super::schema::normalize_kazumi(&mut manifest).unwrap();
+    let engine = test_engine();
+    let loaded = engine
+        .load_rules(vec![RuleInput::Manifest {
+            manifest,
+            origin: RuleOrigin::Custom,
+        }])
+        .await;
+    let items = engine
+        .search(&loaded[0].id, "芙莉莲", 2, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].title, "葬送的芙莉莲");
+    assert_eq!(items[0].url, format!("{}/detail/99", server.uri()));
+
+    // JSON API search with @page template variable
+    Mock::given(method("GET"))
+        .and(path("/api/search"))
+        .and(query_param("q", "芙莉莲"))
+        .and(query_param("page", "3"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": [{ "id": "77", "name": "API 番剧" }]
+        })))
+        .mount(&server)
+        .await;
+    let api_raw = format!(
+        r#"{{
+          "api": "10", "type": "anime", "name": "API 分页回归", "version": "1.0.0",
+          "baseURL": "{base}/", "searchMode": "api",
+          "searchApiConfig": {{
+            "request": {{ "method": "GET", "url": "{base}/api/search", "query": {{ "q": "@keyword", "page": "@page" }} }},
+            "listPath": "$.data[*]", "namePath": "$.name", "sourcePath": "$.id"
+          }},
+          "chapterRoads": "//div", "chapterResult": ".//a"
+        }}"#,
+        base = server.uri()
+    );
+    let mut api_manifest = RuleManifest::from_str(&api_raw, RuleFileFormat::Json).unwrap();
+    super::schema::normalize_kazumi(&mut api_manifest).unwrap();
+    let api_loaded = engine
+        .load_rules(vec![RuleInput::Manifest {
+            manifest: api_manifest,
+            origin: RuleOrigin::Custom,
+        }])
+        .await;
+    let api_items = engine
+        .search(&api_loaded[0].id, "芙莉莲", 3, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(api_items.len(), 1);
+    assert_eq!(api_items[0].title, "API 番剧");
+}
+
+#[tokio::test]
+async fn sandbox_lazy_dom_matches_eager_and_skips_for_binary() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/page"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/html; charset=utf-8")
+                .set_body_string("<html><body><div class='ok'>hello</div></body></html>"),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/img.png"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "image/png")
+                .set_body_bytes(vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]),
+        )
+        .mount(&server)
+        .await;
+
+    let script = format!(
+        r#"function check() {{
+          return fetch("{base}/page").then(function(r) {{
+            var d1 = JSON.parse(r.dom);
+            var d2 = JSON.parse(r.dom);
+            return fetch("{base}/img.png").then(function(img) {{
+              return {{
+                domTag: d1.t,
+                domSame: JSON.stringify(d1) === JSON.stringify(d2),
+                imgBodyLen: img.body.length,
+                imgDomUndefined: img.dom === undefined,
+                imgBase64Len: img.bodyBase64.length
+              }};
+            }});
+          }});
+        }}"#,
+        base = server.uri()
+    );
+    let sandbox = Sandbox::new(test_http(), Arc::new(AtomicBool::new(false))).unwrap();
+    let out = sandbox.call(&script, "check", vec![]).unwrap();
+    assert_eq!(out["domTag"], "#root");
+    assert_eq!(out["domSame"], true);
+    assert_eq!(out["imgBodyLen"], 0);
+    assert_eq!(out["imgDomUndefined"], true);
+    assert!(out["imgBase64Len"].as_u64().unwrap_or(0) > 0);
 }
