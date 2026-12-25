@@ -22,6 +22,8 @@
     toolsOpen: boolean;
     taskActiveCount: number;
     taskFailedCount: number;
+    updateAvailableVersion?: string | null;
+    onOpenUpdate?: () => void;
   }
 </script>
 
@@ -43,6 +45,8 @@
     toolsOpen,
     taskActiveCount,
     taskFailedCount,
+    updateAvailableVersion = null,
+    onOpenUpdate,
   }: GlobalTopNavigationProps = $props();
 
   let menuOpen = $state(false);
@@ -147,6 +151,20 @@
   </nav>
 
   <div class="utility-navigation" aria-label="全局功能">
+    {#if updateAvailableVersion && onOpenUpdate}
+      <button
+        type="button"
+        class="utility-button update-pill-button"
+        data-nav-action="update"
+        aria-label={`发现新版本 ${updateAvailableVersion}，点击更新`}
+        title={`发现新版本 v${updateAvailableVersion}`}
+        onclick={onOpenUpdate}
+      >
+        <Icon name="download" size={14} stroke={1.8} />
+        <span class="utility-label">更新 v{updateAvailableVersion}</span>
+      </button>
+    {/if}
+
     <button type="button" class="utility-button search-button" data-nav-action="search" aria-label="全局搜索" title="搜索 (/ 或 Ctrl+K)" onclick={onSearch}>
       <Icon name="search" size={14} stroke={1.6} />
       <span class="utility-label search-placeholder">搜索</span>
@@ -373,6 +391,21 @@
     font-size: 12px;
     font-weight: 450;
     letter-spacing: 0.04em;
+  }
+
+  .update-pill-button {
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(216, 191, 140, 0.42);
+    background: rgba(216, 191, 140, 0.14);
+    color: #f3e4c3;
+    opacity: 0.96;
+  }
+
+  .update-pill-button:hover {
+    background: rgba(216, 191, 140, 0.24);
+    border-color: #e6cfa1;
+    color: #fff8ea;
   }
 
   .search-button {

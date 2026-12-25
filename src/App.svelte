@@ -481,6 +481,24 @@
   });
   let showShortcutHelp = $state(false);
   let showUpdateDialog = $state(false);
+  let availableUpdateVersion = $state<string | null>(null);
+  const UPDATE_SNOOZE_KEY = "moeplay-update-snooze-version-v1";
+
+  function readSnoozedUpdateVersion(): string | null {
+    try {
+      return localStorage.getItem(UPDATE_SNOOZE_KEY);
+    } catch {
+      return null;
+    }
+  }
+
+  function snoozeUpdateVersion(version: string) {
+    try {
+      localStorage.setItem(UPDATE_SNOOZE_KEY, version);
+    } catch {
+      /* ignore */
+    }
+  }
 
   $effect(() => {
     if (uiStore.showScrapeDialog) {
@@ -545,16 +563,28 @@
     window.addEventListener("keydown", onKeydown);
     void taskBadgeStore.load();
     const taskBadgeTimer = window.setInterval(() => void taskBadgeStore.refresh(), 5000);
-    const updateTimer = window.setTimeout(async () => {
+    const runBackgroundUpdateCheck = async () => {
       await platformReady.catch(() => {});
       if (!platformStore.capabilities.desktopUpdater) return;
       try {
-        const result = await invokeCmd<{ available: boolean }>("start_update_check_task");
-        if (result.available) showUpdateDialog = true;
+        const result = await invokeCmd<{ available: boolean; latestVersion?: string | null }>("start_update_check_task");
+        if (result.available) {
+          const detectedVersion = result.latestVersion?.trim() || "新版";
+          availableUpdateVersion = detectedVersion;
+          if (readSnoozedUpdateVersion() !== detectedVersion) {
+            showUpdateDialog = true;
+          }
+        }
       } catch {
         // The backend records a redacted failed task; startup remains quiet.
       }
-    }, 5000);
+    };
+    const updateTimer = window.setTimeout(() => void runBackgroundUpdateCheck(), 5000);
+    const updateInterval = window.setInterval(() => void runBackgroundUpdateCheck(), 4 * 60 * 60 * 1000);
+    const onOpenUpdateEvent = () => {
+      if (platformStore.capabilities.desktopUpdater) showUpdateDialog = true;
+    };
+    window.addEventListener("moeplay:open-update-dialog", onOpenUpdateEvent);
     let releaseGamepadMode = () => {};
     const releaseHandheldWatcher = installHandheldWatcher((on) => { handheldActive = on; });
     const offHandheldPrefs = onHandheldPrefsChanged(() => {
@@ -607,6 +637,8 @@
       releaseRouter();
       void androidBackListener?.unregister();
       clearTimeout(updateTimer);
+      clearInterval(updateInterval);
+      window.removeEventListener("moeplay:open-update-dialog", onOpenUpdateEvent);
       clearInterval(taskBadgeTimer);
       unsubscribeTaskBadge();
       window.removeEventListener("keydown", onKeydown);
@@ -821,6 +853,8 @@
           toolsOpen={toolsDrawerOpen}
           {taskActiveCount}
           {taskFailedCount}
+          updateAvailableVersion={availableUpdateVersion}
+          onOpenUpdate={() => { showUpdateDialog = true; }}
         />
       </div>
     {/if}
@@ -922,7 +956,7 @@
     <CommandPalette />
   {/await}
   {#await import("./lib/components/UpdateDialog.svelte") then { default: UpdateDialog }}
-    <UpdateDialog bind:open={showUpdateDialog} />
+    <UpdateDialog bind:open={showUpdateDialog} onSnooze={snoozeUpdateVersion} />
   {/await}
 {/if}
 

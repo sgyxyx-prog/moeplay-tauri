@@ -62,6 +62,8 @@ pub fn export_diagnostics_zip(
 pub struct UpdateCheckResult {
     pub task: TaskCenterJob,
     pub available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latest_version: Option<String>,
 }
 
 /// Performs the actual signed-updater check in the Tauri backend and records
@@ -160,22 +162,30 @@ async fn execute_update_check(
         Some(0.1),
     )?;
 
-    let updater = match app.updater() {
+    let mut builder = app
+        .updater_builder()
+        .timeout(std::time::Duration::from_secs(20));
+    if let Some(proxy_raw) = crate::http_client::get_global_proxy() {
+        if let Ok(proxy_url) = url::Url::parse(&proxy_raw) {
+            builder = builder.proxy(proxy_url);
+        }
+    }
+    let updater = match builder.build() {
         Ok(updater) => updater,
         Err(error) => return fail_update_check(queue, task_id, &error.to_string()),
     };
-    let available = match updater.check().await {
-        Ok(Some(_)) => true,
-        Ok(None) => false,
+    let latest_version = match updater.check().await {
+        Ok(Some(update)) => Some(update.version),
+        Ok(None) => None,
         Err(error) => return fail_update_check(queue, task_id, &error.to_string()),
     };
+    let available = latest_version.is_some();
 
-    let message = if available {
-        "Update available"
-    } else {
-        "No update available"
+    let message = match &latest_version {
+        Some(ver) => format!("Update available: v{ver}"),
+        None => "No update available".to_string(),
     };
-    let completed = queue.mark_succeeded(task_id, Some(message.to_string()))?;
+    let completed = queue.mark_succeeded(task_id, Some(message.clone()))?;
     queue.append_event(
         task_id,
         TaskEventLevel::Info,
@@ -184,12 +194,13 @@ async fn execute_update_check(
         } else {
             "update_check.not_available".to_string()
         },
-        message.to_string(),
+        message,
         Some(1.0),
     )?;
     Ok(UpdateCheckResult {
         task: completed,
         available,
+        latest_version,
     })
 }
 
