@@ -125,6 +125,10 @@
           <i></i>
         </div>
       {/if}
+      <div class="stage-badge" aria-hidden="true">
+        <span class="stage-badge-dot"></span>
+        <span>{effectiveSelected.installed ? "READY TO PLAY" : "ARCHIVE"}</span>
+      </div>
       <div class="stage-copy">
         <div class="stage-eyebrow-row">
           <span class="type-pill">
@@ -372,6 +376,32 @@
     background: linear-gradient(90deg, transparent, #d8bf8c, transparent);
   }
 
+  .stage-badge {
+    position: absolute;
+    top: 18px;
+    right: 20px;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    background: rgba(10, 11, 16, 0.62);
+    border: 1px solid rgba(244, 239, 230, 0.14);
+    backdrop-filter: blur(12px);
+    color: rgba(244, 239, 230, 0.8);
+    font-family: var(--font-mono, monospace);
+    font-size: 10px;
+    font-weight: 650;
+    letter-spacing: 0.16em;
+  }
+  .stage-badge-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: #6ee7b7;
+    box-shadow: 0 0 10px rgba(110, 231, 183, 0.8);
+  }
   .stage-copy {
     position: relative;
     z-index: 1;
@@ -586,42 +616,53 @@
   }
 
   .recent-rail {
-    height: 176px;
-    min-height: 176px;
+    height: 174px;
+    min-height: 174px;
     padding-top: 6px;
     box-sizing: border-box;
   }
   .recent-rail :global(.wh-virtual-list) { --wh-gap: 14px; }
+  /* Full-bleed console deck tiles with frosted obsidian gradient scrim */
   .recent-card {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0;
+    position: relative;
+    display: block;
     width: 100%;
     height: calc(100% - 6px);
     padding: 0;
-    border: 1px solid rgba(244, 239, 230, 0.1);
-    border-radius: 13px;
-    background: rgba(18, 20, 27, 0.9);
-    color: #f4efe6;
+    border: 1px solid rgba(244, 239, 230, 0.12);
+    border-radius: 14px;
+    background: #101218;
+    color: #faf6ee;
     text-align: left;
     overflow: hidden;
-    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.36);
-    transition: border-color 180ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 200ms ease;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42);
+    transition: border-color 180ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms ease;
+  }
+  .recent-card::after {
+    content: "";
+    position: absolute;
+    left: 16%;
+    right: 16%;
+    bottom: 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, #f0dbb0, transparent);
+    opacity: 0;
+    transition: opacity 200ms ease;
+    z-index: 3;
   }
   .recent-card:hover {
-    border-color: rgba(216, 191, 140, 0.45);
+    border-color: rgba(216, 191, 140, 0.48);
     transform: translateY(-2px);
   }
   .recent-card.selected {
-    border: 2px solid #e6cfa1;
-    transform: translateY(-4px);
-    box-shadow: 0 0 0 3px rgba(216, 191, 140, 0.18), 0 16px 34px rgba(0, 0, 0, 0.58);
+    border: 2px solid #ecd6a7;
+    transform: translateY(-5px);
+    box-shadow: 0 0 0 3px rgba(216, 191, 140, 0.2), 0 20px 42px rgba(0, 0, 0, 0.62);
   }
+  .recent-card.selected::after { opacity: 1; }
   .thumb {
-    position: relative;
-    height: 106px;
-    flex: none;
+    position: absolute;
+    inset: 0;
     display: grid;
     place-items: center;
     overflow: hidden;
@@ -631,30 +672,34 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
-    transition: transform 260ms ease;
+    transition: transform 320ms ease;
   }
-  .recent-card.selected .thumb img { transform: scale(1.04); }
+  .recent-card.selected .thumb img { transform: scale(1.05); }
   .thumb-fav {
     position: absolute;
-    top: 7px;
-    right: 7px;
-    width: 22px;
-    height: 22px;
+    top: 9px;
+    right: 9px;
+    width: 24px;
+    height: 24px;
     display: grid;
     place-items: center;
     border-radius: 999px;
-    background: rgba(10, 11, 15, 0.72);
+    background: rgba(10, 11, 16, 0.74);
     color: #ff9eb5;
     backdrop-filter: blur(8px);
+    z-index: 2;
   }
   .recent-meta {
+    position: absolute;
+    inset: auto 0 0 0;
+    z-index: 2;
     display: flex;
     flex-direction: column;
-    justify-content: center;
+    justify-content: flex-end;
     gap: 2px;
-    flex: 1;
     min-width: 0;
-    padding: 6px 12px;
+    padding: 26px 13px 11px;
+    background: linear-gradient(180deg, transparent 0%, rgba(8, 9, 13, 0.84) 44%, rgba(7, 8, 12, 0.96) 100%);
   }
   .recent-title,
   .recent-card small {
@@ -663,8 +708,8 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .recent-title { font-size: 13px; font-weight: 680; color: #f7f3eb; }
-  .recent-card small { font-size: 11px; color: rgba(244, 239, 230, 0.54); }
+  .recent-title { font-size: 13.5px; font-weight: 700; color: #faf6ee; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6); }
+  .recent-card small { font-size: 11px; color: rgba(244, 239, 230, 0.64); }
 
   .pinned-section {
     flex: none;
@@ -735,7 +780,33 @@
 
   @media (max-width: 960px) {
     .feature-stage { min-height: 290px; height: clamp(290px, 46vh, 420px); }
-    .stage-copy { width: 78%; padding: 20px; }
+    .stage-badge {
+    position: absolute;
+    top: 18px;
+    right: 20px;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    background: rgba(10, 11, 16, 0.62);
+    border: 1px solid rgba(244, 239, 230, 0.14);
+    backdrop-filter: blur(12px);
+    color: rgba(244, 239, 230, 0.8);
+    font-family: var(--font-mono, monospace);
+    font-size: 10px;
+    font-weight: 650;
+    letter-spacing: 0.16em;
+  }
+  .stage-badge-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: #6ee7b7;
+    box-shadow: 0 0 10px rgba(110, 231, 183, 0.8);
+  }
+  .stage-copy { width: 78%; padding: 20px; }
     .stage-art:not(.wide) { width: 52%; }
     .stage-art.character { width: 70%; }
     .section-heading span, .stage-synopsis, .meta-chip { display: none; }
@@ -743,13 +814,39 @@
   @media (max-height: 550px) {
     .feature-stage { min-height: 246px; height: 246px; }
     .immersive-home.solo .feature-stage { min-height: 246px; }
-    .stage-copy { width: 82%; padding: 15px; gap: 5px; justify-content: center; }
+    .stage-badge {
+    position: absolute;
+    top: 18px;
+    right: 20px;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    background: rgba(10, 11, 16, 0.62);
+    border: 1px solid rgba(244, 239, 230, 0.14);
+    backdrop-filter: blur(12px);
+    color: rgba(244, 239, 230, 0.8);
+    font-family: var(--font-mono, monospace);
+    font-size: 10px;
+    font-weight: 650;
+    letter-spacing: 0.16em;
+  }
+  .stage-badge-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: #6ee7b7;
+    box-shadow: 0 0 10px rgba(110, 231, 183, 0.8);
+  }
+  .stage-copy { width: 82%; padding: 15px; gap: 5px; justify-content: center; }
     .stage-eyebrow-row, .stage-synopsis { display: none; }
     .stage-copy h1 { font-size: 25px; -webkit-line-clamp: 2; line-clamp: 2; }
     .stage-actions { margin-top: 2px; }
     .stage-actions button { min-height: 44px; padding: 6px 12px; min-width: 0; }
-    .recent-rail { height: 156px; min-height: 156px; }
-    .thumb { height: 90px; }
+    .recent-rail { height: 150px; min-height: 150px; }
+    .stage-badge { display: none; }
   }
   @media (prefers-reduced-motion: reduce) {
     .feature-stage, .recent-card, .stage-actions button, .thumb img { transition: none; }

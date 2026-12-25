@@ -25,7 +25,7 @@
   <span class="fallback-frame"></span>
   <span class="fallback-top">
     <span class="fallback-label">{labels[kind]}</span>
-    <span class="fallback-badge-icon"><Icon name={icons[kind]} size={14} stroke={1.5} /></span>
+    <span class="fallback-badge-icon"><Icon name={icons[kind]} size={13} stroke={1.5} /></span>
   </span>
   <span class="fallback-monogram">{monogram}</span>
   <span class="fallback-foot">
@@ -47,7 +47,7 @@
     justify-content: space-between;
     box-sizing: border-box;
     overflow: hidden;
-    padding: 13% 12%;
+    padding: 14px 14px 28%;
     color: #f7f3eb;
     text-align: left;
     background: linear-gradient(155deg, #101b36 0%, #1e3566 52%, #0a0f1d 100%);
@@ -63,7 +63,7 @@
   .fallback-sheen {
     position: absolute;
     inset: 0;
-    background: linear-gradient(132deg, rgba(255, 255, 255, 0.14) 0%, transparent 44%, rgba(0, 0, 0, 0.32) 100%);
+    background: linear-gradient(132deg, rgba(255, 255, 255, 0.14) 0%, transparent 44%, rgba(0, 0, 0, 0.36) 100%);
     pointer-events: none;
     z-index: -1;
   }
@@ -73,15 +73,15 @@
     width: 82%;
     aspect-ratio: 1;
     border-radius: 50%;
-    background: radial-gradient(circle, color-mix(in srgb, var(--wf-accent) 36%, transparent), transparent 66%);
+    background: radial-gradient(circle, color-mix(in srgb, var(--wf-accent) 38%, transparent), transparent 66%);
     pointer-events: none;
     z-index: -1;
   }
   .fallback-frame {
     position: absolute;
-    inset: 9px;
+    inset: 8px;
     border: 1px solid color-mix(in srgb, var(--wf-accent) 26%, rgba(255, 255, 255, 0.14));
-    border-radius: 6px;
+    border-radius: 7px;
     pointer-events: none;
   }
   .fallback-top {
@@ -92,7 +92,7 @@
     z-index: 1;
   }
   .fallback-label {
-    font-size: clamp(10px, 0.78vw, 12px);
+    font-size: clamp(10px, 0.78vw, 11px);
     font-weight: 700;
     letter-spacing: 0.2em;
     color: var(--wf-accent);
@@ -101,36 +101,23 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 24px;
-    height: 24px;
+    width: 22px;
+    height: 22px;
     border-radius: 6px;
-    background: rgba(0, 0, 0, 0.26);
+    background: rgba(0, 0, 0, 0.28);
     border: 1px solid rgba(255, 255, 255, 0.12);
-    color: rgba(247, 243, 235, 0.78);
+    color: rgba(247, 243, 235, 0.8);
   }
   .fallback-monogram {
     align-self: center;
     z-index: 1;
     font-family: "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif;
-    font-size: clamp(28px, 44cqh, 76px);
+    font-size: clamp(28px, 34cqh, 76px);
     font-weight: 500;
     line-height: 1;
-    color: rgba(255, 252, 245, 0.92);
-    text-shadow: 0 14px 32px rgba(0, 0, 0, 0.56);
+    color: rgba(255, 252, 245, 0.94);
+    text-shadow: 0 14px 32px rgba(0, 0, 0, 0.58);
     letter-spacing: -0.04em;
-    transform: translateY(-2px);
-  }
-  @container (max-height: 140px) {
-    .work-fallback { padding: 10px 12px; }
-    .fallback-frame { inset: 6px; }
-    .fallback-foot { display: none; }
-    .fallback-monogram {
-      flex: 1;
-      display: grid;
-      place-items: center;
-      font-size: clamp(28px, 42cqh, 46px);
-      transform: translateY(-3px);
-    }
   }
   .fallback-foot {
     display: flex;
@@ -138,11 +125,12 @@
     justify-content: space-between;
     gap: 8px;
     z-index: 1;
+    opacity: 0.72;
   }
   .fallback-line {
     flex: 1;
-    max-width: 38%;
-    height: 2px;
+    max-width: 34%;
+    height: 1.5px;
     background: linear-gradient(90deg, var(--wf-accent), transparent);
     border-radius: 2px;
   }
@@ -151,6 +139,18 @@
     font-size: 9px;
     font-weight: 600;
     letter-spacing: 0.18em;
-    color: rgba(255, 250, 240, 0.44);
+    color: rgba(255, 250, 240, 0.48);
+  }
+
+  @container (max-height: 190px) {
+    .work-fallback { padding: 12px 12px 34%; }
+    .fallback-frame { inset: 6px; }
+    .fallback-foot { display: none; }
+    .fallback-monogram { font-size: clamp(28px, 34cqh, 52px); }
+  }
+  @container (max-width: 90px) {
+    .work-fallback { padding: 6px; justify-content: center; }
+    .fallback-top, .fallback-foot, .fallback-frame { display: none; }
+    .fallback-monogram { font-size: clamp(22px, 44cqh, 34px); }
   }
 </style>

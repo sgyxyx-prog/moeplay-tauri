@@ -40,10 +40,10 @@
   ];
 
   const spaces = [
-    { view: "anime", kicker: "ANIME", kanji: "映", title: "番剧画报", desc: "6 个活跃内置源 · 直连播放", icon: "film", accent: "#8cb8ff", art: animeArt },
-    { view: "comic", kicker: "COMICS", kanji: "読", title: "漫画书架", desc: "MangaDex / 包子 / DM5 / 1kkk", icon: "image", accent: "#ff9eb5", art: comicArt },
-    { view: "novel", kicker: "NOVELS", kanji: "文", title: "小说文库", desc: "维基文库 / Gutenberg OPDS", icon: "book", accent: "#f2ca7e", art: novelArt },
-    { view: "discovery", kicker: "GAMES", kanji: "遊", title: "游戏探索", desc: "Bangumi / AniList / Steam", icon: "compass", accent: "#7ee3cc", art: gameArt },
+    { view: "anime", kicker: "ANIME", kanji: "映", title: "番剧画报", desc: "6 个活跃内置源 · 直连播放", status: "6 源在线", icon: "film", accent: "#8cb8ff", art: animeArt },
+    { view: "comic", kicker: "COMICS", kanji: "読", title: "漫画书架", desc: "MangaDex / 包子 / DM5 / 1kkk", status: "4 源直连", icon: "image", accent: "#ff9eb5", art: comicArt },
+    { view: "novel", kicker: "NOVELS", kanji: "文", title: "小说文库", desc: "维基文库 / Gutenberg OPDS", status: "OPDS 就绪", icon: "book", accent: "#f2ca7e", art: novelArt },
+    { view: "discovery", kicker: "GAMES", kanji: "遊", title: "游戏探索", desc: "Bangumi / AniList / Steam", status: "多库聚合", icon: "compass", accent: "#7ee3cc", art: gameArt },
   ] as const;
 
   $effect(() => {
@@ -99,6 +99,7 @@
                 <span class="space-top">
                   <span class="space-icon"><Icon name={space.icon} size={20} /></span>
                   <span class="space-kicker">{space.kicker}</span>
+                  <span class="space-live"><i aria-hidden="true"></i>{space.status}</span>
                 </span>
                 <span class="space-bottom">
                   <span class="space-copy">
@@ -422,6 +423,27 @@
     font-weight: 700;
     letter-spacing: 0.2em;
     color: var(--space-accent);
+  }
+  .space-live {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: rgba(10, 11, 16, 0.72);
+    border: 1px solid color-mix(in srgb, var(--space-accent) 32%, transparent);
+    font-size: 10px;
+    font-weight: 600;
+    color: rgba(244, 239, 230, 0.84);
+    backdrop-filter: blur(8px);
+  }
+  .space-live i {
+    width: 5px;
+    height: 5px;
+    border-radius: 999px;
+    background: var(--space-accent);
+    box-shadow: 0 0 8px var(--space-accent);
   }
   .space-bottom {
     position: relative;

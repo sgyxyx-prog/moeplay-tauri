@@ -80,7 +80,7 @@
   });
   const visibleColumns = $derived(rows.length === 1 ? 1 : Math.min(galleryColumns, rows.length));
   const visibleRowHeight = $derived(rows.length <= 4 ? Math.max(360, Math.min(540, Math.round(size.height * .48)))
-    : Math.max(296, galleryRowHeight));
+    : Math.max(350, Math.round(cardWidth * 1.48)));
   const selected = $derived(rows.find(item => item.id === snapshot.selectedId) ?? rows[0] ?? null);
   const featured = $derived(panelItem ? handheldContentStore.library.find(item => item.id === panelItem?.id) ?? panelItem : tab === "library" && snapshot.libraryView === "albums" ? albumFocusedItem : selected);
   const accentSource = $derived(tab === "library" && snapshot.libraryView === "albums" && snapshot.albumId
@@ -293,7 +293,10 @@
       <div class="mine-hero">
         <img class="mine-hero-art" src={homeAmbientArt} alt="" aria-hidden="true" />
         <div class="mine-hero-copy">
-          <span class="mine-kicker">CONSOLE CONTROL CENTER</span>
+          <div class="mine-top-row">
+            <span class="mine-kicker">CONSOLE CONTROL CENTER</span>
+            <span class="mine-status-chip"><i aria-hidden="true"></i>自动更新通道 :8443</span>
+          </div>
           <h1>我的</h1>
           <div class="mine-stats-row">
             <div class="mine-stat"><strong>{handheldContentStore.library.length}</strong><span>馆藏总数</span></div>
@@ -321,16 +324,16 @@
     {:else}
       <div class="section-heading" class:short-heading={size.height < 560}>
         <div class="heading-left">
-          <h1>{tab === "library" ? "全部作品" : "发现"}</h1>
+          <h1>{tab === "library" ? "藏馆" : "发现"}</h1>
           {#if tab === "library"}
             <div class="library-switch"><button class="active">全部作品</button><button onclick={() => handheldSession.patch({ libraryView: "albums" })}>我的专题 · {catalogStore.albums.length}</button></div>
           {/if}
         </div>
-        <span>{tab === "discover" ? snapshot.query || "按名称搜索作品" : `${rows.length} 项内容`}</span>
+        <span>{tab === "discover" ? snapshot.query || "全站聚合探索" : `${rows.length} 项内容`}</span>
       </div>
       <div class="filters">
         <div class="kind-tabs" aria-label="内容分类">{#each kinds as kind}<button class:active={snapshot.kind === kind.id} aria-pressed={snapshot.kind === kind.id} onclick={() => handheldSession.patch({ kind: kind.id, scrollOffset: 0 })}>{kind.label}</button>{/each}</div>
-        {#if tab !== "discover"}<label><span class="sr-only">筛选</span><select aria-label="内容筛选" value={snapshot.filter} onchange={e => handheldSession.patch({ filter: e.currentTarget.value as typeof snapshot.filter })}><option value="all">所有内容</option><option value="favorites">收藏</option><option value="local">本机可用</option></select></label><label><span class="sr-only">排序</span><select aria-label="内容排序" value={snapshot.sort} onchange={e => handheldSession.patch({ sort: e.currentTarget.value as typeof snapshot.sort })}><option value="recent">最近使用</option><option value="title">名称排序</option></select></label>{:else}<button onclick={() => showPanel("search")}>搜索</button>{/if}
+        {#if tab !== "discover"}<label><span class="sr-only">筛选</span><select aria-label="内容筛选" value={snapshot.filter} onchange={e => handheldSession.patch({ filter: e.currentTarget.value as typeof snapshot.filter })}><option value="all">所有内容</option><option value="favorites">收藏</option><option value="local">本机可用</option></select></label><label><span class="sr-only">排序</span><select aria-label="内容排序" value={snapshot.sort} onchange={e => handheldSession.patch({ sort: e.currentTarget.value as typeof snapshot.sort })}><option value="recent">最近使用</option><option value="title">名称排序</option></select></label>{:else}<button class="discover-search-trigger" onclick={() => showPanel("search")}><Icon name="search" size={15} /><span>快速搜索</span><kbd>{glyph("activate")}</kbd></button>{/if}
       </div>
       {#if tab === "discover"}
         <div class="discovery"><Discovery query={snapshot.query} kind={snapshot.kind} request={searchRequest} onsearch={() => showPanel("search")} onquicksearch={runQuickSearch} onnavigate={view => navigateTo(view)} /></div>
@@ -353,6 +356,13 @@
         </div>
         {#if selected && rows.length > 1 && size.height >= 640}
           <section class="library-spotlight" aria-label="当前选中作品概览">
+            <span class="spotlight-thumb" aria-hidden="true">
+              {#if selected.cover?.src && !failedImages.includes(selected.cover.src)}
+                <img src={selected.cover.src} alt="" />
+              {:else}
+                <WorkFallback title={selected.title} kind={selected.kind} />
+              {/if}
+            </span>
             <div class="spotlight-copy">
               <div class="spotlight-meta">
                 <span class="spotlight-kind">{labels[selected.kind]}</span>
@@ -425,7 +435,34 @@
   .discovery {flex:1;min-height:0;}.inner {padding:0;gap:0;}.inner-heading {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 16px;font-size:var(--hh-aux);flex-shrink:0;}
   .inner-heading button {font-size:var(--hh-aux);}.route-content {position:relative;flex:1;min-height:0;overflow:hidden;contain:layout paint;isolation:isolate;z-index:1;}
   .field {display:flex;flex-direction:column;gap:12px;margin:0 0 20px;}.field input:not([type=range]) {min-height:48px;border-radius:10px;padding:12px;width:100%;box-sizing:border-box;}
-  .field input[type=range] {min-height:44px;width:100%;accent-color:var(--hh-action);}.check {display:flex;gap:12px;align-items:center;min-height:48px;}.check input {width:24px;height:24px;}
+  .field input[type=range] {min-height:44px;width:100%;accent-color:var(--hh-action);}.check {display:flex;gap:12px;align-items:center;min-height:48px;cursor:pointer;color:#f4efe6;}
+  .check input[type="checkbox"] {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 22px;
+    height: 22px;
+    flex: none;
+    margin: 0;
+    border-radius: 6px;
+    border: 1.5px solid rgba(216, 191, 140, 0.44);
+    background: #171a22;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    transition: background 150ms ease, border-color 150ms ease;
+  }
+  .check input[type="checkbox"]:checked {
+    background: linear-gradient(135deg, #f3e6cb 0%, #d4b57a 100%);
+    border-color: #faf1de;
+  }
+  .check input[type="checkbox"]:checked::after {
+    content: "";
+    width: 6px;
+    height: 11px;
+    border: solid #14110b;
+    border-width: 0 2.2px 2.2px 0;
+    transform: rotate(42deg) translate(-0.5px, -1px);
+  }
   .keyboard-settings {display:flex;gap:8px;flex-wrap:wrap;margin-top:20px;}.keyboard-settings button {font-size:14px;}
   .quick-controls {display:grid;align-content:start;gap:10px;}.quick-controls .field {gap:5px;margin:0;}.quick-controls p {margin:0;}.quick-links {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}.quick-links button {padding-inline:8px;}
   .local-results,.album-picks {display:grid;gap:5px;max-height:34vh;overflow:auto;margin:14px 0;padding:10px 0;}
@@ -687,92 +724,94 @@
     width: 100%;
     height: 100%;
     overflow: hidden;
-    background: #13151b;
-    border: 1px solid rgba(244, 239, 230, 0.09);
-    border-radius: 14px;
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.36);
+    background: #101218;
+    border: 1px solid rgba(244, 239, 230, 0.11);
+    border-radius: 15px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42);
     box-sizing: border-box;
-    transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+    transition: border-color 180ms ease, box-shadow 200ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   .gallery-card:hover {
-    border-color: rgba(216, 191, 140, 0.34);
+    border-color: rgba(216, 191, 140, 0.44);
   }
   .gallery-card.selected {
-    border: 2px solid #d8bf8c;
-    box-shadow: 0 0 0 3px rgba(216, 191, 140, 0.16), 0 16px 36px rgba(0, 0, 0, 0.52);
+    border: 2px solid #ecd6a7;
+    box-shadow: 0 0 0 3px rgba(216, 191, 140, 0.18), 0 18px 40px rgba(0, 0, 0, 0.58);
   }
   .content-row,
   .content-row.selected {
+    position: relative;
     width: 100%;
     height: 100%;
     min-height: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0;
+    display: block;
     text-align: left;
-    padding: 6px;
+    padding: 0;
     border: 0;
-    border-radius: 12px;
+    border-radius: 13px;
     background: transparent;
     box-shadow: none;
   }
   .content-row:hover,
   .content-row.selected:hover { background: transparent; border-color: transparent; }
   .gallery-art {
-    position: relative;
+    position: absolute;
+    inset: 0;
     display: grid;
     place-items: center;
-    flex: 1;
-    min-height: 0;
     overflow: hidden;
-    border-radius: 9px;
+    border-radius: 0;
     background: #0d0e13;
   }
   .gallery-art img {
     width: 100%;
     height: 100%;
     object-fit: cover;
-    transition: transform 280ms ease;
+    transition: transform 320ms ease;
   }
-  .gallery-card.selected .gallery-art img { transform: scale(1.03); }
+  .gallery-card.selected .gallery-art img { transform: scale(1.04); }
   .row-copy {
-    height: 70px;
-    flex: none;
-    padding: 8px 6px 2px;
+    position: absolute;
+    inset: auto 0 0 0;
+    z-index: 2;
+    height: auto;
+    padding: 36px 13px 13px;
     display: flex;
     flex-direction: column;
-    justify-content: center;
+    justify-content: flex-end;
     gap: 2px;
     box-sizing: border-box;
+    background: linear-gradient(180deg, transparent 0%, rgba(8, 9, 13, 0.84) 42%, rgba(7, 8, 12, 0.98) 100%);
   }
-  .row-copy small { color: #d8bf8c; font-size: 11px; letter-spacing: 0.06em; }
-  .row-copy strong { color: #f7f3eb; font-weight: 660; }
-  .row-copy > span { color: rgba(244, 239, 230, 0.52); font-size: 12px; }
+  .row-copy small { color: #ecd6a7; font-size: 10.5px; letter-spacing: 0.08em; font-weight: 650; }
+  .row-copy strong { color: #faf6ee; font-weight: 700; font-size: 14.5px; text-shadow: 0 2px 8px rgba(0, 0, 0, 0.6); }
+  .row-copy > span { color: rgba(244, 239, 230, 0.62); font-size: 11.5px; }
   .card-action {
     position: absolute;
-    top: calc(100% - 114px);
-    right: 11px;
-    min-height: 36px;
-    max-width: calc(100% - 22px);
+    top: 10px;
+    left: 10px;
+    right: auto;
+    z-index: 3;
+    min-height: 32px;
+    max-width: calc(100% - 48px);
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    padding: 5px 11px;
-    background: linear-gradient(135deg, #efe2c6 0%, #d5b880 100%) !important;
+    padding: 4px 11px;
+    background: linear-gradient(135deg, #f3e6cb 0%, #d4b57a 100%) !important;
     color: #14110b !important;
-    border: 1px solid #f5ebd5 !important;
-    border-radius: 8px !important;
-    font-size: 12px;
-    font-weight: 740;
-    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.7);
+    border: 1px solid #faf1de !important;
+    border-radius: 999px !important;
+    font-size: 11.5px;
+    font-weight: 750;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.6);
   }
   .collection.single .gallery-card { max-width: 100%; }
-  .collection.single .content-row { flex-direction: row; align-items: stretch; gap: 20px; }
-  .collection.single .gallery-art { width: min(40%, 390px); flex: none; }
-  .collection.single .row-copy { height: auto; min-width: 0; flex: 1; justify-content: center; gap: 10px; padding: 14px 20px 70px 0; }
+  .collection.single .content-row { display: flex; flex-direction: row; align-items: stretch; gap: 20px; padding: 12px; box-sizing: border-box; }
+  .collection.single .gallery-art { position: relative; inset: auto; width: min(40%, 390px); flex: none; border-radius: 10px; }
+  .collection.single .row-copy { position: relative; inset: auto; height: auto; min-width: 0; flex: 1; justify-content: center; gap: 10px; padding: 14px 20px 70px 0; background: transparent; }
   .collection.single .row-copy strong { font-size: clamp(25px, 3vw, 42px); white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
-  .collection.single .card-action { top: auto; bottom: 22px; right: 24px; }
+  .collection.single .card-action { top: auto; left: auto; bottom: 22px; right: 24px; min-height: 44px; padding: 8px 18px; font-size: 14px; border-radius: 10px !important; }
 
   .handheld-shell .primary {
     background: linear-gradient(135deg, #efe2c6 0%, #d5b880 100%);
@@ -1018,9 +1057,71 @@
     color: #14110b;
   }
 
+  .discover-search-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.05);
+    border-color: rgba(244, 239, 230, 0.14);
+    color: rgba(244, 239, 230, 0.84);
+    font-size: 13px;
+  }
+  .discover-search-trigger kbd {
+    min-width: 20px;
+    height: 20px;
+    line-height: 18px;
+    font-size: 11px;
+    border-radius: 5px;
+    border: 1px solid rgba(216, 191, 140, 0.36);
+    background: rgba(216, 191, 140, 0.12);
+    color: #f0dbb0;
+  }
+  .spotlight-thumb {
+    width: 48px;
+    height: 64px;
+    flex: none;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid rgba(216, 191, 140, 0.28);
+    background: #101218;
+  }
+  .spotlight-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .mine-top-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .mine-status-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: rgba(110, 231, 183, 0.1);
+    border: 1px solid rgba(110, 231, 183, 0.28);
+    color: #86efac;
+    font-family: var(--font-mono, monospace);
+    font-size: 10px;
+    font-weight: 650;
+  }
+  .mine-status-chip i {
+    width: 5px;
+    height: 5px;
+    border-radius: 999px;
+    background: #6ee7b7;
+    box-shadow: 0 0 8px rgba(110, 231, 183, 0.8);
+  }
+
   .tools {
+    flex: 1;
+    min-height: 0;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    align-content: start;
+    grid-template-rows: repeat(3, minmax(104px, 1fr));
+    align-content: stretch;
   }
   .tools button {
     background: rgba(16, 18, 25, 0.84);
@@ -1109,11 +1210,25 @@
   }
   :global(.handheld-drawer button),
   :global(.handheld-drawer select),
-  :global(.handheld-drawer input) {
-    color: #f4efe6;
-    background: #191c24;
-    border: 1px solid rgba(244, 239, 230, 0.14);
+  :global(.handheld-drawer input:not([type="range"]):not([type="checkbox"])) {
+    color: #f4efe6 !important;
+    background: #181b23 !important;
+    border: 1px solid rgba(244, 239, 230, 0.16) !important;
     border-radius: 10px;
+  }
+  :global(.handheld-drawer select option) {
+    background: #14161c;
+    color: #f4efe6;
+  }
+  :global(.handheld-drawer button:hover) {
+    background: #232734 !important;
+    border-color: rgba(216, 191, 140, 0.48) !important;
+  }
+  .quick-links button:last-child {
+    background: linear-gradient(135deg, #f3e6cb 0%, #d4b57a 100%) !important;
+    color: #14110b !important;
+    border-color: #faf1de !important;
+    font-weight: 700;
   }
   :global(.handheld-drawer .v2-drawer__close) {
     width: 44px;
