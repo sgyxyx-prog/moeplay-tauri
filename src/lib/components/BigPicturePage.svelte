@@ -293,7 +293,10 @@
     bpPadLayout = pads[0]?.layout ?? bpPadLayout;
     padLayoutTag = pads[0] ? (pads[0].layout === "nintendo" ? "任天堂布局" : "Xbox 布局") : "";
   }
-  function selectMedia(item: { type: string }) { uiStore.setBigPicture(false); uiStore.currentView = item.type === "anime" ? "anime" : "comic"; }
+  function selectMedia(item: { type: string }) {
+    uiStore.setBigPicture(false);
+    uiStore.currentView = item.type === "anime" ? "anime" : item.type === "novel" ? "novel" : "comic";
+  }
 
   function onWheel(event: WheelEvent) {
     if (showDetail || showSearch || bpTab !== "game" || filteredGames.length === 0) return;

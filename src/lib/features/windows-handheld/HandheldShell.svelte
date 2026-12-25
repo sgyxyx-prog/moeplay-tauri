@@ -52,6 +52,10 @@
   let keyboardMessage = $state("");
   let keyboardState = $state<WindowsKeyboardState | null>(null);
   let layout = $state<GamepadLayout>("xbox");
+  let now = $state(new Date());
+  const clockLabel = $derived(now.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false }));
+  const totalFavorites = $derived(handheldContentStore.library.filter(item => item.favorite).length);
+  const totalGamesCount = $derived(handheldContentStore.library.filter(item => item.kind === "game").length);
   const tab = $derived(handheldSession.tab);
   const snapshot = $derived(handheldSession.current);
   const browse = $derived(uiStore.currentView === "home");
@@ -79,7 +83,7 @@
   $effect(() => {
     const source = accentSource;
     let current = true;
-    accentColor = "#7362cb";
+    accentColor = "#d8bf8c";
     if (source) void loadAdaptiveChromaPalette(source).then(palette => {
       if (current && palette.source === "media") accentColor = `rgb(${palette.accent.r},${palette.accent.g},${palette.accent.b})`;
     }).catch(() => {});
@@ -178,6 +182,18 @@
     handheldSession.patch({ query: text, kind });
     searchRequest++;
   }
+  function runQuickSearch(keyword: string, nextKind: ContentKind | "all") {
+    switchTab("discover");
+    handheldSession.patch({ query: keyword, kind: nextKind });
+    searchRequest++;
+  }
+  function exitToDesktop() {
+    if (panel) dismissPanel();
+    displayProfile.update({ mode: "desktop" });
+  }
+  function triggerUpdateCheck() {
+    window.dispatchEvent(new CustomEvent("moeplay:open-update-dialog"));
+  }
   async function runPrimary() {
     if (!featured || !primary?.enabled) return;
     const action = primary;
@@ -213,6 +229,7 @@
     const releaseLayout = observeHandheldLayout(root, value => { size = value; });
     const releaseSession = observeSessionSuspension();
     const releaseContent = handheldContentStore.start();
+    const clockTimer = window.setInterval(() => { now = new Date(); }, 30_000);
     void catalogStore.load().catch(error => uiStore.notify(`专题读取失败：${String(error)}`, "error"));
     const rememberInput = (event: FocusEvent) => { if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) lastTextInput = event.target; };
     root.addEventListener("focusin", rememberInput);
@@ -227,7 +244,7 @@
     shellScope = attachGamepad({ ...directions, launch: activate, back, favorite: () => { if (browse && (tab === "continue" || tab === "library") && featured) showPanel("wheel"); }, activate: () => showPanel("search"), pageLeft: () => cycleTab(-1), pageRight: () => cycleTab(1), categoryLeft: () => cycleKind(-1), categoryRight: () => cycleKind(1), start: () => showPanel("quick") }, { id: "windows-handheld-shell", priority: 40, enabled: true });
     panelScope = attachGamepad({ ...directions, launch: activate, back, start: back }, { id: "windows-handheld-panel", priority: 200, overlay: true, enabled: false });
     return () => {
-      disposed = true; releaseLayout(); releaseSession(); releaseContent(); releaseKeyboard(); shellScope?.(); panelScope?.();
+      disposed = true; window.clearInterval(clockTimer); releaseLayout(); releaseSession(); releaseContent(); releaseKeyboard(); shellScope?.(); panelScope?.();
       root.removeEventListener("focusin", rememberInput);
       window.removeEventListener("gamepadconnected", refreshLayout); window.removeEventListener("gamepaddisconnected", refreshLayout);
       if (panel) closeOverlay(panelId(panel));
@@ -237,25 +254,40 @@
 
 <div bind:this={root} class="handheld-shell" class:compact={metrics.compact} class:light={displayProfile.profile.lightEffects} data-testid="windows-handheld-shell" style={`--hh-body:${metrics.body}px;--hh-aux:${metrics.auxiliary}px;--hh-target:${metrics.target}px;--hh-gap:${metrics.gap}px;--hh-keyboard:${inset}px;--hh-accent:${accentColor}`}>
   <header class="header">
-    <span class="brand">Moe<span>Play</span></span>
-    <nav aria-label="掌机主栏目">{#each tabs as item}<button class:active={tab === item.id && browse} aria-current={tab === item.id && browse ? "page" : undefined} onclick={() => switchTab(item.id)}>{item.label}</button>{/each}</nav>
-    <button class="icon-button" aria-label="搜索内容" onclick={() => showPanel("search")}><Icon name="search" size={21} /></button>
-    <button class="icon-button" aria-label="快捷面板" onclick={() => showPanel("quick")}><Icon name="settings" size={21} /></button>
+    <span class="brand">萌游<span>HANDHELD</span></span>
+    <nav aria-label="掌机主栏目">
+      <kbd class="nav-shoulder" aria-hidden="true">{glyph("pageLeft")}</kbd>
+      {#each tabs as item}<button class:active={tab === item.id && browse} aria-current={tab === item.id && browse ? "page" : undefined} onclick={() => switchTab(item.id)}>{item.label}</button>{/each}
+      <kbd class="nav-shoulder" aria-hidden="true">{glyph("pageRight")}</kbd>
+    </nav>
+    <span class="header-clock" aria-hidden="true">{clockLabel}</span>
+    <button class="icon-button" aria-label="搜索内容" onclick={() => showPanel("search")}><Icon name="search" size={20} /></button>
+    <button class="icon-button" aria-label="快捷面板" onclick={() => showPanel("quick")}><Icon name="settings" size={20} /></button>
+    <button class="desktop-exit-btn" aria-label="切回桌面模式" title="切回桌面模式" onclick={exitToDesktop}><Icon name="monitor" size={18} /><span>桌面</span></button>
   </header>
   <main class="body" class:inner={!browse}>
     {#if !browse}
       <div class="inner-heading"><button onclick={back}>← 返回{tabs.find(t => t.id === tab)?.label}</button><span>{getViewLabel(uiStore.currentView)}</span><button onpointerdown={e => e.preventDefault()} onclick={keyboard}>打开键盘</button></div>
       <div class="route-content">{@render children()}</div>
     {:else if tab === "mine"}
-      <div class="section-heading"><div><h1>我的</h1></div><span>内容与偏好都留在这里</span></div>
+      <div class="section-heading"><div><h1>我的</h1></div><span>内容、同步与系统偏好</span></div>
+      <div class="mine-summary">
+        <div class="mine-stat"><strong>{handheldContentStore.library.length}</strong><span>馆藏总数</span></div>
+        <div class="mine-stat"><strong>{totalGamesCount}</strong><span>游戏库</span></div>
+        <div class="mine-stat"><strong>{totalFavorites}</strong><span>已收藏</span></div>
+        <div class="mine-quick-actions">
+          <button class="mine-pill" onclick={triggerUpdateCheck}><Icon name="download" size={16} />检查更新</button>
+          <button class="mine-pill accent" onclick={exitToDesktop}><Icon name="monitor" size={16} />切回桌面</button>
+        </div>
+      </div>
       <div class="tools">
-        <button class="tool-tile" onclick={() => { switchTab("library"); handheldSession.patch({ filter: "all", kind: "all" }); }}><span class="tool-icon"><Icon name="clock" size={26} /></span><span class="tool-copy"><strong>完整历史与内容库</strong><small>按最近使用排序</small></span><Icon name="arrowRight" size={18} /></button>
-        <button class="tool-tile" onclick={() => { switchTab("library"); handheldSession.patch({ filter: "favorites", kind: "all" }); }}><span class="tool-icon"><Icon name="heart" size={26} /></span><span class="tool-copy"><strong>收藏</strong><small>已收藏的游戏与媒体</small></span><Icon name="arrowRight" size={18} /></button>
-        <button class="tool-tile" onclick={() => void gameStore.importGame()}><span class="tool-icon"><Icon name="plus" size={26} /></span><span class="tool-copy"><strong>导入本地游戏</strong><small>选择本机可执行文件</small></span><Icon name="arrowRight" size={18} /></button>
-        {#each [{view:"steam-import",label:"平台导入",sub:"Steam 游戏库",icon:"steam"},{view:"tasks",label:"任务",sub:`${taskActiveCount} 项进行中 · ${taskFailedCount} 项失败`,icon:"download"},{view:"sources",label:"来源",sub:"搜索、解析与可用状态",icon:"layers"},{view:"downloads",label:"离线与下载",sub:"本机下载任务",icon:"folder"},{view:"backup",label:"游戏存档备份",sub:"现有存档备份与恢复",icon:"save"},{view:"settings",label:"设置与同步",sub:"WebDAV、显示与手柄",icon:"settings"}] as tool}<button class="tool-tile" onclick={() => navigateTo(tool.view)}><span class="tool-icon"><Icon name={tool.icon} size={26} /></span><span class="tool-copy"><strong>{tool.label}</strong><small>{tool.sub}</small></span><Icon name="arrowRight" size={18} /></button>{/each}
+        <button class="tool-tile" onclick={() => { switchTab("library"); handheldSession.patch({ filter: "all", kind: "all" }); }}><span class="tool-icon"><Icon name="clock" size={24} /></span><span class="tool-copy"><strong>完整历史与内容库</strong><small>按最近使用排序</small></span><Icon name="arrowRight" size={18} /></button>
+        <button class="tool-tile" onclick={() => { switchTab("library"); handheldSession.patch({ filter: "favorites", kind: "all" }); }}><span class="tool-icon"><Icon name="heart" size={24} /></span><span class="tool-copy"><strong>收藏</strong><small>已收藏的游戏与媒体</small></span><Icon name="arrowRight" size={18} /></button>
+        <button class="tool-tile" onclick={() => void gameStore.importGame()}><span class="tool-icon"><Icon name="plus" size={24} /></span><span class="tool-copy"><strong>导入本地游戏</strong><small>选择本机可执行文件</small></span><Icon name="arrowRight" size={18} /></button>
+        {#each [{view:"steam-import",label:"平台导入",sub:"Steam 游戏库",icon:"steam"},{view:"tasks",label:"任务",sub:`${taskActiveCount} 项进行中 · ${taskFailedCount} 项失败`,icon:"download"},{view:"sources",label:"来源",sub:"搜索、解析与可用状态",icon:"layers"},{view:"downloads",label:"离线与下载",sub:"本机下载任务",icon:"folder"},{view:"backup",label:"游戏存档备份",sub:"现有存档备份与恢复",icon:"save"},{view:"settings",label:"设置与同步",sub:"WebDAV、显示与手柄",icon:"settings"}] as tool}<button class="tool-tile" onclick={() => navigateTo(tool.view)}><span class="tool-icon"><Icon name={tool.icon} size={24} /></span><span class="tool-copy"><strong>{tool.label}</strong><small>{tool.sub}</small></span><Icon name="arrowRight" size={18} /></button>{/each}
       </div>
     {:else if tab === "continue"}
-      <EditorialContinue items={rows} {selected} availableWidth={size.width} recentOffset={snapshot.recentScrollOffset} onrecentScroll={offset => handheldSession.patch({ recentScrollOffset: offset })} onselect={select} onopen={item => void handheldContentStore.activate(item)} onmore={() => showPanel("wheel")} onalbum={openAlbum} onlibrary={() => switchTab("library")} onsearch={() => showPanel("search")} onimport={() => void gameStore.importGame()} />
+      <EditorialContinue items={rows} fallbackItems={handheldContentStore.library.slice(0, 8)} {selected} availableWidth={size.width} recentOffset={snapshot.recentScrollOffset} onrecentScroll={offset => handheldSession.patch({ recentScrollOffset: offset })} onselect={select} onopen={item => void handheldContentStore.activate(item)} onmore={() => showPanel("wheel")} onalbum={openAlbum} onlibrary={() => switchTab("library")} onsearch={() => showPanel("search")} onimport={() => void gameStore.importGame()} />
     {:else if tab === "library" && snapshot.libraryView === "albums"}
       {#if !snapshot.albumId}<div class="library-switch"><button onclick={() => handheldSession.patch({ libraryView: "all" })}>全部作品</button><button class="active">我的专题</button></div>{/if}
       <AlbumView items={handheldContentStore.library} activeAlbumId={snapshot.albumId} activeMemberId={snapshot.albumMemberId} compact={size.height < 560} onalbum={id => { albumFocusedItem = null; handheldSession.patch({ albumId: id, albumMemberId: null }); }} onmember={id => handheldSession.patch({ albumMemberId: id })} onselect={item => { albumFocusedItem = item; if (item) select(item); }} onopen={item => void handheldContentStore.activate(item)} onsearch={searchFor} />
@@ -267,7 +299,7 @@
         {#if tab !== "discover"}<label><span class="sr-only">筛选</span><select aria-label="内容筛选" value={snapshot.filter} onchange={e => handheldSession.patch({ filter: e.currentTarget.value as typeof snapshot.filter })}><option value="all">所有内容</option><option value="favorites">收藏</option><option value="local">本机可用</option></select></label><label><span class="sr-only">排序</span><select aria-label="内容排序" value={snapshot.sort} onchange={e => handheldSession.patch({ sort: e.currentTarget.value as typeof snapshot.sort })}><option value="recent">最近使用</option><option value="title">名称排序</option></select></label>{:else}<button onclick={() => showPanel("search")}>搜索</button>{/if}
       </div>
       {#if tab === "discover"}
-        <div class="discovery"><Discovery query={snapshot.query} kind={snapshot.kind} request={searchRequest} onsearch={() => showPanel("search")} /></div>
+        <div class="discovery"><Discovery query={snapshot.query} kind={snapshot.kind} request={searchRequest} onsearch={() => showPanel("search")} onquicksearch={runQuickSearch} onnavigate={view => navigateTo(view)} /></div>
       {:else if rows.length}
         <div class="collection" class:dense={displayProfile.profile.density === "compact"} class:single={rows.length === 1}>
           <div class="list-area"><VirtualList bind:this={list} items={rows} itemKey={item => item.id} columns={visibleColumns} estimateSize={visibleRowHeight} focusId={selected?.id} initialScrollOffset={snapshot.scrollOffset} onselect={item => select(item)} onscroll={offset => handheldSession.patch({ scrollOffset: offset })} label="全部作品封面网格">
@@ -393,49 +425,497 @@
   .local-results button,.album-picks button {min-height:52px;border-radius:12px;background:#fff;}
   @media(max-width:960px) {.header {gap:5px;padding:7px 10px;}.header nav button {padding:7px 11px;}.brand {display:none;}.body:not(.inner) {padding:10px;gap:8px;}.gallery-card {border-radius:13px;}.tools {grid-template-columns:repeat(2,minmax(0,1fr));}}
   @media(max-height:550px) {.hints {min-height:44px;}.section-heading {min-height:36px;}.header nav button {min-height:44px;}.short-heading {display:none;}.filters {min-width:0;}.filters label {flex:none;}.filters select {max-width:96px;}.compact .kind-tabs button {padding-inline:8px;}.quick-controls {gap:5px;}.quick-controls .field input[type=range] {min-height:32px;}.quick-controls .check {min-height:36px;}.quick-controls p {font-size:12px;}}
-  /* The media canvas and its controls share one accent, material and focus language. */
-  .handheld-shell {--hh-muted:#aeb8cb;--hh-action:color-mix(in srgb,var(--hh-accent) 48%,#b5a6ef);--accent:var(--hh-action);--accent-ring:color-mix(in srgb,var(--hh-action) 48%,transparent);--bg-void:#0e1523;background:radial-gradient(circle at 78% -30%,#2d3651 0,transparent 42%),#0e1523;color:#f2f3f8;}
-  .handheld-shell.light {background:#0e1523;}
-  .header {background:#101827eb;border-color:#ffffff1a;padding:9px calc(var(--hh-gap)*1.7);}
-  .brand {color:#d9cffb;font-size:21px;letter-spacing:-.06em;}
-  .header nav {gap:5px;}.header nav button,.handheld-shell .header nav button {color:#b9c3d5;min-width:68px;}
-  .header nav button.active,.header nav button.active:hover,.handheld-shell .header nav button.active,.handheld-shell .header nav button.active:hover {background:#dcd4f0;color:#1a1d2b;box-shadow:none;}
-  .handheld-shell button,.handheld-shell select {background:#202a3a;border-color:#ffffff25;color:#eff0f8;}
-  .handheld-shell button:hover {background:#303b50;}
-  .handheld-shell .icon-button {background:#ffffff0d;border-color:#ffffff2c;color:#f1f2fa;}
-  .handheld-shell button:focus-visible,.handheld-shell select:focus-visible,.handheld-shell input:focus-visible {outline:3px solid #d9caff;outline-offset:2px;}
-  .body {padding:calc(var(--hh-gap)*1.1) calc(var(--hh-gap)*1.7);gap:calc(var(--hh-gap)*.78);}
-  .section-heading h1 {color:#f5f2fb;font-size:clamp(27px,2.5vw,40px);}.section-heading>span {color:#aeb8c9;}
-  .library-switch {gap:4px;}.library-switch button {color:#b9c2d2;}.library-switch button.active {background:#dcd4f0;color:#202234;border-color:#dcd4f0;}
-  .kind-tabs button {color:#aab5c8;}.kind-tabs button.active {background:#dcd4f0;color:#222238;border-color:#dcd4f0;}
-  .filters select {background:#1e293b;border-color:#ffffff30;color:#f3f3f8;} option {background:#1e293b;color:#f3f3f8;}
-  .collection {min-width:0;}.list-area :global(.wh-virtual-list) {--wh-gap:14px;scrollbar-color:#566279 transparent;}
-  .gallery-card {background:#1a2433;border-color:#ffffff24;border-radius:13px;box-shadow:none;}
-  .gallery-card.selected {border:2px solid var(--hh-action);box-shadow:0 0 0 2px #b5a6ef35;}
-  .content-row,.content-row.selected {padding:5px;border-radius:11px;}
-  .gallery-art {border-radius:8px;background:#29334a;}
-  .row-copy {height:70px;padding:8px 6px 0;}.row-copy small {color:#c2b4f0;}.row-copy strong {color:#f4f2fa;}.row-copy>span {color:#b4bfd1;}
-  .card-action {top:calc(100% - 122px);background:#efebfc!important;color:#211c30!important;box-shadow:0 4px 18px #05091655;}
-  .collection.single .gallery-card {max-width:100%;}
-  .collection.single .content-row {flex-direction:row;align-items:stretch;gap:20px;}
-  .collection.single .gallery-art {width:min(40%,390px);flex:none;}
-  .collection.single .row-copy {height:auto;min-width:0;flex:1;justify-content:center;gap:10px;padding:14px 20px 70px 0;}
-  .collection.single .row-copy strong {font-size:clamp(25px,3vw,42px);white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;}
-  .collection.single .card-action {top:auto;bottom:22px;right:24px;}
-  .handheld-shell .primary {background:#dcd4f0;color:#1b1c2b;border-color:#dcd4f0;}.handheld-shell .primary:hover {background:#ede8fb;}
-  .tools {grid-template-columns:repeat(3,minmax(0,1fr));align-content:start;}.tools button {background:#1b2637;border-color:#ffffff20;box-shadow:none;color:#f3f3f8;}
-  .tools .tool-tile {display:flex;align-items:center;gap:16px;min-height:140px;padding:19px;text-align:left;}
-  .tool-icon {width:52px;height:52px;flex:none;display:grid;place-items:center;border:1px solid #e0d2fb38;border-radius:14px;background:#d7c9f214;color:#dacafb;}
-  .tool-copy {flex:1;min-width:0;display:flex;flex-direction:column;gap:6px;}.tool-copy strong {color:#f5f3fa;font-size:18px;line-height:1.3;}.tools small {margin:0;color:#b4bfd0;}.tool-tile> :global(svg:last-child) {color:#a9b3c6;}
-  .empty {width:min(100%,720px);padding:24px;box-sizing:border-box;border:1px solid #ffffff1b;border-radius:18px;background:#1a2433;color:#f4f2fa;}
-  .empty-symbol {color:#d2c4f1;}.empty p,.handheld-shell p {color:#b5bfd0;}
-  .hints {background:#101827;border-color:#ffffff1a;color:#d6dce9;}.hints kbd {background:#28354a;border-color:#67758b;color:#e8e0fc;}
-  .inner-heading {background:#151f2f;color:#f2f2f8;border-color:#ffffff1e;}
-  :global(.handheld-drawer) {background:#f4f1ed!important;color:#242737!important;border-left-color:#ded6e1!important;box-shadow:-18px 0 50px #03071280;}
-  :global(.handheld-drawer button),:global(.handheld-drawer select),:global(.handheld-drawer input) {color:#242737;background:#fffefa;border-color:#d9d3df;}
-  :global(.handheld-drawer .primary) {background:#514375!important;color:#fff!important;}
-  .local-results,.album-picks {border-color:#d9d3df;}.local-results>span {color:#514375;}.local-results button,.album-picks button {background:#fffefa;}
-  @media(max-width:960px) {.header {padding:7px 10px;}.body:not(.inner) {padding:10px;}.gallery-card {border-radius:10px;}.collection.single .content-row {gap:10px;}.collection.single .gallery-art {width:35%;}.collection.single .row-copy {padding:8px 7px 62px 0;}.collection.single .row-copy strong {font-size:22px;}}
-  @media(max-width:960px) {.tools {grid-template-columns:repeat(2,minmax(0,1fr));}.tools .tool-tile {min-height:98px;padding:12px;gap:10px;}.tool-icon {width:42px;height:42px;}.tool-copy strong {font-size:15px;}}
-  @media(max-height:550px) {.body:not(.inner) {gap:5px;}.section-heading {min-height:36px;}.collection.single .row-copy {gap:3px;}.collection.single .row-copy strong {font-size:19px;}.collection.single .card-action {bottom:8px;right:9px;}}
+  /* Obsidian Darkroom × Champagne Gold Console OS visual layer. */
+  .handheld-shell {
+    --hh-muted: rgba(244, 239, 230, 0.56);
+    --hh-action: #d8bf8c;
+    --accent: #d8bf8c;
+    --accent-ring: rgba(216, 191, 140, 0.42);
+    --bg-void: #08090c;
+    background:
+      radial-gradient(ellipse 68% 42% at 50% -14%, color-mix(in srgb, var(--hh-accent, #d8bf8c) 14%, transparent), transparent 62%),
+      #08090c;
+    color: #f4efe6;
+  }
+  .handheld-shell.light { background: #08090c; }
+  .header {
+    background: rgba(11, 12, 16, 0.88);
+    border-bottom: 1px solid rgba(244, 239, 230, 0.08);
+    backdrop-filter: blur(20px) saturate(135%);
+    padding: 8px calc(var(--hh-gap) * 1.7);
+    gap: 10px;
+  }
+  .brand {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 7px;
+    font-family: "Shippori Mincho", "Noto Serif SC", Georgia, serif;
+    font-size: 20px;
+    font-weight: 600;
+    color: #f7f3eb;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+  .brand span {
+    font-family: var(--font-mono, monospace);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.22em;
+    color: #d8bf8c;
+  }
+  .header nav {
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+  }
+  .nav-shoulder {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 28px;
+    height: 24px;
+    padding: 0 6px;
+    margin-inline: 6px;
+    border-radius: 6px;
+    border: 1px solid rgba(244, 239, 230, 0.14);
+    background: rgba(255, 255, 255, 0.04);
+    color: rgba(244, 239, 230, 0.48);
+    font-family: var(--font-mono, monospace);
+    font-size: 11px;
+    font-weight: 650;
+  }
+  .header-clock {
+    font-family: var(--font-mono, monospace);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    color: rgba(244, 239, 230, 0.62);
+    padding-inline: 6px;
+    white-space: nowrap;
+  }
+  .header nav button,
+  .handheld-shell .header nav button {
+    border: 1px solid transparent;
+    border-radius: 999px;
+    min-height: 40px;
+    min-width: 68px;
+    padding: 6px 18px;
+    background: transparent;
+    color: rgba(244, 239, 230, 0.62);
+    font-weight: 620;
+    transition: background 160ms ease, color 160ms ease, border-color 160ms ease;
+  }
+  .handheld-shell .header nav button:hover {
+    color: #f7f3eb;
+    background: rgba(255, 255, 255, 0.06);
+  }
+  .header nav button.active,
+  .header nav button.active:hover,
+  .handheld-shell .header nav button.active,
+  .handheld-shell .header nav button.active:hover {
+    background: linear-gradient(135deg, #efe2c6 0%, #d5b880 100%);
+    border-color: #f5ebd5;
+    color: #14110b;
+    font-weight: 720;
+    box-shadow: 0 4px 16px rgba(216, 191, 140, 0.22);
+  }
+  .handheld-shell button,
+  .handheld-shell select {
+    background: rgba(20, 22, 28, 0.92);
+    border: 1px solid rgba(244, 239, 230, 0.12);
+    border-radius: 10px;
+    color: #f4efe6;
+  }
+  .handheld-shell button:hover {
+    background: rgba(30, 33, 42, 0.96);
+    border-color: rgba(216, 191, 140, 0.36);
+  }
+  .handheld-shell .icon-button {
+    display: grid;
+    place-items: center;
+    padding: 0;
+    min-width: var(--hh-target);
+    background: rgba(255, 255, 255, 0.04);
+    border-color: rgba(244, 239, 230, 0.12);
+    color: rgba(244, 239, 230, 0.84);
+  }
+  .handheld-shell .desktop-exit-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 12px;
+    min-height: var(--hh-target);
+    background: rgba(216, 191, 140, 0.1);
+    border: 1px solid rgba(216, 191, 140, 0.28);
+    color: #e6cfa1;
+    font-size: 13px;
+    font-weight: 620;
+    white-space: nowrap;
+  }
+  .handheld-shell .desktop-exit-btn:hover {
+    background: rgba(216, 191, 140, 0.2);
+    border-color: #e6cfa1;
+  }
+  .handheld-shell button:focus-visible,
+  .handheld-shell select:focus-visible,
+  .handheld-shell input:focus-visible {
+    outline: 2px solid #e6cfa1;
+    outline-offset: 2px;
+  }
+
+  .body {
+    padding: calc(var(--hh-gap) * 1.05) calc(var(--hh-gap) * 1.7);
+    gap: calc(var(--hh-gap) * 0.72);
+  }
+  .section-heading { min-height: 44px; }
+  .section-heading h1 {
+    font-family: "Shippori Mincho", "Noto Serif SC", Georgia, serif;
+    color: #f7f3eb;
+    font-size: clamp(26px, 2.4vw, 38px);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  .section-heading > span { color: rgba(244, 239, 230, 0.52); }
+
+  .library-switch { gap: 6px; }
+  .library-switch button {
+    min-height: 40px;
+    border-radius: 999px;
+    padding-inline: 16px;
+    background: transparent;
+    border-color: rgba(244, 239, 230, 0.1);
+    color: rgba(244, 239, 230, 0.64);
+  }
+  .library-switch button.active {
+    background: rgba(216, 191, 140, 0.16);
+    color: #f3e4c3;
+    border-color: rgba(216, 191, 140, 0.52);
+    font-weight: 700;
+  }
+  .filters { gap: 10px; }
+  .kind-tabs { gap: 6px; }
+  .kind-tabs button {
+    border-radius: 999px;
+    min-height: 40px;
+    padding: 6px 16px;
+    background: transparent;
+    border-color: transparent;
+    color: rgba(244, 239, 230, 0.56);
+  }
+  .kind-tabs button.active {
+    background: linear-gradient(135deg, #efe2c6 0%, #d5b880 100%);
+    color: #14110b;
+    border-color: #f5ebd5;
+    font-weight: 700;
+  }
+  .filters select {
+    background: #14161c;
+    border-color: rgba(244, 239, 230, 0.14);
+    color: #f4efe6;
+  }
+  option { background: #14161c; color: #f4efe6; }
+
+  .collection { min-width: 0; }
+  .list-area :global(.wh-virtual-list) {
+    --wh-gap: 14px;
+    scrollbar-color: rgba(216, 191, 140, 0.3) transparent;
+  }
+  .gallery-card {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #13151b;
+    border: 1px solid rgba(244, 239, 230, 0.09);
+    border-radius: 14px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.36);
+    box-sizing: border-box;
+    transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+  }
+  .gallery-card:hover {
+    border-color: rgba(216, 191, 140, 0.34);
+  }
+  .gallery-card.selected {
+    border: 2px solid #d8bf8c;
+    box-shadow: 0 0 0 3px rgba(216, 191, 140, 0.16), 0 16px 36px rgba(0, 0, 0, 0.52);
+  }
+  .content-row,
+  .content-row.selected {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    text-align: left;
+    padding: 6px;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    box-shadow: none;
+  }
+  .content-row:hover,
+  .content-row.selected:hover { background: transparent; border-color: transparent; }
+  .gallery-art {
+    position: relative;
+    display: grid;
+    place-items: center;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    border-radius: 9px;
+    background: #0d0e13;
+  }
+  .gallery-art img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: transform 280ms ease;
+  }
+  .gallery-card.selected .gallery-art img { transform: scale(1.03); }
+  .row-copy {
+    height: 70px;
+    flex: none;
+    padding: 8px 6px 2px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    box-sizing: border-box;
+  }
+  .row-copy small { color: #d8bf8c; font-size: 11px; letter-spacing: 0.06em; }
+  .row-copy strong { color: #f7f3eb; font-weight: 660; }
+  .row-copy > span { color: rgba(244, 239, 230, 0.52); font-size: 12px; }
+  .card-action {
+    position: absolute;
+    top: calc(100% - 114px);
+    right: 11px;
+    min-height: 36px;
+    max-width: calc(100% - 22px);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 11px;
+    background: linear-gradient(135deg, #efe2c6 0%, #d5b880 100%) !important;
+    color: #14110b !important;
+    border: 1px solid #f5ebd5 !important;
+    border-radius: 8px !important;
+    font-size: 12px;
+    font-weight: 740;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.7);
+  }
+  .collection.single .gallery-card { max-width: 100%; }
+  .collection.single .content-row { flex-direction: row; align-items: stretch; gap: 20px; }
+  .collection.single .gallery-art { width: min(40%, 390px); flex: none; }
+  .collection.single .row-copy { height: auto; min-width: 0; flex: 1; justify-content: center; gap: 10px; padding: 14px 20px 70px 0; }
+  .collection.single .row-copy strong { font-size: clamp(25px, 3vw, 42px); white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+  .collection.single .card-action { top: auto; bottom: 22px; right: 24px; }
+
+  .handheld-shell .primary {
+    background: linear-gradient(135deg, #efe2c6 0%, #d5b880 100%);
+    color: #14110b;
+    border-color: #f5ebd5;
+    font-weight: 720;
+  }
+  .handheld-shell .primary:hover {
+    background: linear-gradient(135deg, #f7edd7 0%, #e0c590 100%);
+  }
+
+  .mine-summary {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 16px;
+    padding: 14px 18px;
+    border: 1px solid rgba(216, 191, 140, 0.16);
+    border-radius: 14px;
+    background:
+      radial-gradient(circle at 8% 50%, rgba(216, 191, 140, 0.1), transparent 45%),
+      rgba(16, 18, 24, 0.9);
+    flex-shrink: 0;
+  }
+  .mine-stat {
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
+    padding-right: 16px;
+    border-right: 1px solid rgba(244, 239, 230, 0.1);
+  }
+  .mine-stat strong {
+    font-family: var(--font-mono, monospace);
+    font-size: 22px;
+    font-weight: 700;
+    color: #f7f3eb;
+  }
+  .mine-stat span {
+    font-size: 12px;
+    color: rgba(244, 239, 230, 0.52);
+  }
+  .mine-quick-actions {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .handheld-shell .mine-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 40px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 620;
+    background: rgba(255, 255, 255, 0.05);
+    border-color: rgba(244, 239, 230, 0.14);
+    color: #f4efe6;
+  }
+  .handheld-shell .mine-pill.accent {
+    background: rgba(216, 191, 140, 0.16);
+    border-color: rgba(216, 191, 140, 0.44);
+    color: #f3e4c3;
+  }
+
+  .tools {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-content: start;
+  }
+  .tools button {
+    background: rgba(18, 20, 26, 0.92);
+    border-color: rgba(244, 239, 230, 0.09);
+    border-radius: 14px;
+    box-shadow: none;
+    color: #f4efe6;
+    transition: border-color 160ms ease, background 160ms ease, transform 160ms ease;
+  }
+  .tools button:hover {
+    background: rgba(26, 29, 38, 0.96);
+    border-color: rgba(216, 191, 140, 0.42);
+    transform: translateY(-1px);
+  }
+  .tools .tool-tile {
+    display: flex;
+    align-items: center;
+    gap: 15px;
+    min-height: 112px;
+    padding: 16px 18px;
+    text-align: left;
+  }
+  .tool-icon {
+    width: 48px;
+    height: 48px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    border: 1px solid rgba(216, 191, 140, 0.28);
+    border-radius: 12px;
+    background: rgba(216, 191, 140, 0.09);
+    color: #e6cfa1;
+  }
+  .tool-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .tool-copy strong { color: #f7f3eb; font-size: 16px; line-height: 1.3; font-weight: 660; }
+  .tools small { margin: 0; color: rgba(244, 239, 230, 0.52); font-size: 13px; }
+  .tool-tile > :global(svg:last-child) { color: rgba(216, 191, 140, 0.62); }
+
+  .empty {
+    width: min(100%, 720px);
+    padding: 28px;
+    box-sizing: border-box;
+    border: 1px solid rgba(244, 239, 230, 0.1);
+    border-radius: 16px;
+    background: #13151b;
+    color: #f4efe6;
+  }
+  .empty-symbol { color: #d8bf8c; }
+  .empty p, .handheld-shell p { color: rgba(244, 239, 230, 0.56); }
+
+  .hints {
+    min-height: 50px;
+    background: rgba(10, 11, 15, 0.94);
+    border-top: 1px solid rgba(244, 239, 230, 0.08);
+    backdrop-filter: blur(18px);
+    gap: 18px;
+    color: rgba(244, 239, 230, 0.72);
+  }
+  .hints kbd {
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(216, 191, 140, 0.34);
+    border-radius: 6px;
+    color: #f3e4c3;
+  }
+  .handheld-shell .hints button {
+    border: 1px solid rgba(244, 239, 230, 0.12);
+    border-radius: 999px;
+    min-height: 36px;
+    padding: 4px 14px;
+    background: rgba(255, 255, 255, 0.04);
+    color: #e6cfa1;
+  }
+  .inner-heading {
+    background: #111319;
+    color: #f4efe6;
+    border-bottom: 1px solid rgba(244, 239, 230, 0.09);
+  }
+
+  :global(.handheld-drawer) {
+    background: rgba(14, 16, 21, 0.96) !important;
+    color: #f4efe6 !important;
+    border-left: 1px solid rgba(216, 191, 140, 0.2) !important;
+    box-shadow: -24px 0 64px rgba(0, 0, 0, 0.76);
+    width: min(520px, 48vw) !important;
+  }
+  :global(.handheld-drawer button),
+  :global(.handheld-drawer select),
+  :global(.handheld-drawer input) {
+    color: #f4efe6;
+    background: #191c24;
+    border: 1px solid rgba(244, 239, 230, 0.14);
+    border-radius: 10px;
+  }
+  :global(.handheld-drawer .v2-drawer__close) {
+    width: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    border: 1px solid rgba(244, 239, 230, 0.16);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.06);
+    color: #f4efe6;
+  }
+  :global(.handheld-drawer .primary) {
+    background: linear-gradient(135deg, #efe2c6 0%, #d5b880 100%) !important;
+    color: #14110b !important;
+    border-color: #f5ebd5 !important;
+  }
+  .local-results, .album-picks { border-top: 1px solid rgba(244, 239, 230, 0.1); }
+  .local-results > span { color: #e6cfa1; font-weight: 680; }
+  .local-results small, .album-picks small { color: rgba(244, 239, 230, 0.54); }
+  .local-results button, .album-picks button { min-height: 50px; border-radius: 10px; background: #191c24; }
+
+  @media (max-width: 960px) {
+    .header { padding: 7px 10px; gap: 6px; }
+    .brand, .nav-shoulder, .header-clock, .desktop-exit-btn span { display: none; }
+    .handheld-shell .desktop-exit-btn { min-width: var(--hh-target); padding: 0; justify-content: center; }
+    .header nav button, .handheld-shell .header nav button { min-width: 0; padding: 6px 11px; }
+    .body:not(.inner) { padding: 10px; }
+    .gallery-card { border-radius: 10px; }
+    .collection.single .content-row { gap: 10px; }
+    .collection.single .gallery-art { width: 35%; }
+    .collection.single .row-copy { padding: 8px 7px 62px 0; }
+    .collection.single .row-copy strong { font-size: 22px; }
+    .tools { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .tools .tool-tile { min-height: 92px; padding: 12px; gap: 10px; }
+    .tool-icon { width: 40px; height: 40px; }
+    .tool-copy strong { font-size: 15px; }
+    .mine-summary { padding: 10px 12px; gap: 10px; }
+  }
+  @media (max-height: 550px) {
+    .body:not(.inner) { gap: 5px; }
+    .section-heading { min-height: 36px; }
+    .collection.single .row-copy { gap: 3px; }
+    .collection.single .row-copy strong { font-size: 19px; }
+    .collection.single .card-action { bottom: 8px; right: 9px; }
+    .mine-summary { display: none; }
+  }
 </style>

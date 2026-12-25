@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { animeStore } from "../../stores/anime.svelte";
   import { comicStore } from "../../stores/comic.svelte";
+  import { novelStore } from "../../features/novel/store.svelte";
   import Icon from "../Icon.svelte";
   import BPMediaRail from "../BPMediaRail.svelte";
   import { attachGamepad, type GamepadAttachment } from "../switch/useGamepad.svelte";
@@ -78,8 +79,8 @@
   const collectionAnimeStart = $derived(comicStart + continueComics.length);
   const collectionComicStart = $derived(collectionAnimeStart + collectionAnime.length);
   const panelStart = $derived(collectionComicStart + favoriteComics.length);
-  const itemCount = $derived(panelStart + 2);
-  const continueCount = $derived(continueAnime.length + continueComics.length);
+  const itemCount = $derived(panelStart + 3);
+  const continueCount = $derived(continueAnime.length + continueComics.length + novelStore.history.length);
 
   const rows = $derived.by(() => {
     const result: number[][] = [];
@@ -87,7 +88,7 @@
     if (continueComics.length) result.push(Array.from({ length: continueComics.length }, (_, index) => comicStart + index));
     if (collectionAnime.length) result.push(Array.from({ length: collectionAnime.length }, (_, index) => collectionAnimeStart + index));
     if (favoriteComics.length) result.push(Array.from({ length: favoriteComics.length }, (_, index) => collectionComicStart + index));
-    result.push([panelStart, panelStart + 1]);
+    result.push([panelStart, panelStart + 1, panelStart + 2]);
     return result;
   });
 
@@ -172,14 +173,14 @@
     <div>
       <span class="bp-media-kicker">MEDIA LOUNGE</span>
       <h1>继续你的故事</h1>
-      <p>番剧和漫画统一汇聚到客厅界面，保持进度，随时从上次的位置继续。</p>
+      <p>番剧、漫画与小说统一汇聚到客厅界面，保持进度，随时从上次的位置继续。</p>
     </div>
     <div class="bp-media-summary" aria-label={`共有 ${continueCount} 个继续项目`}>
       <strong>{continueCount}</strong><span>待继续</span>
       <i></i>
       <strong>{animeStore.collection.length}</strong><span>追番</span>
       <i></i>
-      <strong>{comicStore.favorites.length}</strong><span>漫画收藏</span>
+      <strong>{comicStore.favorites.length + novelStore.history.length}</strong><span>书架</span>
     </div>
   </header>
 
@@ -281,24 +282,43 @@
         >
           <div class="bp-media-panel-glow"></div>
           <div class="bp-media-panel-head">
-            <span class="bp-media-panel-icon"><Icon name="book" size={28} /></span>
+            <span class="bp-media-panel-icon"><Icon name="image" size={26} /></span>
             <div><small>COMICS</small><h2>漫画空间</h2></div>
-            {#if comicStore.isLoggedIn}<span class="bp-media-panel-badge">{comicStore.favorites.length} 收藏</span>{/if}
+            <span class="bp-media-panel-badge">{comicStore.favorites.length} 收藏 · 4 源直连</span>
           </div>
           <div class="bp-media-panel-body">
-            {#if comicStore.isLoggedIn && comicStore.favorites.length > 0}
+            {#if comicStore.favorites.length > 0}
               <div class="bp-cover-rail">
                 {#each comicStore.favorites.slice(0, 8) as favorite (favorite.id)}
                   <div class="bp-cover-thumb">
                     {#if favorite.thumb_url}<img src={favorite.thumb_url} alt={favorite.title} />
-                    {:else}<div class="bp-cover-placeholder"><Icon name="book" size={20} /></div>{/if}
+                    {:else}<div class="bp-cover-placeholder"><Icon name="image" size={20} /></div>{/if}
                   </div>
                 {/each}
               </div>
-            {:else if comicStore.isLoggedIn}<p class="bp-media-panel-hint">浏览漫画分类、排行和你的收藏。</p>
-            {:else}<p class="bp-media-panel-hint">登录漫画账号后，在大屏上继续阅读和管理收藏。</p>{/if}
+            {:else}<p class="bp-media-panel-hint">支持 MangaDex、包子、DM5、1kkk 与 Breeze 社区源，免登录即搜即看。</p>{/if}
           </div>
-          <div class="bp-media-panel-foot"><span>{comicStore.isLoggedIn ? "进入漫画" : "前往登录"}</span><Icon name="arrowRight" size={18} /></div>
+          <div class="bp-media-panel-foot"><span>进入漫画</span><Icon name="arrowRight" size={18} /></div>
+        </button>
+
+        <button
+          class="bp-media-panel bp-media-novel"
+          class:zone-focus={active && focusIdx === panelStart + 2}
+          data-media-index={panelStart + 2}
+          tabindex={active && focusIdx === panelStart + 2 ? 0 : -1}
+          onclick={() => onSelectMedia({ type: "novel" })}
+          onfocus={() => setFocus(panelStart + 2)}
+        >
+          <div class="bp-media-panel-glow"></div>
+          <div class="bp-media-panel-head">
+            <span class="bp-media-panel-icon"><Icon name="book" size={26} /></span>
+            <div><small>NOVELS</small><h2>小说文库</h2></div>
+            <span class="bp-media-panel-badge">{novelStore.history.length} 书架记录</span>
+          </div>
+          <div class="bp-media-panel-body">
+            <p class="bp-media-panel-hint">维基文库、Gutenberg OPDS 与精校 EPUB，支持文库本沉浸排版与分页续读。</p>
+          </div>
+          <div class="bp-media-panel-foot"><span>进入小说</span><Icon name="arrowRight" size={18} /></div>
         </button>
       </div>
     </section>
@@ -329,25 +349,28 @@
   .bp-media-section-heading::before { content:""; width:32px; height:1px; background:var(--scene-accent); }
   .bp-media-section-heading span { color:var(--scene-paper); font:800 12px var(--font-ui); }
   .bp-media-section-heading small { font:750 8px var(--font-mono); letter-spacing:.15em; }
-  .bp-media-dual { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:clamp(12px,1.2vw,22px); min-height:clamp(300px,48vh,520px); }
+  .bp-media-dual { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:clamp(12px,1.2vw,20px); min-height:clamp(280px,44vh,460px); }
 
   .bp-media-panel {
     position:relative; isolation:isolate; display:grid; grid-template-rows:auto minmax(0,1fr) auto;
-    min-width:0; overflow:hidden; padding:0; border:1px solid rgba(255,255,255,.14); border-radius:0;
-    color:white; background:#0b0e16; cursor:pointer; text-align:left; outline:none;
-    box-shadow:0 30px 100px -55px #000;
-    transition:transform 360ms cubic-bezier(.2,.8,.2,1),border-color 220ms ease,box-shadow 220ms ease;
+    min-width:0; overflow:hidden; padding:0; border:1px solid rgba(244,239,230,.12); border-radius:10px;
+    color:white; background:#0d0f15; cursor:pointer; text-align:left; outline:none;
+    box-shadow:0 24px 72px -40px #000;
+    transition:transform 300ms cubic-bezier(.2,.8,.2,1),border-color 220ms ease,box-shadow 220ms ease;
   }
-  .bp-media-panel::before { position:absolute; right:-.03em; bottom:-.15em; z-index:-1; color:rgba(255,255,255,.055); font:950 clamp(90px,12vw,230px)/.8 var(--font-display); letter-spacing:-.08em; }
+  .bp-media-panel::before { position:absolute; right:.04em; bottom:-.12em; z-index:-1; color:rgba(255,255,255,.045); font:900 clamp(84px,10vw,190px)/.8 var(--font-display); letter-spacing:-.08em; }
   .bp-media-anime::before { content:"映"; }
   .bp-media-comic::before { content:"読"; }
-  .bp-media-panel::after { content:""; position:absolute; left:0; top:0; width:clamp(56px,5vw,96px); height:5px; background:var(--panel-accent); }
-  .bp-media-anime { --panel-accent:#738dff; background:linear-gradient(125deg,rgba(41,54,112,.82),rgba(8,11,18,.92) 62%); }
-  .bp-media-comic { --panel-accent:#ff72a4; background:linear-gradient(125deg,rgba(91,36,65,.78),rgba(8,11,18,.92) 62%); }
-  .bp-media-panel-glow { position:absolute; inset:0; z-index:-2; opacity:.5; pointer-events:none; }
-  .bp-media-anime .bp-media-panel-glow { background:radial-gradient(circle at 8% 4%,rgba(115,141,255,.5),transparent 43%); }
-  .bp-media-comic .bp-media-panel-glow { background:radial-gradient(circle at 8% 4%,rgba(255,114,164,.45),transparent 43%); }
-  .bp-media-panel:hover,.bp-media-panel:focus-visible,.bp-media-panel.zone-focus { transform:translateY(-5px); border-color:var(--panel-accent); outline:none !important; box-shadow:0 0 0 3px rgba(7,8,12,.92),0 0 0 6px var(--panel-accent),0 34px 90px -38px var(--panel-accent) !important; }
+  .bp-media-novel::before { content:"文"; }
+  .bp-media-panel::after { content:""; position:absolute; left:0; top:0; width:clamp(52px,4.5vw,84px); height:3px; background:var(--panel-accent); }
+  .bp-media-anime { --panel-accent:#8ba4ff; background:linear-gradient(135deg,rgba(32,42,84,.72),rgba(11,12,17,.94) 64%); }
+  .bp-media-comic { --panel-accent:#ec8ab0; background:linear-gradient(135deg,rgba(78,32,56,.68),rgba(11,12,17,.94) 64%); }
+  .bp-media-novel { --panel-accent:#d8bf8c; background:linear-gradient(135deg,rgba(68,54,32,.68),rgba(11,12,17,.94) 64%); }
+  .bp-media-panel-glow { position:absolute; inset:0; z-index:-2; opacity:.45; pointer-events:none; }
+  .bp-media-anime .bp-media-panel-glow { background:radial-gradient(circle at 8% 4%,rgba(139,164,255,.38),transparent 46%); }
+  .bp-media-comic .bp-media-panel-glow { background:radial-gradient(circle at 8% 4%,rgba(236,138,176,.35),transparent 46%); }
+  .bp-media-novel .bp-media-panel-glow { background:radial-gradient(circle at 8% 4%,rgba(216,191,140,.35),transparent 46%); }
+  .bp-media-panel:hover,.bp-media-panel:focus-visible,.bp-media-panel.zone-focus { transform:translateY(-4px); border-color:color-mix(in srgb, var(--panel-accent) 76%, white); outline:none !important; box-shadow:0 0 0 1px color-mix(in srgb, var(--panel-accent) 55%, transparent),0 28px 64px -26px color-mix(in srgb, var(--panel-accent) 42%, black) !important; }
 
   .bp-media-panel-head { display:flex; align-items:center; gap:14px; padding:clamp(24px,2vw,36px) clamp(24px,2.2vw,42px) 0; }
   .bp-media-panel-icon { display:grid; place-items:center; width:clamp(48px,3.8vw,68px); aspect-ratio:1; border:1px solid rgba(255,255,255,.2); color:var(--panel-accent); background:rgba(7,8,12,.24); }
