@@ -431,31 +431,96 @@ pub struct ExeCandidate {
 }
 
 /// 在目录中搜索可执行文件并评分排序。
-/// 使用 `EngineLibrary` 引擎检测 + 本地评分规则。
+/// 使用 `EngineLibrary` 引擎检测 + Unity/Unreal 特征 + 本地评分规则。
 pub fn find_best_exe(dir: &Path) -> Option<ExeCandidate> {
     let mut candidates = find_all_exes(dir);
     if candidates.is_empty() {
         return None;
     }
 
-    // 引擎评分
+    // 引擎评分 + 现代 PC 游戏结构评分
     let engine_config = crate::locale::EngineLibrary::detect_engine(dir);
+    let dir_name_lower = dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_lowercase())
+        .unwrap_or_default();
+
     for c in &mut candidates {
         if let Some(ref ec) = engine_config {
             let engine_score = crate::locale::EngineLibrary::score_executable(&c.path, dir, ec);
             c.score += engine_score;
         }
-        // 本地规则：文件名和目录名匹配加分
-        if let Some(dir_name) = dir.file_name().and_then(|n| n.to_str()) {
-            if c.name.to_lowercase().contains(&dir_name.to_lowercase()) {
-                c.score += 20;
-                c.reason.push_str(" | 名称匹配");
+        // Unity 特征：同目录下存在 `<ExeStem>_Data` 目录几乎 100% 是主程序
+        if let Some(parent) = c.path.parent() {
+            if parent.join(format!("{}_Data", c.name)).is_dir() {
+                c.score += 40;
+                c.reason.push_str(" | Unity主程序");
             }
+        }
+        // Unreal Engine Shipping 二进制加分
+        let name_lower = c.name.to_lowercase();
+        if name_lower.ends_with("-win64-shipping") || name_lower.ends_with("-win32-shipping") {
+            c.score += 35;
+            c.reason.push_str(" | Unreal主程序");
+        }
+        // 本地规则：文件名和目录名匹配加分
+        if !dir_name_lower.is_empty()
+            && (name_lower.contains(&dir_name_lower) || dir_name_lower.contains(&name_lower))
+        {
+            c.score += 20;
+            c.reason.push_str(" | 名称匹配");
         }
     }
 
     candidates.sort_by_key(|c| -(c.score as i64));
     candidates.into_iter().next()
+}
+
+fn score_exe_file(path: PathBuf, bonus: u32, extra_reason: &str) -> Option<ExeCandidate> {
+    if !path.is_file() {
+        return None;
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if ext != "exe" {
+        return None;
+    }
+    if crate::import::is_skip_exe(&path) {
+        return None;
+    }
+    let name = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_string();
+    if name.is_empty() {
+        return None;
+    }
+    let mut size_score = 0u32;
+    if let Ok(meta) = fs::metadata(&path) {
+        if meta.len() > 5_000_000 {
+            size_score = 15;
+        } else if meta.len() > 1_000_000 {
+            size_score = 10;
+        } else if meta.len() > 100_000 {
+            size_score = 5;
+        }
+    }
+    let reason = if extra_reason.is_empty() {
+        format!("文件大小评分:{}", size_score)
+    } else {
+        format!("文件大小评分:{} | {}", size_score, extra_reason)
+    };
+    Some(ExeCandidate {
+        path,
+        name,
+        score: size_score + bonus,
+        reason,
+    })
 }
 
 fn find_all_exes(dir: &Path) -> Vec<ExeCandidate> {
@@ -464,54 +529,67 @@ fn find_all_exes(dir: &Path) -> Vec<ExeCandidate> {
         return results;
     }
 
-    let skip_keywords = &[
-        "unins",
-        "uninst",
-        "uninstall",
-        "setup",
-        "install",
-        "update",
-        "config",
-        "launcher_patch",
-        "patcher",
-        "cleanup",
-        "remove",
-        "vc_redist",
-        "dxsetup",
-        "dotnet",
-        "vcredist",
-    ];
-
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.is_file() && path.extension().map(|e| e == "exe").unwrap_or(false) {
-                let name = path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("")
-                    .to_string();
-                let lower = name.to_lowercase();
-                if skip_keywords.iter().any(|kw| lower.contains(kw)) {
-                    continue;
+            if path.is_file() {
+                if let Some(c) = score_exe_file(path, 5, "根目录") {
+                    results.push(c);
                 }
-                let mut size_score = 0u32;
-                if let Ok(meta) = fs::metadata(&path) {
-                    if meta.len() > 1_000_000 {
-                        size_score = 10;
-                    } else if meta.len() > 100_000 {
-                        size_score = 5;
-                    }
-                }
-                results.push(ExeCandidate {
-                    path,
-                    name,
-                    score: size_score,
-                    reason: format!("文件大小评分:{}", size_score),
-                });
             }
         }
     }
+
+    // 兼容常见嵌套启动目录：Binaries/Win64（Unreal）、<Game>/Binaries/Win64、bin/、x64/
+    let nested_rel_dirs = [
+        r"Binaries\Win64",
+        r"Binaries\Win32",
+        r"bin",
+        r"Bin",
+        r"x64",
+        r"Game",
+    ];
+    for rel in nested_rel_dirs {
+        let sub = dir.join(rel);
+        if sub.is_dir() {
+            if let Ok(entries) = fs::read_dir(&sub) {
+                for entry in entries.flatten() {
+                    if let Some(c) = score_exe_file(entry.path(), 0, rel) {
+                        results.push(c);
+                    }
+                }
+            }
+        }
+    }
+
+    // Unreal 标准结构：<GameRoot>/<ProjectName>/Binaries/Win64/*-Win64-Shipping.exe
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let sub = entry.path();
+            if !sub.is_dir() {
+                continue;
+            }
+            let sub_name = sub
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if sub_name == "engine" || crate::import::is_skip_dir_name(&sub_name) {
+                continue;
+            }
+            let ue_bin = sub.join("Binaries").join("Win64");
+            if ue_bin.is_dir() {
+                if let Ok(bin_entries) = fs::read_dir(&ue_bin) {
+                    for bin_entry in bin_entries.flatten() {
+                        if let Some(c) = score_exe_file(bin_entry.path(), 5, "Unreal/Win64") {
+                            results.push(c);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     results
 }
 

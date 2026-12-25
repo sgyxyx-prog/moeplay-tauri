@@ -6,7 +6,6 @@
 use crate::db::Database;
 use crate::models::Game;
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{
     mpsc::{self, Sender},
@@ -524,62 +523,37 @@ fn process_archive(app_handle: &tauri::AppHandle, archive_path: &Path) {
     }
 }
 
-/// 扫描目录，使用智能 EXE 选择导入游戏
+/// 扫描目录，使用统一智能管线导入游戏并按设置触发后台自动刮削。
 pub fn scan_directory(app_handle: &tauri::AppHandle, dir: &Path) -> (usize, usize) {
-    let mut imported = 0;
-    let mut skipped = 0;
+    let db = app_handle.state::<Database>();
+    let auto_scrape = db.get_settings().auto_scrape;
+    let mut state = crate::auto_scrape::PipelineState::default();
+    let imported_games = crate::auto_scrape::run_full_pipeline(&db, dir, auto_scrape, &mut state);
 
-    if let Ok(entries) = fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                if name.starts_with('.') || name.starts_with('$') {
-                    continue;
-                }
-            }
-            if path.is_file() {
-                if is_executable(&path) {
-                    if is_skip_exe(&path) {
-                        skipped += 1;
-                    } else {
-                        match import_game_smart(app_handle, &path, dir) {
-                            Ok(_) => imported += 1,
-                            Err(_) => skipped += 1,
-                        }
-                    }
-                }
-            } else if path.is_dir() {
-                // 如果有 exe 在子目录中，优先用智能方法
-                let best = crate::archive::find_best_exe(&path);
-                if let Some(candidate) = best {
-                    match import_game_smart(app_handle, &candidate.path, &path) {
-                        Ok(_) => imported += 1,
-                        Err(_) => skipped += 1,
-                    }
-                } else {
-                    let (si, ss) = scan_directory(app_handle, &path);
-                    imported += si;
-                    skipped += ss;
-                }
-            }
-        }
+    for (game_id, name) in &imported_games {
+        let _ = app_handle.emit(
+            "import-event",
+            ImportEvent::GameImported {
+                game_id: game_id.clone(),
+                name: name.clone(),
+            },
+        );
     }
 
-    (imported, skipped)
+    if auto_scrape && !imported_games.is_empty() {
+        crate::auto_scrape::spawn_auto_scrape_games(Some(app_handle.clone()), imported_games);
+    }
+
+    (state.imported, state.skipped)
 }
 
-/// 智能导入：从 exe 路径导入，使用安装目录作为 game_dir。
+/// 智能导入：从 exe 路径导入，自动推断规范标题、引擎，并按设置触发后台刮削。
 pub fn import_game_smart(
     app_handle: &tauri::AppHandle,
     exe_path: &Path,
     install_dir: &Path,
 ) -> Result<Game, String> {
-    let name = exe_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("未知游戏")
-        .to_string();
-
+    let name = crate::auto_scrape::infer_smart_game_title(exe_path, Some(install_dir));
     let exe_path_str = exe_path.to_string_lossy().to_string();
     let install_dir_str = install_dir.to_string_lossy().to_string();
 
@@ -593,7 +567,6 @@ pub fn import_game_smart(
 
     let db = app_handle.state::<Database>();
 
-    // 重复检测（M4 增强：路径 + 名称相似度）
     let existing = db.get_games();
     if crate::archive::is_duplicate(&name, &exe_path_str, &existing) {
         return Err("游戏已存在".to_string());
@@ -602,7 +575,6 @@ pub fn import_game_smart(
     let mut game = Game::new(name.clone(), exe_path_str);
     game.install_dir = Some(install_dir_str);
 
-    // 检测引擎
     if let Some(ec) = crate::locale::EngineLibrary::detect_engine(install_dir) {
         game.metadata.engine = Some(format!("{:?}", ec.engine));
     }
@@ -616,6 +588,13 @@ pub fn import_game_smart(
             name: result.name.clone(),
         },
     );
+
+    if db.get_settings().auto_scrape {
+        crate::auto_scrape::spawn_auto_scrape_games(
+            Some(app_handle.clone()),
+            vec![(result.id.clone(), result.name.clone())],
+        );
+    }
 
     Ok(result)
 }
@@ -637,6 +616,7 @@ const SKIP_EXE_KEYWORDS: &[&str] = &[
     "setup",
     "install",
     "update",
+    "updater",
     "config",
     "launcher_patch",
     "patcher",
@@ -646,6 +626,28 @@ const SKIP_EXE_KEYWORDS: &[&str] = &[
     "vc_redist",
     "dxsetup",
     "vcredist",
+    "dotnet",
+    "oalinst",
+    "physx",
+    "directx",
+    "webview2",
+    "crashhandler",
+    "unitycrashhandler",
+    "crashreport",
+    "crashpad",
+    "bugreport",
+    "ue4prereq",
+    "ueprereq",
+    "easyanticheat",
+    "battleye",
+    "cefprocess",
+    "cefsubprocess",
+    "webhelper",
+    "benchmark",
+    "ffmpeg",
+    "ffprobe",
+    "aria2",
+    "7z",
     // 常见 galgame 汉化/补丁/转区工具名
     "汉化",
     "中文化",
@@ -658,6 +660,50 @@ const SKIP_EXE_KEYWORDS: &[&str] = &[
     "locale",
     "转区",
 ];
+
+const SKIP_DIR_NAMES: &[&str] = &[
+    "_commonredist",
+    "commonredist",
+    "redist",
+    "redistributable",
+    "directx",
+    "vcredist",
+    "dotnet",
+    "support",
+    "crashreport",
+    "crashpad",
+    "easyanticheat",
+    "battleye",
+    "anticheatexpert",
+    "thirdparty",
+    "extras",
+    "savedata",
+    "saves",
+    "save",
+    "logs",
+    "log",
+    "cache",
+    "temp",
+    "tmp",
+    "node_modules",
+    "__installer",
+    "rail_files",
+    "common_apps",
+    "downloading",
+    "rail_user_data",
+    "system volume information",
+    "$recycle.bin",
+];
+
+pub fn is_skip_dir_name(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    lower.is_empty()
+        || lower.starts_with('.')
+        || lower.starts_with('$')
+        || SKIP_DIR_NAMES.contains(&lower.as_str())
+        || lower.starts_with("dependency_shared")
+        || lower.ends_with("_data")
+}
 
 pub fn is_executable(path: &Path) -> bool {
     path.extension()

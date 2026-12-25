@@ -6,6 +6,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { LogicalSize } from "@tauri-apps/api/dpi";
   import { onBackButtonPress } from "@tauri-apps/api/app";
+  import { listen as tauriListen } from "@tauri-apps/api/event";
   import { invoke as tauriInvoke } from "@tauri-apps/api/core";
   import { gameStore } from "./lib/stores/games.svelte";
   import { settingsStore } from "./lib/stores/settings.svelte";
@@ -34,6 +35,7 @@
   import { motionStore } from "./lib/stores/motion.svelte";
   import { createJobsStore } from "./lib/features/jobs/store";
   import { invokeCmd } from "./lib/api/core";
+  import { startImportWatcher } from "./lib/api/settings";
   import { checkAndUpdateRules } from "./lib/api/rules";
   import { wallpaperStore } from "./lib/stores/wallpapers.svelte";
   import { workspaceFocusStore } from "./lib/stores/workspaceFocus.svelte";
@@ -632,10 +634,28 @@
       }, { id: "app-global-gamepad", priority: isAndroid ? -10 : 10 });
       });
     }
+    let unlistenImportEvent: (() => void) | null = null;
+    let importRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+    if (!isMiniWindow && platformStore.capabilities.localGameScan && !(window as any).__MOEPLAY_TEST__) {
+      void tauriListen<{ type?: string; imported?: number }>("import-event", (event) => {
+        const kind = event.payload?.type;
+        if (kind === "game_imported" || (kind === "scan_finished" && (event.payload?.imported ?? 0) > 0)) {
+          if (importRefreshTimer) clearTimeout(importRefreshTimer);
+          importRefreshTimer = setTimeout(() => {
+            void gameStore.load();
+          }, 450);
+        }
+      }).then((fn) => {
+        unlistenImportEvent = fn;
+      }).catch(() => {});
+    }
+
     return () => {
       releaseMotion();
       releaseRouter();
       void androidBackListener?.unregister();
+      unlistenImportEvent?.();
+      if (importRefreshTimer) clearTimeout(importRefreshTimer);
       clearTimeout(updateTimer);
       clearInterval(updateInterval);
       window.removeEventListener("moeplay:open-update-dialog", onOpenUpdateEvent);
@@ -681,6 +701,16 @@
       if (!win) return;
       void applyStartupWindowMode(mode, win);
     }
+  });
+
+  let _watcherStarted = false;
+  $effect(() => {
+    if (_watcherStarted || isMiniWindow || !settingsStore.loaded) return;
+    if (!platformStore.capabilities.localGameScan) return;
+    if ((window as any).__MOEPLAY_TEST__) return;
+    if ((settingsStore.settings.watch_dirs?.length ?? 0) === 0) return;
+    _watcherStarted = true;
+    void startImportWatcher().catch(() => {});
   });
 
   const _skipWizard = typeof window !== "undefined" && new URLSearchParams(window.location.search).has("skip_wizard");

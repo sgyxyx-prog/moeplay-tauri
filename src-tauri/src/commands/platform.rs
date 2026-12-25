@@ -1283,10 +1283,11 @@ pub fn import_steam_game(
 
 // ===== M6 自动入库刮削管线 =====
 
-/// 对指定目录执行完整自动入库管线：检测 → 去重 → 标题推断 → 入库
+/// 对指定目录执行完整自动入库管线：检测 → 标题推断 → 去重 → 入库 → 后台有界刮削
 #[tauri::command]
 pub fn run_auto_scrape_pipeline(
     db: State<'_, Database>,
+    app_handle: tauri::AppHandle,
     dir: String,
     auto_scrape: Option<bool>,
 ) -> Result<crate::auto_scrape::PipelineState, String> {
@@ -1294,8 +1295,12 @@ pub fn run_auto_scrape_pipeline(
     if !path.is_dir() {
         return Err("指定路径不是有效目录".into());
     }
+    let should_scrape = auto_scrape.unwrap_or_else(|| db.get_settings().auto_scrape);
     let mut state = crate::auto_scrape::PipelineState::default();
-    crate::auto_scrape::run_full_pipeline(&db, &path, auto_scrape.unwrap_or(true), &mut state);
+    let imported = crate::auto_scrape::run_full_pipeline(&db, &path, should_scrape, &mut state);
+    if should_scrape && !imported.is_empty() {
+        crate::auto_scrape::spawn_auto_scrape_games(Some(app_handle), imported);
+    }
     Ok(state)
 }
 
