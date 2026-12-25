@@ -4,6 +4,10 @@
   import VirtualList from "./VirtualList.svelte";
   import { discoverySearch } from "./search.svelte";
   import type { ContentKind } from "./types";
+  import animeArt from "../../assets/handheld/anime-ambient.webp";
+  import comicArt from "../../assets/handheld/comic-ambient.webp";
+  import novelArt from "../../assets/handheld/novel-ambient.webp";
+  import gameArt from "../../assets/default-library-backdrop.webp";
 
   let {
     query,
@@ -36,10 +40,10 @@
   ];
 
   const spaces = [
-    { view: "anime", title: "番剧画报", desc: "6 个活跃内置源 · 直连播放", icon: "film", accent: "#88a2ff" },
-    { view: "comic", title: "漫画书架", desc: "MangaDex / 包子 / DM5 / 1kkk", icon: "image", accent: "#e892b5" },
-    { view: "novel", title: "小说文库", desc: "维基文库 / Gutenberg OPDS", icon: "book", accent: "#d8bf8c" },
-    { view: "discovery", title: "游戏探索", desc: "Bangumi / AniList / Steam", icon: "compass", accent: "#92d4bc" },
+    { view: "anime", kicker: "ANIME", kanji: "映", title: "番剧画报", desc: "6 个活跃内置源 · 直连播放", icon: "film", accent: "#8cb8ff", art: animeArt },
+    { view: "comic", kicker: "COMICS", kanji: "読", title: "漫画书架", desc: "MangaDex / 包子 / DM5 / 1kkk", icon: "image", accent: "#ff9eb5", art: comicArt },
+    { view: "novel", kicker: "NOVELS", kanji: "文", title: "小说文库", desc: "维基文库 / Gutenberg OPDS", icon: "book", accent: "#f2ca7e", art: novelArt },
+    { view: "discovery", kicker: "GAMES", kanji: "遊", title: "游戏探索", desc: "Bangumi / AniList / Steam", icon: "compass", accent: "#7ee3cc", art: gameArt },
   ] as const;
 
   $effect(() => {
@@ -54,22 +58,22 @@
   {#if !query.trim()}
     <div class="hub">
       <div class="empty">
-        <span class="empty-mark"><Icon name="search" size={30} stroke={1.3} /></span>
-        <div class="empty-copy">
-          <h2>找一部想看的作品</h2>
-          <p>跨游戏、番剧、漫画与小说多源聚合搜索，选中即可直接游玩或阅读。</p>
+        <div class="empty-top">
+          <span class="empty-mark"><Icon name="search" size={26} stroke={1.4} /></span>
+          <div class="empty-copy">
+            <h2>找一部想看的作品</h2>
+            <p>跨游戏、番剧、漫画与小说多源聚合搜索，选中即可直接游玩或阅读。</p>
+          </div>
+          {#if onsearch}
+            <button class="search-cta" onclick={onsearch}>
+              搜索作品 <Icon name="arrowRight" size={17} />
+            </button>
+          {/if}
         </div>
-        {#if onsearch}
-          <button class="search-cta" onclick={onsearch}>
-            搜索作品 <Icon name="arrowRight" size={17} />
-          </button>
-        {/if}
-      </div>
 
-      {#if onquicksearch}
-        <div class="quick-block">
-          <span class="block-label">热门直达</span>
-          <div class="chip-row">
+        {#if onquicksearch}
+          <div class="chip-row" aria-label="热门搜索词">
+            <span class="chip-prefix">热门直达</span>
             {#each hotQueries as item (item.keyword)}
               <button class="hot-chip" onclick={() => onquicksearch(item.keyword, item.kind)}>
                 <em>{item.tag}</em>
@@ -77,21 +81,32 @@
               </button>
             {/each}
           </div>
-        </div>
-      {/if}
+        {/if}
+      </div>
 
       {#if onnavigate}
-        <div class="quick-block">
-          <span class="block-label">进入内容展厅</span>
+        <div class="portal-block">
+          <div class="portal-head">
+            <span class="block-label">内容展厅</span>
+            <small>四个独立世界，一键沉浸进入</small>
+          </div>
           <div class="space-grid">
             {#each spaces as space (space.view)}
               <button class="space-card" style={`--space-accent:${space.accent}`} onclick={() => onnavigate(space.view)}>
-                <span class="space-icon"><Icon name={space.icon} size={22} /></span>
-                <span class="space-copy">
-                  <strong>{space.title}</strong>
-                  <small>{space.desc}</small>
+                <img class="space-art" src={space.art} alt="" aria-hidden="true" />
+                <span class="space-scrim" aria-hidden="true"></span>
+                <span class="space-kanji" aria-hidden="true">{space.kanji}</span>
+                <span class="space-top">
+                  <span class="space-icon"><Icon name={space.icon} size={20} /></span>
+                  <span class="space-kicker">{space.kicker}</span>
                 </span>
-                <Icon name="arrowRight" size={16} />
+                <span class="space-bottom">
+                  <span class="space-copy">
+                    <strong>{space.title}</strong>
+                    <small>{space.desc}</small>
+                  </span>
+                  <span class="space-go"><Icon name="arrowRight" size={17} /></span>
+                </span>
               </button>
             {/each}
           </div>
@@ -157,10 +172,12 @@
     overflow: auto;
   }
   .hub {
+    flex: 1;
+    min-height: 0;
     display: flex;
     flex-direction: column;
-    gap: 18px;
-    padding-bottom: 12px;
+    gap: 16px;
+    padding-bottom: 6px;
   }
   .status, p, small {
     color: rgba(244, 239, 230, 0.58);
@@ -170,102 +187,109 @@
 
   .empty {
     display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 20px 24px;
+    box-sizing: border-box;
+    border: 1px solid rgba(216, 191, 140, 0.2);
+    border-radius: 16px;
+    background:
+      radial-gradient(circle at 12% 16%, rgba(216, 191, 140, 0.14), transparent 44%),
+      rgba(16, 18, 25, 0.86);
+    backdrop-filter: blur(18px);
+    color: #f4efe6;
+  }
+  .empty-top {
+    display: flex;
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: 18px;
-    padding: 24px 28px;
-    box-sizing: border-box;
-    border: 1px solid rgba(216, 191, 140, 0.18);
-    border-radius: 16px;
-    background:
-      radial-gradient(circle at 12% 18%, rgba(216, 191, 140, 0.12), transparent 46%),
-      linear-gradient(135deg, #12141a 0%, #171922 100%);
-    color: #f4efe6;
+    gap: 16px;
   }
   .empty.compact-empty {
     margin: auto;
-    flex-direction: column;
+    align-items: center;
     text-align: center;
     max-width: 560px;
   }
   .empty-mark {
-    width: 60px;
-    height: 60px;
+    width: 54px;
+    height: 54px;
     flex: none;
     display: grid;
     place-items: center;
-    border: 1px solid rgba(216, 191, 140, 0.34);
-    border-radius: 14px;
-    background: rgba(216, 191, 140, 0.1);
-    color: #e6cfa1;
+    border: 1px solid rgba(216, 191, 140, 0.36);
+    border-radius: 13px;
+    background: rgba(216, 191, 140, 0.12);
+    color: #f0dbb0;
   }
   .empty-copy {
     flex: 1;
     min-width: 220px;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 3px;
   }
   .empty h2 {
     margin: 0;
-    font-size: clamp(20px, 1.8vw, 28px);
-    color: #f7f3eb;
+    font-family: "Shippori Mincho", "Noto Serif SC", Georgia, serif;
+    font-size: clamp(20px, 1.8vw, 26px);
+    color: #faf6ee;
   }
-  .empty p { max-height: none; }
+  .empty p { max-height: none; font-size: 13px; }
   .search-cta {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    min-height: 48px;
-    padding: 10px 22px;
-    border: 1px solid #f5ebd5;
+    min-height: 46px;
+    padding: 9px 22px;
+    border: 1px solid #faf1de;
     border-radius: 10px;
-    background: linear-gradient(135deg, #efe2c6 0%, #d5b880 100%);
+    background: linear-gradient(135deg, #f3e6cb 0%, #d4b57a 100%);
     color: #14110b;
     font: inherit;
-    font-weight: 700;
+    font-weight: 720;
     cursor: pointer;
+    box-shadow: 0 8px 24px rgba(216, 191, 140, 0.24);
   }
-  .search-cta:hover { background: linear-gradient(135deg, #f7edd7 0%, #e0c590 100%); }
+  .search-cta:hover { background: linear-gradient(135deg, #faf1dd 0%, #e1c58d 100%); }
   .search-cta:focus-visible { outline: 2px solid #e6cfa1; outline-offset: 3px; }
 
-  .quick-block {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-  .block-label {
-    font-size: 12px;
-    font-weight: 700;
-    letter-spacing: 0.14em;
-    color: rgba(216, 191, 140, 0.78);
-  }
   .chip-row {
     display: flex;
+    align-items: center;
     flex-wrap: wrap;
-    gap: 10px;
+    gap: 8px;
+    padding-top: 12px;
+    border-top: 1px solid rgba(244, 239, 230, 0.08);
+  }
+  .chip-prefix {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    color: rgba(216, 191, 140, 0.72);
+    margin-right: 4px;
   }
   .hot-chip {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
-    min-height: 44px;
-    padding: 6px 14px;
+    gap: 7px;
+    min-height: 36px;
+    padding: 4px 12px;
     border: 1px solid rgba(244, 239, 230, 0.12);
     border-radius: 999px;
-    background: rgba(20, 22, 28, 0.9);
+    background: rgba(255, 255, 255, 0.04);
     color: #f4efe6;
     font: inherit;
-    font-size: var(--hh-aux, 14px);
+    font-size: 13px;
     cursor: pointer;
     transition: border-color 150ms ease, background 150ms ease;
   }
   .hot-chip em {
     font-style: normal;
-    font-size: 11px;
+    font-size: 10px;
     font-weight: 700;
-    padding: 2px 7px;
+    padding: 2px 6px;
     border-radius: 999px;
     background: rgba(216, 191, 140, 0.14);
     color: #e6cfa1;
@@ -273,63 +297,168 @@
   .hot-chip:hover,
   .hot-chip:focus-visible {
     border-color: #d8bf8c;
-    background: rgba(216, 191, 140, 0.12);
+    background: rgba(216, 191, 140, 0.14);
   }
 
-  .space-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .portal-block {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .portal-head {
+    display: flex;
+    align-items: baseline;
     gap: 12px;
   }
-  .space-card {
-    display: flex;
-    align-items: center;
+  .block-label {
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    color: #e6cfa1;
+  }
+  .portal-head small { font-size: 12px; color: rgba(244, 239, 230, 0.46); }
+
+  .space-grid {
+    flex: 1;
+    min-height: 220px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 14px;
-    min-height: 82px;
-    padding: 14px 18px;
-    border: 1px solid rgba(244, 239, 230, 0.1);
-    border-radius: 14px;
-    background: rgba(18, 20, 26, 0.9);
-    color: #f4efe6;
+  }
+  .space-card {
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-height: 210px;
+    padding: 18px;
+    overflow: hidden;
+    border: 1px solid rgba(244, 239, 230, 0.12);
+    border-radius: 16px;
+    background: #101218;
+    color: #faf6ee;
     text-align: left;
     font: inherit;
     cursor: pointer;
-    transition: border-color 160ms ease, transform 160ms ease, background 160ms ease;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
+    transition: border-color 180ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 200ms ease;
+  }
+  .space-card::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 46%;
+    height: 3px;
+    background: linear-gradient(90deg, var(--space-accent), transparent);
+    z-index: 2;
+  }
+  .space-art {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0.44;
+    transform: scale(1.02);
+    transition: transform 360ms ease, opacity 240ms ease;
+    z-index: -2;
+  }
+  .space-scrim {
+    position: absolute;
+    inset: 0;
+    background:
+      linear-gradient(180deg, rgba(10, 11, 16, 0.35) 0%, rgba(10, 11, 16, 0.72) 55%, rgba(8, 9, 13, 0.96) 100%),
+      radial-gradient(circle at 18% 12%, color-mix(in srgb, var(--space-accent) 26%, transparent), transparent 56%);
+    z-index: -1;
+  }
+  .space-kanji {
+    position: absolute;
+    right: 10px;
+    top: 8px;
+    font-family: "Shippori Mincho", "Noto Serif SC", Georgia, serif;
+    font-size: clamp(72px, 7vw, 116px);
+    line-height: 0.9;
+    font-weight: 700;
+    color: color-mix(in srgb, var(--space-accent) 16%, transparent);
+    pointer-events: none;
+    z-index: 0;
   }
   .space-card:hover,
   .space-card:focus-visible {
-    border-color: var(--space-accent, #d8bf8c);
-    background: rgba(26, 28, 36, 0.95);
-    transform: translateY(-1px);
+    border-color: var(--space-accent);
+    transform: translateY(-4px);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--space-accent) 30%, transparent), 0 22px 46px rgba(0, 0, 0, 0.6);
+  }
+  .space-card:hover .space-art,
+  .space-card:focus-visible .space-art {
+    transform: scale(1.08);
+    opacity: 0.62;
+  }
+  .space-top {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 10px;
   }
   .space-icon {
-    width: 44px;
-    height: 44px;
-    flex: none;
+    width: 38px;
+    height: 38px;
     display: grid;
     place-items: center;
-    border-radius: 11px;
-    border: 1px solid color-mix(in srgb, var(--space-accent, #d8bf8c) 38%, transparent);
-    background: color-mix(in srgb, var(--space-accent, #d8bf8c) 12%, transparent);
-    color: var(--space-accent, #d8bf8c);
+    border-radius: 10px;
+    border: 1px solid color-mix(in srgb, var(--space-accent) 44%, transparent);
+    background: rgba(10, 11, 16, 0.68);
+    color: var(--space-accent);
+    backdrop-filter: blur(8px);
+  }
+  .space-kicker {
+    font-family: var(--font-mono, monospace);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.2em;
+    color: var(--space-accent);
+  }
+  .space-bottom {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 10px;
   }
   .space-copy {
     flex: 1;
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 4px;
   }
   .space-copy strong {
-    font-size: 16px;
-    color: #f7f3eb;
+    font-family: "Shippori Mincho", "Noto Serif SC", Georgia, serif;
+    font-size: 20px;
+    font-weight: 660;
+    color: #faf6ee;
   }
   .space-copy small {
     font-size: 12px;
-    color: rgba(244, 239, 230, 0.56);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    color: rgba(244, 239, 230, 0.68);
+    line-height: 1.4;
+    white-space: normal;
+  }
+  .space-go {
+    width: 32px;
+    height: 32px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--space-accent);
   }
 
   .result {
@@ -342,19 +471,13 @@
     text-align: left;
     border: 1px solid rgba(244, 239, 230, 0.11);
     border-radius: 12px;
-    background: #14161c;
+    background: rgba(18, 20, 27, 0.9);
     color: #f4efe6;
     cursor: pointer;
     font: inherit;
   }
-  .result:hover {
-    background: #1d2028;
-    border-color: rgba(216, 191, 140, 0.42);
-  }
-  .result:focus-visible {
-    outline: 2px solid #e6cfa1;
-    outline-offset: 2px;
-  }
+  .result:hover { background: #1d2028; border-color: rgba(216, 191, 140, 0.42); }
+  .result:focus-visible { outline: 2px solid #e6cfa1; outline-offset: 2px; }
   .result > span:nth-child(2) { flex: 1; min-width: 0; }
   strong, small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .type {
@@ -366,13 +489,19 @@
     color: #e6cfa1;
   }
 
+  @media (max-width: 1020px) {
+    .space-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .space-card { min-height: 140px; }
+  }
   @media (max-width: 720px) {
+    .empty { padding: 14px 16px; }
     .space-grid { grid-template-columns: 1fr; }
-    .empty { padding: 16px; }
+    .space-card { min-height: 110px; }
   }
   @media (max-height: 550px) {
-    .empty { padding: 14px 16px; gap: 10px; }
-    .empty-mark { width: 44px; height: 44px; border-radius: 10px; }
-    .empty h2 { font-size: 19px; }
+    .empty { padding: 12px 14px; gap: 8px; }
+    .chip-row { display: none; }
+    .space-card { min-height: 112px; padding: 12px; }
+    .space-kanji { font-size: 56px; }
   }
 </style>

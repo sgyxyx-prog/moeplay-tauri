@@ -905,6 +905,24 @@
             </span>
           </button>
         {/each}
+        <button
+          type="button"
+          class="tool-cell"
+          data-tool-item
+          aria-label="进入 Windows 掌机模式"
+          onclick={() => {
+            closeToolsDrawer();
+            uiStore.setBigPicture(false);
+            displayProfile.update({ mode: "handheld" });
+            navigateTo("home", { focus: "none" });
+          }}
+        >
+          <span class="tool-icon tool-icon--content"><Icon name="gamepad" size={20} /></span>
+          <span class="tool-copy">
+            <span class="tool-label">掌机模式</span>
+            <small class="tool-sub">全屏手柄主机界面</small>
+          </span>
+        </button>
       </div>
     </Drawer>
       {#if workspaceFocusAvailable}

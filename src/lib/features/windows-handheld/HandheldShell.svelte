@@ -27,6 +27,8 @@
   import { loadAdaptiveChromaPalette } from "../media-workspace/chroma/imagePalette";
   import Icon from "../../components/Icon.svelte";
   import WorkFallback from "./WorkFallback.svelte";
+  import homeAmbientArt from "../../assets/handheld/home-ambient.webp";
+  import heroAmbientArt from "../../assets/themes/borderless-lumen/wallpaper-1-v245.webp";
 
   let { children, taskActiveCount = 0, taskFailedCount = 0 }: { children: Snippet; taskActiveCount?: number; taskFailedCount?: number } = $props();
   const tabs: { id: HandheldTab; label: string }[] = [{ id: "continue", label: "继续" }, { id: "library", label: "藏馆" }, { id: "discover", label: "发现" }, { id: "mine", label: "我的" }];
@@ -56,6 +58,10 @@
   const clockLabel = $derived(now.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false }));
   const totalFavorites = $derived(handheldContentStore.library.filter(item => item.favorite).length);
   const totalGamesCount = $derived(handheldContentStore.library.filter(item => item.kind === "game").length);
+  const totalPlayHours = $derived.by(() => {
+    const secs = handheldContentStore.library.reduce((sum, item) => sum + (item.metadata?.totalSeconds ?? 0), 0);
+    return Math.round((secs / 3600) * 10) / 10;
+  });
   const tab = $derived(handheldSession.tab);
   const snapshot = $derived(handheldSession.current);
   const browse = $derived(uiStore.currentView === "home");
@@ -73,13 +79,22 @@
     return [...items].sort(snapshot.sort === "title" ? (a, b) => a.title.localeCompare(b.title, "zh-CN") : (a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
   });
   const visibleColumns = $derived(rows.length === 1 ? 1 : Math.min(galleryColumns, rows.length));
-  const visibleRowHeight = $derived(rows.length <= 4 ? Math.max(250, Math.min(650, Math.round(size.height * .58)))
-    : galleryRowHeight);
+  const visibleRowHeight = $derived(rows.length <= 4 ? Math.max(360, Math.min(540, Math.round(size.height * .48)))
+    : Math.max(296, galleryRowHeight));
   const selected = $derived(rows.find(item => item.id === snapshot.selectedId) ?? rows[0] ?? null);
   const featured = $derived(panelItem ? handheldContentStore.library.find(item => item.id === panelItem?.id) ?? panelItem : tab === "library" && snapshot.libraryView === "albums" ? albumFocusedItem : selected);
   const accentSource = $derived(tab === "library" && snapshot.libraryView === "albums" && snapshot.albumId
     ? catalogStore.albums.find(album => album.id === snapshot.albumId)?.cover
     : featured?.hero?.src ?? featured?.cover?.src);
+  const shellBackdropSrc = $derived(
+    featured?.hero?.src && !failedImages.includes(featured.hero.src)
+      ? featured.hero.src
+      : featured?.cover?.src && !failedImages.includes(featured.cover.src)
+        ? featured.cover.src
+        : tab === "mine"
+          ? homeAmbientArt
+          : heroAmbientArt,
+  );
   $effect(() => {
     const source = accentSource;
     let current = true;
@@ -253,6 +268,11 @@
 </script>
 
 <div bind:this={root} class="handheld-shell" class:compact={metrics.compact} class:light={displayProfile.profile.lightEffects} data-testid="windows-handheld-shell" style={`--hh-body:${metrics.body}px;--hh-aux:${metrics.auxiliary}px;--hh-target:${metrics.target}px;--hh-gap:${metrics.gap}px;--hh-keyboard:${inset}px;--hh-accent:${accentColor}`}>
+  {#if !displayProfile.profile.lightEffects}
+    <div class="shell-ambient" aria-hidden="true">
+      <img src={shellBackdropSrc} alt="" />
+    </div>
+  {/if}
   <header class="header">
     <span class="brand">萌游<span>HANDHELD</span></span>
     <nav aria-label="掌机主栏目">
@@ -270,21 +290,28 @@
       <div class="inner-heading"><button onclick={back}>← 返回{tabs.find(t => t.id === tab)?.label}</button><span>{getViewLabel(uiStore.currentView)}</span><button onpointerdown={e => e.preventDefault()} onclick={keyboard}>打开键盘</button></div>
       <div class="route-content">{@render children()}</div>
     {:else if tab === "mine"}
-      <div class="section-heading"><div><h1>我的</h1></div><span>内容、同步与系统偏好</span></div>
-      <div class="mine-summary">
-        <div class="mine-stat"><strong>{handheldContentStore.library.length}</strong><span>馆藏总数</span></div>
-        <div class="mine-stat"><strong>{totalGamesCount}</strong><span>游戏库</span></div>
-        <div class="mine-stat"><strong>{totalFavorites}</strong><span>已收藏</span></div>
+      <div class="mine-hero">
+        <img class="mine-hero-art" src={homeAmbientArt} alt="" aria-hidden="true" />
+        <div class="mine-hero-copy">
+          <span class="mine-kicker">CONSOLE CONTROL CENTER</span>
+          <h1>我的</h1>
+          <div class="mine-stats-row">
+            <div class="mine-stat"><strong>{handheldContentStore.library.length}</strong><span>馆藏总数</span></div>
+            <div class="mine-stat"><strong>{totalGamesCount}</strong><span>游戏库</span></div>
+            <div class="mine-stat"><strong>{totalFavorites}</strong><span>已收藏</span></div>
+            <div class="mine-stat"><strong>{totalPlayHours}h</strong><span>总游玩</span></div>
+          </div>
+        </div>
         <div class="mine-quick-actions">
           <button class="mine-pill" onclick={triggerUpdateCheck}><Icon name="download" size={16} />检查更新</button>
           <button class="mine-pill accent" onclick={exitToDesktop}><Icon name="monitor" size={16} />切回桌面</button>
         </div>
       </div>
       <div class="tools">
-        <button class="tool-tile" onclick={() => { switchTab("library"); handheldSession.patch({ filter: "all", kind: "all" }); }}><span class="tool-icon"><Icon name="clock" size={24} /></span><span class="tool-copy"><strong>完整历史与内容库</strong><small>按最近使用排序</small></span><Icon name="arrowRight" size={18} /></button>
-        <button class="tool-tile" onclick={() => { switchTab("library"); handheldSession.patch({ filter: "favorites", kind: "all" }); }}><span class="tool-icon"><Icon name="heart" size={24} /></span><span class="tool-copy"><strong>收藏</strong><small>已收藏的游戏与媒体</small></span><Icon name="arrowRight" size={18} /></button>
-        <button class="tool-tile" onclick={() => void gameStore.importGame()}><span class="tool-icon"><Icon name="plus" size={24} /></span><span class="tool-copy"><strong>导入本地游戏</strong><small>选择本机可执行文件</small></span><Icon name="arrowRight" size={18} /></button>
-        {#each [{view:"steam-import",label:"平台导入",sub:"Steam 游戏库",icon:"steam"},{view:"tasks",label:"任务",sub:`${taskActiveCount} 项进行中 · ${taskFailedCount} 项失败`,icon:"download"},{view:"sources",label:"来源",sub:"搜索、解析与可用状态",icon:"layers"},{view:"downloads",label:"离线与下载",sub:"本机下载任务",icon:"folder"},{view:"backup",label:"游戏存档备份",sub:"现有存档备份与恢复",icon:"save"},{view:"settings",label:"设置与同步",sub:"WebDAV、显示与手柄",icon:"settings"}] as tool}<button class="tool-tile" onclick={() => navigateTo(tool.view)}><span class="tool-icon"><Icon name={tool.icon} size={24} /></span><span class="tool-copy"><strong>{tool.label}</strong><small>{tool.sub}</small></span><Icon name="arrowRight" size={18} /></button>{/each}
+        <button class="tool-tile" style="--tile-accent:#e6cfa1" onclick={() => { switchTab("library"); handheldSession.patch({ filter: "all", kind: "all" }); }}><span class="tool-icon"><Icon name="clock" size={23} /></span><span class="tool-copy"><strong>完整历史与内容库</strong><small>按最近使用排序</small></span><Icon name="arrowRight" size={17} /></button>
+        <button class="tool-tile" style="--tile-accent:#ff9eb5" onclick={() => { switchTab("library"); handheldSession.patch({ filter: "favorites", kind: "all" }); }}><span class="tool-icon"><Icon name="heart" size={23} /></span><span class="tool-copy"><strong>收藏</strong><small>已收藏的游戏与媒体</small></span><Icon name="arrowRight" size={17} /></button>
+        <button class="tool-tile" style="--tile-accent:#7ee3cc" onclick={() => void gameStore.importGame()}><span class="tool-icon"><Icon name="plus" size={23} /></span><span class="tool-copy"><strong>导入本地游戏</strong><small>选择本机可执行文件</small></span><Icon name="arrowRight" size={17} /></button>
+        {#each [{view:"steam-import",label:"平台导入",sub:"Steam 游戏库",icon:"steam",accent:"#8cb8ff"},{view:"tasks",label:"任务",sub:`${taskActiveCount} 项进行中 · ${taskFailedCount} 项失败`,icon:"download",accent:"#cab0ff"},{view:"sources",label:"来源",sub:"搜索、解析与可用状态",icon:"layers",accent:"#7ee3cc"},{view:"downloads",label:"离线与下载",sub:"本机下载任务",icon:"folder",accent:"#8cb8ff"},{view:"backup",label:"游戏存档备份",sub:"现有存档备份与恢复",icon:"save",accent:"#f2ca7e"},{view:"settings",label:"设置与同步",sub:"WebDAV、显示与手柄",icon:"settings",accent:"#e6cfa1"}] as tool}<button class="tool-tile" style={`--tile-accent:${tool.accent}`} onclick={() => navigateTo(tool.view)}><span class="tool-icon"><Icon name={tool.icon} size={23} /></span><span class="tool-copy"><strong>{tool.label}</strong><small>{tool.sub}</small></span><Icon name="arrowRight" size={17} /></button>{/each}
       </div>
     {:else if tab === "continue"}
       <EditorialContinue items={rows} fallbackItems={handheldContentStore.library.slice(0, 8)} {selected} availableWidth={size.width} recentOffset={snapshot.recentScrollOffset} onrecentScroll={offset => handheldSession.patch({ recentScrollOffset: offset })} onselect={select} onopen={item => void handheldContentStore.activate(item)} onmore={() => showPanel("wheel")} onalbum={openAlbum} onlibrary={() => switchTab("library")} onsearch={() => showPanel("search")} onimport={() => void gameStore.importGame()} />
@@ -292,8 +319,15 @@
       {#if !snapshot.albumId}<div class="library-switch"><button onclick={() => handheldSession.patch({ libraryView: "all" })}>全部作品</button><button class="active">我的专题</button></div>{/if}
       <AlbumView items={handheldContentStore.library} activeAlbumId={snapshot.albumId} activeMemberId={snapshot.albumMemberId} compact={size.height < 560} onalbum={id => { albumFocusedItem = null; handheldSession.patch({ albumId: id, albumMemberId: null }); }} onmember={id => handheldSession.patch({ albumMemberId: id })} onselect={item => { albumFocusedItem = item; if (item) select(item); }} onopen={item => void handheldContentStore.activate(item)} onsearch={searchFor} />
     {:else}
-      <div class="section-heading" class:short-heading={size.height < 560}><div><h1>{tab === "library" ? "全部作品" : "发现"}</h1></div><span>{tab === "discover" ? snapshot.query || "按名称搜索作品" : `${rows.length} 项内容`}</span></div>
-      {#if tab === "library"}<div class="library-switch"><button class="active">全部作品</button><button onclick={() => handheldSession.patch({ libraryView: "albums" })}>我的专题 · {catalogStore.albums.length}</button></div>{/if}
+      <div class="section-heading" class:short-heading={size.height < 560}>
+        <div class="heading-left">
+          <h1>{tab === "library" ? "全部作品" : "发现"}</h1>
+          {#if tab === "library"}
+            <div class="library-switch"><button class="active">全部作品</button><button onclick={() => handheldSession.patch({ libraryView: "albums" })}>我的专题 · {catalogStore.albums.length}</button></div>
+          {/if}
+        </div>
+        <span>{tab === "discover" ? snapshot.query || "按名称搜索作品" : `${rows.length} 项内容`}</span>
+      </div>
       <div class="filters">
         <div class="kind-tabs" aria-label="内容分类">{#each kinds as kind}<button class:active={snapshot.kind === kind.id} aria-pressed={snapshot.kind === kind.id} onclick={() => handheldSession.patch({ kind: kind.id, scrollOffset: 0 })}>{kind.label}</button>{/each}</div>
         {#if tab !== "discover"}<label><span class="sr-only">筛选</span><select aria-label="内容筛选" value={snapshot.filter} onchange={e => handheldSession.patch({ filter: e.currentTarget.value as typeof snapshot.filter })}><option value="all">所有内容</option><option value="favorites">收藏</option><option value="local">本机可用</option></select></label><label><span class="sr-only">排序</span><select aria-label="内容排序" value={snapshot.sort} onchange={e => handheldSession.patch({ sort: e.currentTarget.value as typeof snapshot.sort })}><option value="recent">最近使用</option><option value="title">名称排序</option></select></label>{:else}<button onclick={() => showPanel("search")}>搜索</button>{/if}
@@ -306,14 +340,42 @@
             {#snippet children(item)}
               <div class="gallery-card" class:selected={selected?.id === item.id}>
                 <button class="content-row" class:selected={selected?.id === item.id} data-focus-key={item.id} aria-label={item.title + "，" + item.progressLabel} onclick={() => select(item)} ondblclick={() => void handheldContentStore.activate(item)} onfocus={() => select(item)}>
-                  <span class="gallery-art">{#if item.cover?.src && !failedImages.includes(item.cover.src)}<img src={item.cover.src} alt="" loading="lazy" decoding="async" onerror={() => imageFailed(item.cover!.src)} />{:else}<WorkFallback title={item.title} kind={item.kind} />{/if}</span>
+                  <span class="gallery-art">
+                    {#if item.cover?.src && !failedImages.includes(item.cover.src)}<img src={item.cover.src} alt="" loading="lazy" decoding="async" onerror={() => imageFailed(item.cover!.src)} />{:else}<WorkFallback title={item.title} kind={item.kind} />{/if}
+                    {#if item.favorite}<span class="card-fav-badge" aria-hidden="true"><Icon name="heartFill" size={12} /></span>{/if}
+                  </span>
                   <span class="row-copy"><small>{labels[item.kind]}{item.favorite ? " · 已收藏" : ""}</small><strong>{item.title}</strong><span>{item.progressLabel}</span></span>
                 </button>
-                {#if selected?.id === item.id}<button class="card-action" disabled={!item.actions.some(action => (action.id === "open" || action.id === "launch") && action.enabled)} onclick={() => void handheldContentStore.activate(item)}><Icon name="play" size={16} />{item.primaryLabel}</button>{/if}
+                {#if selected?.id === item.id}<button class="card-action" disabled={!item.actions.some(action => (action.id === "open" || action.id === "launch") && action.enabled)} onclick={() => void handheldContentStore.activate(item)}><Icon name="play" size={15} />{item.primaryLabel}</button>{/if}
               </div>
             {/snippet}
           </VirtualList></div>
         </div>
+        {#if selected && rows.length > 1 && size.height >= 640}
+          <section class="library-spotlight" aria-label="当前选中作品概览">
+            <div class="spotlight-copy">
+              <div class="spotlight-meta">
+                <span class="spotlight-kind">{labels[selected.kind]}</span>
+                {#if selected.favorite}<span class="spotlight-fav"><Icon name="heartFill" size={11} /> 已收藏</span>{/if}
+                {#if selected.metadata?.developer}<span>{selected.metadata.developer}</span>{/if}
+                {#if selected.metadata?.releaseYear}<span>{selected.metadata.releaseYear}</span>{/if}
+                {#if selected.metadata?.rating && selected.metadata.rating > 0}<span class="spotlight-score">★ {selected.metadata.rating.toFixed(1)}</span>{/if}
+                <span>{selected.progressLabel}</span>
+              </div>
+              <div class="spotlight-title-row">
+                <h3>{selected.title}</h3>
+                {#if selected.metadata?.tags?.length}
+                  <div class="spotlight-tags">{#each selected.metadata.tags.slice(0, 4) as tag (tag)}<span>{tag}</span>{/each}</div>
+                {/if}
+              </div>
+            </div>
+            <div class="spotlight-actions">
+              <button class="primary" disabled={!selected.actions.some(action => (action.id === "open" || action.id === "launch") && action.enabled)} onclick={() => void handheldContentStore.activate(selected)}><Icon name={selected.kind === "game" ? "gamepad" : "play"} size={17} />{selected.primaryLabel}</button>
+              <button onclick={() => void handheldContentStore.openDetails(selected)}><Icon name="book" size={16} />详情</button>
+              <button onclick={() => showPanel("wheel")}><Icon name="grid" size={16} />操作</button>
+            </div>
+          </section>
+        {/if}
       {:else}
         <div class="empty"><span class="empty-symbol" aria-hidden="true">◈</span><h2>这里还没有内容</h2><p>{snapshot.filter === "local" ? "仅展示已确认在本机可用的内容。" : "游玩、观看或阅读后，可以从这里接着继续。"}</p><div><button class="primary" onclick={() => switchTab("library")}>打开藏馆</button><button onclick={() => void gameStore.importGame()}>导入游戏</button><button onclick={() => showPanel("search")}>搜索内容</button></div></div>
       {/if}
@@ -722,60 +784,238 @@
     background: linear-gradient(135deg, #f7edd7 0%, #e0c590 100%);
   }
 
-  .mine-summary {
+  /* Living full-bleed cinema ambient backdrop behind the entire shell */
+  .shell-ambient {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    overflow: hidden;
+  }
+  .shell-ambient img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform: scale(1.12);
+    filter: blur(52px) saturate(1.25) brightness(0.32);
+    opacity: 0.72;
+    transition: opacity 420ms ease;
+  }
+  .shell-ambient::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(ellipse 75% 55% at 65% 18%, color-mix(in srgb, var(--hh-accent, #d8bf8c) 18%, transparent), transparent 64%),
+      linear-gradient(180deg, rgba(8, 9, 13, 0.72) 0%, rgba(8, 9, 13, 0.84) 55%, rgba(7, 8, 12, 0.96) 100%);
+  }
+  .header, .body, .hints { position: relative; z-index: 1; }
+  .heading-left { display: flex; align-items: center; gap: 16px; min-width: 0; flex-wrap: wrap; }
+  .card-fav-badge {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    width: 24px;
+    height: 24px;
+    display: grid;
+    place-items: center;
+    border-radius: 999px;
+    background: rgba(10, 11, 16, 0.72);
+    color: #ff9eb5;
+    backdrop-filter: blur(8px);
+    z-index: 2;
+  }
+
+  /* Live Selected-Work Cinema Inspector Dock in Library */
+  .library-spotlight {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    padding: 14px 20px;
+    border: 1px solid rgba(216, 191, 140, 0.22);
+    border-radius: 15px;
+    background:
+      radial-gradient(circle at 8% 50%, rgba(216, 191, 140, 0.14), transparent 44%),
+      rgba(14, 16, 22, 0.88);
+    backdrop-filter: blur(20px);
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.46);
+  }
+  .spotlight-copy {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .spotlight-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: 12px;
+    color: rgba(244, 239, 230, 0.62);
+  }
+  .spotlight-kind {
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: rgba(216, 191, 140, 0.16);
+    border: 1px solid rgba(216, 191, 140, 0.34);
+    color: #f0dbb0;
+    font-weight: 700;
+    font-size: 11px;
+  }
+  .spotlight-fav {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: #ff9eb5;
+    font-weight: 600;
+  }
+  .spotlight-score {
+    color: #f2ca7e;
+    font-family: var(--font-mono, monospace);
+    font-weight: 700;
+  }
+  .spotlight-title-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+  }
+  .spotlight-title-row h3 {
+    margin: 0;
+    font-family: "Shippori Mincho", "Noto Serif SC", Georgia, serif;
+    font-size: clamp(19px, 1.6vw, 24px);
+    font-weight: 640;
+    color: #faf6ee;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .spotlight-tags {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .spotlight-tags span {
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    font-size: 11px;
+    color: rgba(244, 239, 230, 0.72);
+  }
+  .spotlight-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .spotlight-actions button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 42px;
+    padding: 8px 16px;
+    font-size: 13px;
+    font-weight: 660;
+  }
+
+  /* Illustrated Console Profile Header in Mine */
+  .mine-hero {
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
+    padding: 20px 24px;
+    overflow: hidden;
+    border: 1px solid rgba(216, 191, 140, 0.22);
+    border-radius: 16px;
+    background: linear-gradient(130deg, rgba(16, 18, 25, 0.94), rgba(24, 21, 18, 0.88));
+    flex-shrink: 0;
+  }
+  .mine-hero-art {
+    position: absolute;
+    right: 0;
+    top: 0;
+    width: 55%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0.24;
+    mask-image: linear-gradient(90deg, transparent 0%, #000 72%);
+    -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 72%);
+    z-index: -1;
+  }
+  .mine-hero-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .mine-kicker {
+    font-family: var(--font-mono, monospace);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.22em;
+    color: #d8bf8c;
+  }
+  .mine-hero h1 {
+    font-family: "Shippori Mincho", "Noto Serif SC", Georgia, serif;
+    font-size: clamp(24px, 2.2vw, 34px);
+    line-height: 1.05;
+    color: #faf6ee;
+  }
+  .mine-stats-row {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 16px;
-    padding: 14px 18px;
-    border: 1px solid rgba(216, 191, 140, 0.16);
-    border-radius: 14px;
-    background:
-      radial-gradient(circle at 8% 50%, rgba(216, 191, 140, 0.1), transparent 45%),
-      rgba(16, 18, 24, 0.9);
-    flex-shrink: 0;
+    margin-top: 2px;
   }
   .mine-stat {
     display: flex;
     align-items: baseline;
-    gap: 7px;
+    gap: 6px;
     padding-right: 16px;
-    border-right: 1px solid rgba(244, 239, 230, 0.1);
+    border-right: 1px solid rgba(244, 239, 230, 0.12);
   }
+  .mine-stat:last-child { border-right: 0; padding-right: 0; }
   .mine-stat strong {
     font-family: var(--font-mono, monospace);
-    font-size: 22px;
+    font-size: 20px;
     font-weight: 700;
-    color: #f7f3eb;
+    color: #faf6ee;
   }
-  .mine-stat span {
-    font-size: 12px;
-    color: rgba(244, 239, 230, 0.52);
-  }
+  .mine-stat span { font-size: 12px; color: rgba(244, 239, 230, 0.56); }
   .mine-quick-actions {
-    margin-left: auto;
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
     flex-wrap: wrap;
   }
   .handheld-shell .mine-pill {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    min-height: 40px;
-    padding: 6px 14px;
-    border-radius: 999px;
+    gap: 7px;
+    min-height: 42px;
+    padding: 8px 16px;
+    border-radius: 10px;
     font-size: 13px;
-    font-weight: 620;
-    background: rgba(255, 255, 255, 0.05);
-    border-color: rgba(244, 239, 230, 0.14);
+    font-weight: 660;
+    background: rgba(255, 255, 255, 0.06);
+    border-color: rgba(244, 239, 230, 0.16);
     color: #f4efe6;
+    backdrop-filter: blur(10px);
   }
   .handheld-shell .mine-pill.accent {
-    background: rgba(216, 191, 140, 0.16);
-    border-color: rgba(216, 191, 140, 0.44);
-    color: #f3e4c3;
+    background: linear-gradient(135deg, #f3e6cb 0%, #d4b57a 100%);
+    border-color: #faf1de;
+    color: #14110b;
   }
 
   .tools {
@@ -783,23 +1023,24 @@
     align-content: start;
   }
   .tools button {
-    background: rgba(18, 20, 26, 0.92);
-    border-color: rgba(244, 239, 230, 0.09);
+    background: rgba(16, 18, 25, 0.84);
+    border-color: rgba(244, 239, 230, 0.1);
     border-radius: 14px;
-    box-shadow: none;
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
     color: #f4efe6;
-    transition: border-color 160ms ease, background 160ms ease, transform 160ms ease;
+    backdrop-filter: blur(12px);
+    transition: border-color 160ms ease, background 160ms ease, transform 180ms ease;
   }
   .tools button:hover {
-    background: rgba(26, 29, 38, 0.96);
-    border-color: rgba(216, 191, 140, 0.42);
-    transform: translateY(-1px);
+    background: rgba(24, 27, 37, 0.94);
+    border-color: color-mix(in srgb, var(--tile-accent, #d8bf8c) 56%, transparent);
+    transform: translateY(-2px);
   }
   .tools .tool-tile {
     display: flex;
     align-items: center;
     gap: 15px;
-    min-height: 112px;
+    min-height: 108px;
     padding: 16px 18px;
     text-align: left;
   }
@@ -809,15 +1050,15 @@
     flex: none;
     display: grid;
     place-items: center;
-    border: 1px solid rgba(216, 191, 140, 0.28);
+    border: 1px solid color-mix(in srgb, var(--tile-accent, #d8bf8c) 38%, transparent);
     border-radius: 12px;
-    background: rgba(216, 191, 140, 0.09);
-    color: #e6cfa1;
+    background: color-mix(in srgb, var(--tile-accent, #d8bf8c) 12%, transparent);
+    color: var(--tile-accent, #e6cfa1);
   }
   .tool-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-  .tool-copy strong { color: #f7f3eb; font-size: 16px; line-height: 1.3; font-weight: 660; }
-  .tools small { margin: 0; color: rgba(244, 239, 230, 0.52); font-size: 13px; }
-  .tool-tile > :global(svg:last-child) { color: rgba(216, 191, 140, 0.62); }
+  .tool-copy strong { color: #faf6ee; font-size: 16px; line-height: 1.3; font-weight: 660; }
+  .tools small { margin: 0; color: rgba(244, 239, 230, 0.54); font-size: 13px; }
+  .tool-tile > :global(svg:last-child) { color: color-mix(in srgb, var(--tile-accent, #d8bf8c) 68%, transparent); }
 
   .empty {
     width: min(100%, 720px);
@@ -908,7 +1149,9 @@
     .tools .tool-tile { min-height: 92px; padding: 12px; gap: 10px; }
     .tool-icon { width: 40px; height: 40px; }
     .tool-copy strong { font-size: 15px; }
-    .mine-summary { padding: 10px 12px; gap: 10px; }
+    .mine-hero { padding: 12px 14px; gap: 10px; }
+    .library-spotlight { padding: 10px 14px; gap: 10px; }
+    .spotlight-tags { display: none; }
   }
   @media (max-height: 550px) {
     .body:not(.inner) { gap: 5px; }
@@ -916,6 +1159,6 @@
     .collection.single .row-copy { gap: 3px; }
     .collection.single .row-copy strong { font-size: 19px; }
     .collection.single .card-action { bottom: 8px; right: 9px; }
-    .mine-summary { display: none; }
+    .mine-hero { display: none; }
   }
 </style>

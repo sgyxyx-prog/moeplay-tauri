@@ -52,7 +52,7 @@
   const recentCardWidth = $derived(
     recent.length <= 4
       ? Math.max(190, Math.floor((availableWidth - 80 - (recent.length - 1) * 14) / Math.max(1, recent.length)))
-      : 236,
+      : 228,
   );
   const pinned = $derived(catalogStore.albums.filter((album) => album.pinned).slice(0, 4));
   let failedImages = $state<string[]>([]);
@@ -74,6 +74,21 @@
       && backdropSrc === effectiveSelected.hero.src,
     ),
   );
+  const metaChips = $derived.by(() => {
+    const item = effectiveSelected;
+    if (!item) return [];
+    const out: string[] = [];
+    if (item.metadata?.developer) out.push(item.metadata.developer);
+    if (item.metadata?.releaseYear) out.push(String(item.metadata.releaseYear));
+    if (item.metadata?.rating && item.metadata.rating > 0) out.push(`★ ${item.metadata.rating.toFixed(1)}`);
+    return out;
+  });
+  const displayTags = $derived((effectiveSelected?.metadata?.tags ?? []).slice(0, 3));
+  const summaryLine = $derived(
+    effectiveSelected?.description?.trim()
+      || (effectiveSelected?.subtitle && effectiveSelected.subtitle !== effectiveSelected.progressLabel ? effectiveSelected.subtitle : ""),
+  );
+
   function imageFailed(src: string) {
     if (!failedImages.includes(src)) failedImages = [...failedImages, src];
   }
@@ -111,12 +126,29 @@
         </div>
       {/if}
       <div class="stage-copy">
-        <span class="type-pill">
-          <Icon name={kindIcon[effectiveSelected.kind]} size={15} />
-          {kinds[effectiveSelected.kind]} · {usingFallback ? "精选直达" : "接着上次"}
-        </span>
+        <div class="stage-eyebrow-row">
+          <span class="type-pill">
+            <Icon name={kindIcon[effectiveSelected.kind]} size={14} />
+            {kinds[effectiveSelected.kind]} · {usingFallback ? "精选直达" : "接着上次"}
+          </span>
+          {#if effectiveSelected.favorite}
+            <span class="fav-pill"><Icon name="heartFill" size={12} /> 已收藏</span>
+          {/if}
+          {#each metaChips as chip (chip)}
+            <span class="meta-chip">{chip}</span>
+          {/each}
+        </div>
         <h1 title={effectiveSelected.title}>{effectiveSelected.title}</h1>
-        <p class="progress-label">{effectiveSelected.progressLabel}</p>
+        <p class="progress-label">
+          <span>{effectiveSelected.progressLabel}</span>
+          {#if displayTags.length}
+            <span class="tag-sep" aria-hidden="true">·</span>
+            <span class="tag-inline">{displayTags.join(" / ")}</span>
+          {/if}
+        </p>
+        {#if summaryLine}
+          <p class="stage-synopsis">{summaryLine}</p>
+        {/if}
         {#if effectiveSelected.progress !== null}
           <progress value={effectiveSelected.progress} max="1" aria-label="内容进度"></progress>
         {/if}
@@ -148,9 +180,9 @@
         <div class="section-heading">
           <div>
             <h2>{usingFallback ? "随时开玩" : "继续探索"}</h2>
-            <span>{usingFallback ? "从你的收藏库里选一部开始" : "你的故事，从这里接上"}</span>
+            <span>{usingFallback ? "切换焦点即刻预览 · 按 A 启动" : "你的故事，从这里接上"}</span>
           </div>
-          <button onclick={onlibrary}>进入藏馆 <Icon name="arrowRight" size={16} /></button>
+          <button onclick={onlibrary}>进入藏馆 <Icon name="arrowRight" size={15} /></button>
         </div>
         <div class="recent-rail">
           <VirtualList
@@ -184,6 +216,9 @@
                   {:else}
                     <WorkFallback title={item.title} kind={item.kind} />
                   {/if}
+                  {#if item.favorite}
+                    <span class="thumb-fav" aria-hidden="true"><Icon name="heartFill" size={11} /></span>
+                  {/if}
                 </span>
                 <span class="recent-meta">
                   <span class="recent-title">{item.title}</span>
@@ -202,7 +237,7 @@
         <div>
           {#each pinned as album}
             <button onclick={() => onalbum(album.id)}>
-              <Icon name="collection" size={17} />
+              <Icon name="collection" size={16} />
               <span>{album.title}</span>
               <small>{album.members.length} 部作品</small>
             </button>
@@ -235,24 +270,25 @@
     display: flex;
     flex-direction: column;
     gap: 14px;
-    padding: 0 0 12px;
+    padding: 0 0 8px;
     scrollbar-width: thin;
     scrollbar-color: rgba(216, 191, 140, 0.28) transparent;
   }
 
+  /* Seamless cinema hero stage floating on the console canvas */
   .feature-stage {
     position: relative;
     isolation: isolate;
     flex: none;
-    height: clamp(300px, 46vh, 520px);
-    min-height: 300px;
+    height: clamp(316px, 49vh, 540px);
+    min-height: 310px;
     overflow: hidden;
-    border-radius: 16px;
-    border: 1px solid rgba(244, 239, 230, 0.11);
+    border-radius: 18px;
+    border: 1px solid rgba(247, 243, 235, 0.09);
     background:
-      radial-gradient(circle at 82% 24%, color-mix(in srgb, var(--hh-accent, #d8bf8c) 26%, transparent), transparent 48%),
-      linear-gradient(125deg, #0b0c10 0%, #121319 64%, #19181f 100%);
-    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.56);
+      radial-gradient(ellipse 64% 80% at 80% 30%, color-mix(in srgb, var(--hh-accent, #d8bf8c) 24%, transparent), transparent 62%),
+      linear-gradient(120deg, rgba(10, 11, 16, 0.96) 0%, rgba(15, 16, 22, 0.88) 58%, rgba(20, 18, 24, 0.82) 100%);
+    box-shadow: 0 28px 72px rgba(0, 0, 0, 0.56);
   }
   .immersive-home.solo .feature-stage {
     height: auto;
@@ -265,16 +301,16 @@
     inset: 0;
     pointer-events: none;
     background:
-      linear-gradient(90deg, #090a0e 0%, rgba(9, 10, 14, 0.92) 26%, rgba(9, 10, 14, 0.62) 52%, rgba(9, 10, 14, 0.16) 80%),
-      linear-gradient(0deg, rgba(9, 10, 14, 0.72), transparent 46%);
+      linear-gradient(90deg, rgba(8, 9, 13, 0.98) 0%, rgba(8, 9, 13, 0.9) 30%, rgba(8, 9, 13, 0.52) 56%, rgba(8, 9, 13, 0.12) 84%),
+      linear-gradient(0deg, rgba(8, 9, 13, 0.82) 0%, transparent 48%);
   }
   .feature-stage::before {
     content: "";
     position: absolute;
     inset: auto auto 0 0;
-    width: 34%;
+    width: 38%;
     height: 2px;
-    background: linear-gradient(90deg, #d8bf8c, transparent);
+    background: linear-gradient(90deg, #e6cfa1, rgba(216, 191, 140, 0.2), transparent);
     z-index: 2;
   }
 
@@ -283,7 +319,7 @@
     right: 0;
     top: 0;
     height: 100%;
-    width: 57%;
+    width: 60%;
     object-fit: contain;
     object-position: center right;
   }
@@ -295,10 +331,10 @@
   }
   .stage-art.character {
     right: 0;
-    width: 70%;
+    width: 72%;
     object-fit: cover;
-    object-position: 75% 20%;
-    opacity: 0.72;
+    object-position: 76% 18%;
+    opacity: 0.78;
   }
 
   .stage-pattern {
@@ -306,7 +342,7 @@
     right: 5%;
     top: 10%;
     bottom: 10%;
-    width: 42%;
+    width: 40%;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -339,60 +375,104 @@
   .stage-copy {
     position: relative;
     z-index: 1;
-    width: min(58%, 680px);
+    width: min(60%, 700px);
     height: 100%;
-    padding: clamp(24px, 3.4vw, 56px);
-    padding-bottom: clamp(28px, 4.5vh, 62px);
+    padding: clamp(22px, 3vw, 48px);
+    padding-bottom: clamp(24px, 3.8vh, 48px);
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
     justify-content: flex-end;
-    gap: clamp(8px, 1.2vh, 14px);
+    gap: clamp(7px, 1.05vh, 12px);
+  }
+  .stage-eyebrow-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
   }
   .type-pill {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
-    padding: 5px 11px;
+    gap: 6px;
+    padding: 4px 11px;
     border-radius: 999px;
-    background: rgba(216, 191, 140, 0.12);
-    border: 1px solid rgba(216, 191, 140, 0.34);
-    color: #e6cfa1;
+    background: rgba(216, 191, 140, 0.14);
+    border: 1px solid rgba(216, 191, 140, 0.36);
+    color: #f0dbb0;
     font-size: 12px;
-    font-weight: 650;
-    letter-spacing: 0.1em;
+    font-weight: 660;
+    letter-spacing: 0.08em;
   }
+  .fav-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(244, 125, 155, 0.14);
+    border: 1px solid rgba(244, 125, 155, 0.34);
+    color: #ffb3c6;
+    font-size: 11px;
+    font-weight: 650;
+  }
+  .meta-chip {
+    padding: 4px 9px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    color: rgba(244, 239, 230, 0.72);
+    font-size: 11px;
+    font-family: var(--font-mono, monospace);
+  }
+
   h1, h2, p { margin: 0; }
   h1 {
     max-width: 100%;
     flex-shrink: 0;
     font-family: "Shippori Mincho", "Noto Serif SC", "Songti SC", Georgia, serif;
-    font-size: clamp(30px, 3.4vw, 58px);
-    line-height: 1.1;
+    font-size: clamp(30px, 3.3vw, 56px);
+    line-height: 1.08;
     font-weight: 600;
-    letter-spacing: -0.03em;
-    color: #f7f3eb;
+    letter-spacing: -0.025em;
+    color: #faf6ee;
     display: -webkit-box;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
     overflow: hidden;
     overflow-wrap: anywhere;
-    text-shadow: 0 4px 24px rgba(0, 0, 0, 0.65);
+    text-shadow: 0 6px 28px rgba(0, 0, 0, 0.72);
   }
   .progress-label {
     flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
     font-size: var(--hh-aux);
-    font-weight: 500;
-    color: rgba(244, 239, 230, 0.72);
+    font-weight: 560;
+    color: rgba(244, 239, 230, 0.78);
     max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .tag-sep { opacity: 0.4; }
+  .tag-inline { color: rgba(216, 191, 140, 0.84); font-size: 12px; letter-spacing: 0.04em; }
+  .stage-synopsis {
+    max-width: 48ch;
+    font-size: 13px;
+    line-height: 1.5;
+    color: rgba(244, 239, 230, 0.56);
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+    overflow: hidden;
+  }
   progress {
-    width: min(380px, 100%);
+    width: min(360px, 100%);
     height: 4px;
     accent-color: #d8bf8c;
     border-radius: 999px;
@@ -402,7 +482,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 10px;
-    margin-top: 8px;
+    margin-top: 6px;
   }
   button {
     font: inherit;
@@ -415,64 +495,59 @@
     align-items: center;
     justify-content: center;
     gap: 8px;
-    min-width: 132px;
-    border-radius: 10px;
-    padding: 10px 20px;
-    font-weight: 650;
-    transition: transform 160ms ease, background 160ms ease, border-color 160ms ease;
+    min-width: 134px;
+    border-radius: 11px;
+    padding: 10px 22px;
+    font-weight: 680;
+    transition: transform 160ms ease, background 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
   }
   .primary {
-    background: linear-gradient(135deg, #efe2c6 0%, #d5b880 100%);
-    border: 1px solid #f5ebd5;
+    background: linear-gradient(135deg, #f3e6cb 0%, #d4b57a 100%);
+    border: 1px solid #faf1de;
     color: #14110b !important;
-    box-shadow: 0 8px 24px rgba(216, 191, 140, 0.24);
+    box-shadow: 0 10px 28px rgba(216, 191, 140, 0.28);
   }
   .primary:hover:not(:disabled) {
-    background: linear-gradient(135deg, #f7edd7 0%, #e0c590 100%);
+    background: linear-gradient(135deg, #faf1dd 0%, #e1c58d 100%);
     transform: translateY(-1px);
+    box-shadow: 0 14px 34px rgba(216, 191, 140, 0.36);
   }
-  .primary:disabled {
-    opacity: 0.45;
-    box-shadow: none;
-    cursor: default;
-  }
+  .primary:disabled { opacity: 0.45; box-shadow: none; cursor: default; }
   .secondary {
-    background: rgba(18, 19, 24, 0.78);
+    background: rgba(18, 20, 27, 0.72);
     border: 1px solid rgba(244, 239, 230, 0.24);
-    color: #f4efe6;
-    backdrop-filter: blur(12px);
+    color: #f7f3eb;
+    backdrop-filter: blur(14px);
   }
   .secondary:hover {
-    background: rgba(34, 36, 44, 0.9);
-    border-color: rgba(216, 191, 140, 0.5);
+    background: rgba(34, 37, 48, 0.88);
+    border-color: rgba(216, 191, 140, 0.55);
   }
   .ghost {
-    background: transparent;
+    background: rgba(255, 255, 255, 0.04);
     border: 1px solid rgba(244, 239, 230, 0.14);
-    color: rgba(244, 239, 230, 0.8);
+    color: rgba(244, 239, 230, 0.84);
+    backdrop-filter: blur(10px);
   }
   .ghost:hover {
-    background: rgba(255, 255, 255, 0.06);
-    border-color: rgba(244, 239, 230, 0.3);
+    background: rgba(255, 255, 255, 0.09);
+    border-color: rgba(244, 239, 230, 0.34);
   }
-  button:focus-visible {
-    outline: 2px solid #e6cfa1;
-    outline-offset: 3px;
-  }
+  button:focus-visible { outline: 2px solid #e6cfa1; outline-offset: 3px; }
 
+  /* Open-air floating console shelf — no heavy nested gray wrapper box */
   .recent-section {
     flex: none;
     min-height: 0;
-    padding: 15px 18px 16px;
-    border: 1px solid rgba(244, 239, 230, 0.08);
-    border-radius: 16px;
-    background: rgba(16, 17, 22, 0.84);
+    padding: 4px 2px 0;
+    border: 0;
+    background: transparent;
   }
   .section-heading {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 12px;
+    margin-bottom: 10px;
     gap: 16px;
   }
   .section-heading > div {
@@ -482,75 +557,95 @@
     min-width: 0;
   }
   h2 {
-    font-size: clamp(18px, 1.5vw, 24px);
-    font-weight: 680;
-    letter-spacing: -0.02em;
-    color: #f4efe6;
+    font-size: clamp(17px, 1.35vw, 22px);
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    color: #f7f3eb;
   }
   .section-heading span {
-    color: rgba(244, 239, 230, 0.52);
-    font-size: var(--hh-aux);
+    color: rgba(244, 239, 230, 0.46);
+    font-size: 13px;
   }
   .section-heading button {
     display: flex;
     align-items: center;
     gap: 5px;
-    min-height: 40px;
-    padding: 0 10px;
+    min-height: 36px;
+    padding: 0 12px;
     border: 1px solid rgba(216, 191, 140, 0.24);
     border-radius: 999px;
     background: rgba(216, 191, 140, 0.08);
-    color: #e6cfa1;
-    font-size: 13px;
-    font-weight: 600;
+    color: #ecd6a7;
+    font-size: 12px;
+    font-weight: 640;
     white-space: nowrap;
   }
   .section-heading button:hover {
-    background: rgba(216, 191, 140, 0.16);
+    background: rgba(216, 191, 140, 0.18);
+    border-color: rgba(216, 191, 140, 0.48);
   }
 
   .recent-rail {
-    height: 170px;
-    min-height: 170px;
+    height: 176px;
+    min-height: 176px;
+    padding-top: 6px;
+    box-sizing: border-box;
   }
-  .recent-rail :global(.wh-virtual-list) {
-    --wh-gap: 12px;
-  }
+  .recent-rail :global(.wh-virtual-list) { --wh-gap: 14px; }
   .recent-card {
     display: flex;
     flex-direction: column;
     align-items: stretch;
     gap: 0;
     width: 100%;
-    height: 100%;
+    height: calc(100% - 6px);
     padding: 0;
     border: 1px solid rgba(244, 239, 230, 0.1);
-    border-radius: 12px;
-    background: #14161c;
+    border-radius: 13px;
+    background: rgba(18, 20, 27, 0.9);
     color: #f4efe6;
     text-align: left;
     overflow: hidden;
-    transition: border-color 180ms ease, transform 180ms ease, box-shadow 180ms ease;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.36);
+    transition: border-color 180ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 200ms ease;
   }
   .recent-card:hover {
-    border-color: rgba(216, 191, 140, 0.4);
+    border-color: rgba(216, 191, 140, 0.45);
+    transform: translateY(-2px);
   }
   .recent-card.selected {
-    border: 2px solid #d8bf8c;
-    box-shadow: 0 0 0 3px rgba(216, 191, 140, 0.18), 0 10px 26px rgba(0, 0, 0, 0.45);
+    border: 2px solid #e6cfa1;
+    transform: translateY(-4px);
+    box-shadow: 0 0 0 3px rgba(216, 191, 140, 0.18), 0 16px 34px rgba(0, 0, 0, 0.58);
   }
   .thumb {
-    height: 104px;
+    position: relative;
+    height: 106px;
     flex: none;
     display: grid;
     place-items: center;
     overflow: hidden;
-    background: #111218;
+    background: #101218;
   }
   .thumb img {
     width: 100%;
     height: 100%;
     object-fit: cover;
+    transition: transform 260ms ease;
+  }
+  .recent-card.selected .thumb img { transform: scale(1.04); }
+  .thumb-fav {
+    position: absolute;
+    top: 7px;
+    right: 7px;
+    width: 22px;
+    height: 22px;
+    display: grid;
+    place-items: center;
+    border-radius: 999px;
+    background: rgba(10, 11, 15, 0.72);
+    color: #ff9eb5;
+    backdrop-filter: blur(8px);
   }
   .recent-meta {
     display: flex;
@@ -559,7 +654,7 @@
     gap: 2px;
     flex: 1;
     min-width: 0;
-    padding: 6px 11px;
+    padding: 6px 12px;
   }
   .recent-title,
   .recent-card small {
@@ -568,28 +663,18 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .recent-title {
-    font-size: var(--hh-aux);
-    font-weight: 650;
-    color: #f4efe6;
-  }
-  .recent-card small {
-    font-size: 12px;
-    color: rgba(244, 239, 230, 0.54);
-  }
+  .recent-title { font-size: 13px; font-weight: 680; color: #f7f3eb; }
+  .recent-card small { font-size: 11px; color: rgba(244, 239, 230, 0.54); }
 
   .pinned-section {
     flex: none;
-    padding: 14px 18px;
-    border: 1px solid rgba(244, 239, 230, 0.08);
-    border-radius: 16px;
-    background: rgba(16, 17, 22, 0.84);
+    padding: 8px 2px 4px;
   }
   .pinned-section > div {
     display: flex;
     gap: 10px;
     overflow: auto;
-    margin-top: 10px;
+    margin-top: 8px;
   }
   .pinned-section button {
     display: flex;
@@ -598,16 +683,12 @@
     white-space: nowrap;
     border: 1px solid rgba(244, 239, 230, 0.12);
     border-radius: 10px;
-    background: rgba(255, 255, 255, 0.04);
+    background: rgba(18, 20, 27, 0.85);
     color: #f4efe6;
     padding: 8px 14px;
   }
-  .pinned-section button:hover {
-    border-color: rgba(216, 191, 140, 0.45);
-  }
-  .pinned-section small {
-    color: rgba(244, 239, 230, 0.52);
-  }
+  .pinned-section button:hover { border-color: rgba(216, 191, 140, 0.45); }
+  .pinned-section small { color: rgba(244, 239, 230, 0.52); }
 
   .welcome {
     position: relative;
@@ -631,7 +712,7 @@
     height: 100%;
     object-fit: cover;
     object-position: 75% 20%;
-    opacity: 0.34;
+    opacity: 0.36;
     mask-image: linear-gradient(90deg, transparent 0%, #000 65%);
     -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 65%);
     z-index: -1;
@@ -649,38 +730,28 @@
     letter-spacing: 0.22em;
     color: #d8bf8c;
   }
-  .welcome p {
-    color: rgba(244, 239, 230, 0.66);
-    font-size: var(--hh-body);
-    line-height: 1.6;
-  }
-  .welcome-actions {
-    display: flex;
-    gap: 10px;
-    flex-wrap: wrap;
-    margin-top: 6px;
-  }
+  .welcome p { color: rgba(244, 239, 230, 0.66); font-size: var(--hh-body); line-height: 1.6; }
+  .welcome-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
 
   @media (max-width: 960px) {
-    .feature-stage { min-height: 300px; height: clamp(300px, 48vh, 440px); }
-    .stage-copy { width: 76%; padding: 22px; }
+    .feature-stage { min-height: 290px; height: clamp(290px, 46vh, 420px); }
+    .stage-copy { width: 78%; padding: 20px; }
     .stage-art:not(.wide) { width: 52%; }
     .stage-art.character { width: 70%; }
-    .section-heading span { display: none; }
-    .recent-section { padding: 12px; }
+    .section-heading span, .stage-synopsis, .meta-chip { display: none; }
   }
   @media (max-height: 550px) {
     .feature-stage { min-height: 246px; height: 246px; }
     .immersive-home.solo .feature-stage { min-height: 246px; }
     .stage-copy { width: 82%; padding: 15px; gap: 5px; justify-content: center; }
-    .stage-copy .type-pill { display: none; }
-    .stage-copy h1 { font-size: 26px; -webkit-line-clamp: 2; line-clamp: 2; }
+    .stage-eyebrow-row, .stage-synopsis { display: none; }
+    .stage-copy h1 { font-size: 25px; -webkit-line-clamp: 2; line-clamp: 2; }
     .stage-actions { margin-top: 2px; }
     .stage-actions button { min-height: 44px; padding: 6px 12px; min-width: 0; }
-    .recent-rail { height: 158px; min-height: 158px; }
-    .thumb { height: 92px; }
+    .recent-rail { height: 156px; min-height: 156px; }
+    .thumb { height: 90px; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .feature-stage, .recent-card, .stage-actions button { transition: none; }
+    .feature-stage, .recent-card, .stage-actions button, .thumb img { transition: none; }
   }
 </style>
