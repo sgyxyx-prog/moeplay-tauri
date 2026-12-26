@@ -502,4 +502,36 @@ describe("GamepadFocusRuntime input", () => {
     expect(launch).toHaveBeenCalledOnce();
     expect(filter).toHaveBeenCalledOnce(); // did not replay stuck button 8
   });
+
+  it("dispatches pushed native gamepad events immediately even if requestAnimationFrame is stalled", () => {
+    const clock = new ManualClock();
+    const pad = createPad();
+    const pads: Array<GamepadLike | null> = [pad];
+    const nativeListeners = new Set<() => void>();
+    const runtime = createGamepadFocusRuntime({
+      navigator: { getGamepads: () => pads },
+      clock,
+      nativeEvents: (cb) => {
+        nativeListeners.add(cb);
+        return () => { nativeListeners.delete(cb); };
+      },
+      hasFocus: () => true,
+    });
+    cleanups.push(() => runtime.destroy());
+
+    const launch = vi.fn();
+    runtime.registerScope({ launch });
+
+    // Initial neutral native frame (never ticking ManualClock / RAF)
+    for (const listener of nativeListeners) listener();
+    expect(launch).not.toHaveBeenCalled();
+
+    // Rapid button press + release pushed purely from native Rust events
+    setButton(pad, 0, true);
+    for (const listener of nativeListeners) listener();
+    setButton(pad, 0, false);
+    for (const listener of nativeListeners) listener();
+
+    expect(launch).toHaveBeenCalledOnce();
+  });
 });

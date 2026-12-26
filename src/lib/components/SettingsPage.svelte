@@ -15,7 +15,15 @@
   import Input from "./ui/Input.svelte";
   import { readGamepadLayoutPreference, resolveConnectedPadLayouts, writeDeviceLayoutPreference, writeGamepadLayoutPreference, type GamepadLayoutPreference } from "../platform/gamepadLayout";
   import { GAMEPAD_ACTIONS, gamepadGlyphFor, readGamepadRemap, resetGamepadRemap, writeGamepadRemap, type GamepadAction } from "../platform/gamepadRemap";
-  import { getCombinedGamepads, subscribeNativeGamepads } from "../actions/a11y/nativeGamepad";
+  import {
+    getCombinedGamepads,
+    getNativeGamepadDiagnostics,
+    readNativeGamepadBackgroundMode,
+    setNativeGamepadBackgroundMode,
+    subscribeNativeGamepads,
+    type NativeGamepadDiagnostics,
+    type NativeGamepadSnapshot,
+  } from "../actions/a11y/nativeGamepad";
   import { gamepadTuning, type AxisSensitivity, type RepeatSpeed } from "../platform/gamepadTuning.svelte";
   import { readHandheldHintsPreference, readHandheldImmersivePreference, readHandheldKeyboardPreference, readHandheldPreference, writeHandheldHintsPreference, writeHandheldImmersivePreference, writeHandheldKeyboardPreference, writeHandheldPreference, type HandheldMode } from "../platform/handheld";
   import { setHandheldSystemBars } from "../features/handheld/api";
@@ -87,10 +95,26 @@
   type ConnectedPadEntry = {
     id: string;
     index: number;
+    backend: string;
     layout: "xbox" | "nintendo" | "playstation";
     deviceOverride: "xbox" | "nintendo" | "playstation" | null;
   };
+  type LivePadTelemetry = {
+    id: string;
+    backend: string;
+    pressedButtons: string[];
+    lx: number;
+    ly: number;
+    rx: number;
+    ry: number;
+  };
+  const TESTER_BUTTON_LABELS: readonly string[] = [
+    "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Start", "L3", "R3", "↑", "↓", "←", "→", "Guide",
+  ];
   let connectedPads = $state<ConnectedPadEntry[]>([]);
+  let nativeGamepadDiag = $state<NativeGamepadDiagnostics>(getNativeGamepadDiagnostics());
+  let nativeBgInput = $state<boolean>(readNativeGamepadBackgroundMode());
+  let livePads = $state<LivePadTelemetry[]>([]);
   const padLayoutOptions = [
     { value: "auto", label: i18n.t("settings.gamepad_layout.auto") },
     { value: "xbox", label: "Xbox" },
@@ -98,18 +122,66 @@
     { value: "playstation", label: "PlayStation" },
   ];
 
+  function backendLabel(raw: string | undefined): string {
+    switch (raw) {
+      case "xinput": return "XInput";
+      case "wgi-gamepad": return "WGI";
+      case "wgi-raw": return "HID/WGI";
+      case "winmm": return "WinMM";
+      default: return "Web";
+    }
+  }
+
+  function refreshLiveGamepadTelemetry() {
+    nativeGamepadDiag = getNativeGamepadDiagnostics();
+    const combined = getCombinedGamepads();
+    livePads = combined.map((pad) => {
+      const snap = pad as Partial<NativeGamepadSnapshot>;
+      const pressedButtons: string[] = [];
+      const count = Math.min(pad.buttons?.length ?? 0, TESTER_BUTTON_LABELS.length);
+      for (let i = 0; i < count; i += 1) {
+        const b = pad.buttons[i];
+        if (b && (b.pressed || (b.value ?? 0) >= 0.5)) {
+          pressedButtons.push(TESTER_BUTTON_LABELS[i]);
+        }
+      }
+      return {
+        id: pad.id ?? "",
+        backend: backendLabel(snap.backend),
+        pressedButtons,
+        lx: Number((pad.axes?.[0] ?? 0).toFixed(2)),
+        ly: Number((pad.axes?.[1] ?? 0).toFixed(2)),
+        rx: Number((pad.axes?.[2] ?? 0).toFixed(2)),
+        ry: Number((pad.axes?.[3] ?? 0).toFixed(2)),
+      };
+    });
+  }
+
+  async function toggleNativeBackgroundInput(on: boolean) {
+    nativeBgInput = on;
+    await setNativeGamepadBackgroundMode(on);
+    refreshConnectedPads();
+    uiStore.notify(
+      on ? "已开启串流/浮窗兼容模式（有游戏运行时会自动暂停防串台）" : "已关闭串流/浮窗兼容模式，仅前台窗口响应手柄",
+      "success",
+    );
+  }
+
   function refreshConnectedPads() {
-    const raw = getCombinedGamepads().map((pad) => ({
+    const combined = getCombinedGamepads();
+    const raw = combined.map((pad) => ({
       id: pad.id ?? "",
       index: typeof pad.index === "number" ? pad.index : 0,
       connected: pad.connected !== false,
     }));
-    connectedPads = resolveConnectedPadLayouts(raw).map((pad) => ({
+    connectedPads = resolveConnectedPadLayouts(raw).map((pad, idx) => ({
       id: pad.id,
       index: pad.index,
+      backend: backendLabel((combined[idx] as Partial<NativeGamepadSnapshot> | undefined)?.backend),
       layout: pad.layout,
       deviceOverride: pad.deviceOverride,
     }));
+    refreshLiveGamepadTelemetry();
   }
 
   function setPadLayout(padIndex: number, value: string) {
@@ -404,11 +476,13 @@
     refreshConnectedPads();
     syncRemap();
     const padTimer = setInterval(refreshConnectedPads, 1500);
+    const liveTimer = setInterval(refreshLiveGamepadTelemetry, 100);
     window.addEventListener("gamepadconnected", refreshConnectedPads);
     window.addEventListener("gamepaddisconnected", refreshConnectedPads);
     const releaseNativePads = subscribeNativeGamepads(refreshConnectedPads);
     return () => {
       clearInterval(padTimer);
+      clearInterval(liveTimer);
       stopCapture();
       window.removeEventListener("gamepadconnected", refreshConnectedPads);
       window.removeEventListener("gamepaddisconnected", refreshConnectedPads);
@@ -681,7 +755,7 @@
                     <span class="s-pad-name" title={pad.id}>
                       <b>{pad.id || ("槽位 " + (pad.index + 1))}</b>
                       <small>
-                        槽位 #{pad.index + 1}
+                        {pad.backend} · 槽位 #{pad.index + 1}
                         {#if pad.deviceOverride} · 手动覆盖{/if}
                         {#if pad.layout === "nintendo"} · 任天堂{/if}
                       </small>
@@ -690,6 +764,50 @@
                   </div>
                 {/each}
               </div>
+            </div>
+          {/if}
+          {#if !platformStore.isAndroid}
+            <div class="s-row">
+              <div class="s-info">
+                <span class="s-label">串流 / 浮窗兼容模式</span>
+                <span class="s-desc">兼容 UU 远程悬浮窗或第三方浮层抢占窗口焦点导致手柄无反应；有游戏运行时自动暂停防串台</span>
+              </div>
+              <Switch checked={nativeBgInput} onchange={(e) => void toggleNativeBackgroundInput((e.target as HTMLInputElement).checked)} />
+            </div>
+            <div class="s-pad-diag" data-testid="gamepad-diagnostics">
+              <div class="s-pad-diag__head">
+                <strong>实时手柄诊断与按键测试</strong>
+                <span class="s-pad-diag__meta">
+                  {nativeGamepadDiag.available
+                    ? `原生多后端 (${nativeGamepadDiag.backends.join(" / ") || "XInput"})`
+                    : "浏览器 Web Gamepad"}
+                  · {nativeGamepadDiag.foreground === false ? "窗口未在焦点" : "输入通道就绪"}
+                </span>
+              </div>
+              {#if livePads.length === 0}
+                <p class="s-pad-diag__empty">未检测到已连接手柄；接入手柄或按任意按键即可在此实时看到按键与摇杆反馈。</p>
+              {:else}
+                {#each livePads as pad, idx (pad.id + idx)}
+                  <div class="s-pad-diag__device">
+                    <div class="s-pad-diag__title">
+                      <em>{pad.backend}</em>
+                      <span>{pad.id || ("手柄 #" + (idx + 1))}</span>
+                    </div>
+                    <div class="s-pad-diag__live">
+                      <span class="s-pad-diag__axes">L({pad.lx.toFixed(2)}, {pad.ly.toFixed(2)}) · R({pad.rx.toFixed(2)}, {pad.ry.toFixed(2)})</span>
+                      <div class="s-pad-diag__btns">
+                        {#if pad.pressedButtons.length > 0}
+                          {#each pad.pressedButtons as btnLabel}
+                            <kbd class="s-pad-diag__btn active">{btnLabel}</kbd>
+                          {/each}
+                        {:else}
+                          <span class="s-pad-diag__idle">按任意按键或拨动摇杆测试…</span>
+                        {/if}
+                      </div>
+                    </div>
+                  </div>
+                {/each}
+              {/if}
             </div>
           {/if}
           <div class="s-row">
@@ -1431,6 +1549,29 @@
   .s-pad-name { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .s-pad-name b { overflow: hidden; font-size: 12.5px; font-weight: 500; color: var(--text-primary); text-overflow: ellipsis; white-space: nowrap; }
   .s-pad-name small { color: var(--text-muted); font-size: 11px; }
+  .s-pad-diag {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px;
+    margin: 4px 0 10px;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--bg-card) 75%, transparent);
+  }
+  .s-pad-diag__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+  .s-pad-diag__head strong { font-size: 12.5px; font-weight: 600; color: var(--text-primary); }
+  .s-pad-diag__meta { font: 500 11px var(--font-mono); color: var(--text-muted); }
+  .s-pad-diag__empty { margin: 0; font-size: 12px; color: var(--text-muted); }
+  .s-pad-diag__device { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
+  .s-pad-diag__title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .s-pad-diag__title em { flex: 0 0 auto; padding: 1px 6px; border-radius: 2px; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text-primary); font: 600 10px var(--font-mono); font-style: normal; }
+  .s-pad-diag__title span { overflow: hidden; font-size: 12px; color: var(--text-secondary); text-overflow: ellipsis; white-space: nowrap; }
+  .s-pad-diag__live { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+  .s-pad-diag__axes { font: 500 11px var(--font-mono); color: var(--text-muted); }
+  .s-pad-diag__btns { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .s-pad-diag__btn.active { padding: 2px 8px; border: 1px solid var(--accent); border-radius: 2px; background: color-mix(in srgb, var(--accent) 26%, transparent); color: var(--text-primary); font: 700 11px var(--font-mono); }
+  .s-pad-diag__idle { font-size: 11.5px; color: var(--text-dim); }
 
   /* ── Responsive ── */
   @media (max-width: 720px) {

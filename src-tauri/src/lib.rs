@@ -302,6 +302,12 @@ pub fn run() {
             ) {
                 windows_handheld::window_metrics_changed(window);
             }
+            #[cfg(windows)]
+            if let tauri::WindowEvent::Focused(true) = event {
+                if window.label() == "main" {
+                    windows_gamepad::focus_webview_window(window.app_handle());
+                }
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window_close_action(window.label()) == WindowCloseAction::AllowClose {
                     // 番剧嗅探等辅助窗口在任务结束时由程序主动 close()。之前这里
@@ -358,6 +364,7 @@ pub fn run() {
             windows_handheld::windows_keyboard_settings,
             windows_handheld::windows_activate_game,
             windows_gamepad::windows_gamepad_state,
+            windows_gamepad::windows_gamepad_set_options,
             handheld_catalog::handheld_catalog_get,
             handheld_catalog::handheld_catalog_save,
             handheld_catalog::handheld_bangumi_relations,
@@ -862,6 +869,8 @@ pub fn run() {
                                 let _ = window.show();
                                 let _ = window.unminimize();
                                 let _ = window.set_focus();
+                                #[cfg(windows)]
+                                windows_gamepad::focus_webview_page(&window);
                             }
                         }
                         "tray-quit" => app.exit(0),
@@ -879,6 +888,8 @@ pub fn run() {
                                 let _ = window.show();
                                 let _ = window.unminimize();
                                 let _ = window.set_focus();
+                                #[cfg(windows)]
+                                windows_gamepad::focus_webview_page(&window);
                             }
                         }
                     });
@@ -907,7 +918,9 @@ pub fn run() {
             // 启动视频流代理服务器（解决 CORS / 防盗链 Referer 问题）
             video_proxy::start_proxy_server(app.handle().clone());
 
-            // 启动 Windows 原生 XInput 手柄轮询（规避 Edge WebView2 丢连接/未点击不回报问题）
+            // 启动 Windows 原生多后端手柄引擎（XInput + WGI Gamepad/Raw + WinMM）并确保 WebView2 持有焦点
+            #[cfg(windows)]
+            windows_gamepad::focus_webview_window(app.handle());
             windows_gamepad::start_gamepad_poller(app.handle().clone());
 
             // 历史数据 v2 初始化 + 自动迁移（FR-08）。

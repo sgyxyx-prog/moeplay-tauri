@@ -140,7 +140,9 @@
       selectAdjacent(event.key === "ArrowDown" ? 1 : -1);
     } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
       event.preventDefault();
-      selectAdjacentMedia(event.key === "ArrowRight" ? 1 : -1);
+      const dir: StepDirection = event.key === "ArrowRight" ? 1 : -1;
+      if (mediaAssets.length >= 2) selectAdjacentMedia(dir);
+      else selectAdjacent(dir);
     } else if (event.key === "Enter" && featured) {
       event.preventDefault();
       runAction(featured, "open", onAction);
