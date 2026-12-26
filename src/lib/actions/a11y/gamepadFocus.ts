@@ -259,6 +259,7 @@ export class GamepadFocusRuntime {
   private inputMode: GamepadInputMode = "keyboard";
   private frameHandle: number | null = null;
   private discoveryTimer: ReturnType<typeof setInterval> | null = null;
+  private holdFallbackTimer: ReturnType<typeof setInterval> | null = null;
   private unlistenNative: (() => void) | null = null;
   private running = false;
   private globallyPaused = false;
@@ -272,6 +273,22 @@ export class GamepadFocusRuntime {
   private sequence = 0;
 
   private readonly onConnected = () => this.ensureLoop();
+  /**
+   * Push-driven handler for native Rust gamepad events (borrowed from
+   * tauri-plugin-gamepad & PS5-GameLauncher): polls immediately so rapid taps
+   * and WebView2 requestAnimationFrame throttling never drop button presses.
+   */
+  private readonly onNativeFrame = () => {
+    this.ensureLoop();
+    if (this.globallyPaused || this.scopes.length === 0) return;
+    if (this.findPads().length === 0) {
+      this.stopHoldFallback();
+      this.resetInputState();
+      return;
+    }
+    this.poll();
+    this.syncHoldFallback();
+  };
   private readonly onFocusOrVisibility = () => {
     if (typeof document !== "undefined" && document.hidden) return;
     this.ensureLoop();
@@ -498,7 +515,7 @@ export class GamepadFocusRuntime {
     this.environment.focusEvents?.addEventListener("focus", this.onFocusOrVisibility);
     this.environment.visibilityEvents?.addEventListener("visibilitychange", this.onFocusOrVisibility);
     if (this.environment.nativeEvents) {
-      this.unlistenNative = this.environment.nativeEvents(this.onConnected);
+      this.unlistenNative = this.environment.nativeEvents(this.onNativeFrame);
     }
     this.listenersInstalled = true;
   }
@@ -566,10 +583,34 @@ export class GamepadFocusRuntime {
     }
   };
 
+  private syncHoldFallback(): void {
+    const anyHeld = DIRECTIONS.some((direction) => this.directionState[direction].held);
+    if (!anyHeld || this.globallyPaused || this.scopes.length === 0) {
+      this.stopHoldFallback();
+      return;
+    }
+    if (this.holdFallbackTimer !== null) return;
+    this.holdFallbackTimer = setInterval(() => {
+      if (this.globallyPaused || this.scopes.length === 0 || !DIRECTIONS.some((d) => this.directionState[d].held)) {
+        this.stopHoldFallback();
+        return;
+      }
+      this.poll();
+    }, 32);
+  }
+
+  private stopHoldFallback(): void {
+    if (this.holdFallbackTimer !== null) {
+      clearInterval(this.holdFallbackTimer);
+      this.holdFallbackTimer = null;
+    }
+  }
+
   private stopLoop(): void {
     if (this.frameHandle != null) this.environment.clock.cancelFrame(this.frameHandle);
     this.frameHandle = null;
     this.running = false;
+    this.stopHoldFallback();
   }
 
   /** 语义面键索引 → 物理按钮索引：显式重绑优先，否则按布局默认换位（带 revision 缓存） */
@@ -729,6 +770,17 @@ export class GamepadFocusRuntime {
         right ||= hat.right;
         up ||= hat.up;
         down ||= hat.down;
+      } else if (pad.mapping !== "standard" && pad.axes.length >= 8) {
+        const dpadX = Number(pad.axes[6] ?? 0);
+        const dpadY = Number(pad.axes[7] ?? 0);
+        if (Number.isFinite(dpadX) && Math.abs(dpadX) <= 1.05) {
+          if (dpadX <= -0.75) left = true;
+          else if (dpadX >= 0.75) right = true;
+        }
+        if (Number.isFinite(dpadY) && Math.abs(dpadY) <= 1.05) {
+          if (dpadY <= -0.75) up = true;
+          else if (dpadY >= 0.75) down = true;
+        }
       }
 
       // 面键按该手柄的布局（Xbox/任天堂）+ 按键绑定（重映射）取物理索引后合并
@@ -878,6 +930,7 @@ export class GamepadFocusRuntime {
       this.directionState[direction].held = false;
       this.directionState[direction].nextAt = 0;
     }
+    this.stopHoldFallback();
     this.buttonState.clear();
     this.axisStates.clear();
     this.triggerStates.clear();

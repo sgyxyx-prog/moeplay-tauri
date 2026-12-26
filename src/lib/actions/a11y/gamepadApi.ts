@@ -18,6 +18,9 @@ export {
 export { adjustFocusedGamepadControl } from "./gamepadSemantics";
 export {
   getCombinedGamepads,
+  getNativeGamepadDiagnostics,
+  readNativeGamepadBackgroundMode,
+  setNativeGamepadBackgroundMode,
   startNativeGamepadBridge,
   subscribeNativeGamepads,
 } from "./nativeGamepad";
