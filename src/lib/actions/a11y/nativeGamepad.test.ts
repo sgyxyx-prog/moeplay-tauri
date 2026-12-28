@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { GamepadLike } from "./gamepadFocus";
 import {
+  formatGamepadBattery,
   getNativeGamepadDiagnostics,
   getNativeGamepads,
   isNativeAppFocused,
   mergeGamepadLists,
+  readGamepadRumbleEnabled,
   setNativeGamepadFrameForTesting,
+  writeGamepadRumbleEnabled,
   type NativeGamepadSnapshot,
 } from "./nativeGamepad";
 
@@ -100,5 +103,18 @@ describe("nativeGamepad merge and focus bridge", () => {
     });
     expect(isNativeAppFocused()).toBe(false);
     expect(getNativeGamepadDiagnostics().allowBackgroundInput).toBe(true);
+  });
+
+  it("formats battery labels and persists tactile rumble toggle", () => {
+    expect(formatGamepadBattery("wired")).toBe("有线");
+    expect(formatGamepadBattery("full")).toBe("满电");
+    expect(formatGamepadBattery("low")).toBe("低电");
+    expect(formatGamepadBattery(undefined)).toBe("");
+
+    expect(readGamepadRumbleEnabled()).toBe(true);
+    writeGamepadRumbleEnabled(false);
+    expect(readGamepadRumbleEnabled()).toBe(false);
+    writeGamepadRumbleEnabled(true);
+    expect(readGamepadRumbleEnabled()).toBe(true);
   });
 });

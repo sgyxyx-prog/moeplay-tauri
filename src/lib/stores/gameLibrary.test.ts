@@ -1,5 +1,10 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import { preloadPinyin } from "../utils/pinyinLazy";
 import { libraryStore, matchesPinyin, type Game } from "./gameLibrary.svelte";
+
+beforeAll(async () => {
+  await preloadPinyin();
+});
 
 vi.mock("../api", () => ({
   getGames: vi.fn(),

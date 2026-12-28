@@ -17,10 +17,15 @@ export {
 } from "./controllerSurface";
 export { adjustFocusedGamepadControl } from "./gamepadSemantics";
 export {
+  formatGamepadBattery,
   getCombinedGamepads,
   getNativeGamepadDiagnostics,
+  readGamepadRumbleEnabled,
   readNativeGamepadBackgroundMode,
   setNativeGamepadBackgroundMode,
   startNativeGamepadBridge,
   subscribeNativeGamepads,
+  subscribeNativeGuideButton,
+  triggerGamepadRumble,
+  writeGamepadRumbleEnabled,
 } from "./nativeGamepad";

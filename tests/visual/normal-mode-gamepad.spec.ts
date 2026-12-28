@@ -75,7 +75,7 @@ test.describe("normal-mode controller navigation", () => {
     await press(gamepad, page, "b");
     await expect(page.locator('[data-nav-view="home"]')).toBeFocused();
 
-    for (let index = 0; index < 8; index++) await press(gamepad, page, "dpadRight");
+    for (let index = 0; index < 7; index++) await press(gamepad, page, "dpadRight");
     await expect(page.locator('[data-nav-action="tools"]')).toBeFocused();
 
     await press(gamepad, page, "a");

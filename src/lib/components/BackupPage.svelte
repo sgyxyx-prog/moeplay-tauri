@@ -2,7 +2,10 @@
   import { onMount } from "svelte";
   import Icon from "./Icon.svelte";
   import { Button, Card, EmptyState, Input } from "./ui";
+  import Switch from "./ui/Switch.svelte";
   import { i18n } from "../stores/i18n.svelte";
+  import { uiStore } from "../stores/ui.svelte";
+  import { invokeCmd } from "../api/core";
   import {
     compareSaveSnapshot,
     createSaveSnapshot,
@@ -28,6 +31,110 @@
   let restorePreview = $state<{ snapshot: SaveSnapshot; saveDir: string; diff: SnapshotDiff } | null>(null);
   let previewingPath = $state<string | null>(null);
   let restoring = $state(false);
+  let cloudSyncing = $state(false);
+
+  const CLOUD_CONFIG_KEY = "moeplay-cloud-save-config-v1";
+  type CloudProviderKind = "LocalFolder" | "WebDAV" | "S3Compatible" | "AliyunOSS";
+  interface StoredCloudConfig {
+    enabled: boolean;
+    provider: CloudProviderKind;
+    server_url: string;
+    username: string;
+    password: string;
+    sync_directory: string;
+    auto_sync: boolean;
+    sync_interval_seconds: number;
+    s3?: { endpoint: string; bucket: string; region: string; prefix: string };
+  }
+
+  function loadCloudConfig(): StoredCloudConfig {
+    try {
+      const raw = localStorage.getItem(CLOUD_CONFIG_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<StoredCloudConfig>;
+        return {
+          enabled: Boolean(parsed.enabled),
+          provider: (parsed.provider as CloudProviderKind) || "LocalFolder",
+          server_url: parsed.server_url ?? "",
+          username: parsed.username ?? "",
+          password: parsed.password ?? "",
+          sync_directory: parsed.sync_directory ?? "",
+          auto_sync: Boolean(parsed.auto_sync),
+          sync_interval_seconds: parsed.sync_interval_seconds ?? 3600,
+          s3: parsed.s3,
+        };
+      }
+    } catch { /* ignore */ }
+    return {
+      enabled: false,
+      provider: "LocalFolder",
+      server_url: "",
+      username: "",
+      password: "",
+      sync_directory: "",
+      auto_sync: false,
+      sync_interval_seconds: 3600,
+    };
+  }
+
+  const initialCloud = loadCloudConfig();
+  let cloudConfig = $state<StoredCloudConfig>(initialCloud);
+  let ossBucket = $state(initialCloud.s3?.bucket ?? initialCloud.sync_directory ?? "");
+  let ossRegion = $state(initialCloud.s3?.region ?? "cn-hangzhou");
+  let ossPrefix = $state(initialCloud.s3?.prefix ?? "moeplay-saves");
+
+  function persistCloudConfig() {
+    const payload: StoredCloudConfig = {
+      ...cloudConfig,
+      s3: cloudConfig.provider === "S3Compatible" || cloudConfig.provider === "AliyunOSS"
+        ? {
+            endpoint: cloudConfig.server_url.trim(),
+            bucket: ossBucket.trim(),
+            region: ossRegion.trim() || "cn-hangzhou",
+            prefix: ossPrefix.trim() || "moeplay-saves",
+          }
+        : undefined,
+    };
+    cloudConfig = payload;
+    try {
+      // Never store raw secret key in localStorage when saving non-sensitive fields? Keep local opt-in explicit.
+      localStorage.setItem(CLOUD_CONFIG_KEY, JSON.stringify({ ...payload, password: "" }));
+    } catch { /* ignore */ }
+    uiStore.notify("已保存云存档同步配置", "success");
+  }
+
+  async function syncSelectedToCloud() {
+    if (!selectedId) return;
+    cloudSyncing = true;
+    error = null;
+    try {
+      const cfg = {
+        ...cloudConfig,
+        enabled: true,
+        server_url: cloudConfig.server_url.trim() || null,
+        username: cloudConfig.username.trim() || null,
+        password: cloudConfig.password || null,
+        s3: cloudConfig.provider === "S3Compatible" || cloudConfig.provider === "AliyunOSS"
+          ? {
+              endpoint: cloudConfig.server_url.trim(),
+              bucket: ossBucket.trim(),
+              region: ossRegion.trim() || "cn-hangzhou",
+              prefix: ossPrefix.trim() || "moeplay-saves",
+            }
+          : null,
+      };
+      const count = await invokeCmd<number>("sync_save_snapshots_to_cloud", {
+        gameId: selectedId,
+        config: cfg,
+      });
+      uiStore.notify(`云同步完成，共上传 ${count} 份快照`, "success");
+    } catch (e) {
+      error = String(e);
+      uiStore.notify(`云同步失败：${String(e)}`, "error");
+    } finally {
+      cloudSyncing = false;
+    }
+  }
 
   const selected = $derived(games.find((game) => game.id === selectedId));
 
@@ -211,6 +318,67 @@
             {/if}
           </Card>
         </div>
+
+        <Card class="panel cloud-sync-panel">
+          <div class="panel-head">
+            <h2>云存档同步（支持 WebDAV / S3 / 阿里云 OSS / 本地同步盘）</h2>
+            <div class="cloud-head-actions">
+              <label class="cloud-auto-toggle">
+                <span>退出游戏自动备份并上传</span>
+                <Switch checked={cloudConfig.enabled && cloudConfig.auto_sync} onchange={(e) => {
+                  const on = (e.target as HTMLInputElement).checked;
+                  cloudConfig.enabled = on;
+                  cloudConfig.auto_sync = on;
+                  persistCloudConfig();
+                }} />
+              </label>
+            </div>
+          </div>
+          <div class="cloud-grid">
+            <label class="cloud-field">
+              <span>云后端</span>
+              <select bind:value={cloudConfig.provider}>
+                <option value="LocalFolder">本地云盘目录 (OneDrive / NAS)</option>
+                <option value="WebDAV">WebDAV</option>
+                <option value="S3Compatible">S3 兼容 (R2 / MinIO / AWS)</option>
+                <option value="AliyunOSS">阿里云 OSS (OSS4 签名)</option>
+              </select>
+            </label>
+            {#if cloudConfig.provider === "LocalFolder"}
+              <label class="cloud-field">
+                <span>同步目录路径</span>
+                <input type="text" bind:value={cloudConfig.sync_directory} placeholder="如 D:\OneDrive\MoeGameSaves" />
+              </label>
+            {:else}
+              <label class="cloud-field">
+                <span>Endpoint / 服务器地址</span>
+                <input type="url" bind:value={cloudConfig.server_url} placeholder={cloudConfig.provider === "AliyunOSS" ? "https://oss-cn-hangzhou.aliyuncs.com" : "https://example.com/dav"} />
+              </label>
+              <label class="cloud-field">
+                <span>{cloudConfig.provider === "WebDAV" ? "用户名" : "AccessKey ID"}</span>
+                <input type="text" bind:value={cloudConfig.username} placeholder="AccessKey ID 或用户名" />
+              </label>
+              <label class="cloud-field">
+                <span>{cloudConfig.provider === "WebDAV" ? "密码" : "AccessKey Secret（留空读取系统密钥链）"}</span>
+                <input type="password" bind:value={cloudConfig.password} placeholder="留空则从安全密钥链读取" />
+              </label>
+              {#if cloudConfig.provider === "S3Compatible" || cloudConfig.provider === "AliyunOSS"}
+                <label class="cloud-field">
+                  <span>Bucket</span>
+                  <input type="text" bind:value={ossBucket} placeholder="my-saves-bucket" />
+                </label>
+                <label class="cloud-field">
+                  <span>Region</span>
+                  <input type="text" bind:value={ossRegion} placeholder={cloudConfig.provider === "AliyunOSS" ? "cn-hangzhou" : "auto"} />
+                </label>
+              {/if}
+            {/if}
+          </div>
+          <div class="cloud-actions">
+            <Button variant="ghost" size="sm" press={persistCloudConfig}>保存配置</Button>
+            <Button variant="primary" size="sm" press={syncSelectedToCloud} loading={cloudSyncing} disabled={!selectedId || cloudSyncing}>立即上传当前游戏快照</Button>
+          </div>
+        </Card>
       </StateBoundary>
     </main>
 
@@ -533,6 +701,13 @@
   .diff-columns > div { min-width: 0; display: grid; align-content: start; gap: 6px; padding: 12px; border: 1px solid rgba(240, 237, 230, 0.09); border-radius: 2px; background: var(--bg-deep, var(--bg-void)); }
   .diff-columns code { overflow: hidden; color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
   .restore-actions { display: flex; justify-content: flex-end; gap: 10px; }
+  :global(.cloud-sync-panel) { margin-top: 16px; }
+  .cloud-head-actions { display: flex; align-items: center; gap: 12px; }
+  .cloud-auto-toggle { display: inline-flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--text-secondary); cursor: pointer; }
+  .cloud-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 12px; }
+  .cloud-field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text-secondary); }
+  .cloud-field input, .cloud-field select { height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: 3px; background: var(--bg-deep, var(--bg-void)); color: var(--text-primary); font: 400 12.5px var(--font-ui); }
+  .cloud-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
   @media (max-width: 760px) { .diff-columns { grid-template-columns: 1fr; } }
 
   /* ── Reduced motion ── */

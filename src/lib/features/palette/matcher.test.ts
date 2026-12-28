@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { preloadPinyin } from "../../utils/pinyinLazy";
 import { rankPaletteEntries, scorePaletteMatch } from "./matcher";
+
+beforeAll(async () => {
+  await preloadPinyin();
+});
 
 const entry = (label: string, aliases: string[] = []) => ({ label, aliases, id: label });
 

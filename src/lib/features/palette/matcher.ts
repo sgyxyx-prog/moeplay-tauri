@@ -1,5 +1,5 @@
-// 命令面板匹配器：普通子串 + 拼音全拼/首字母（与游戏库搜索同源，pinyin-pro）
-import { pinyin } from "pinyin-pro";
+// 命令面板匹配器：普通子串 + 拼音全拼/首字母（按需懒加载 pinyin-pro）
+import { toPinyinSync } from "../../utils/pinyinLazy";
 
 export interface PaletteEntry {
   id: string;
@@ -37,19 +37,19 @@ export function scorePaletteMatch(query: string, label: string, aliases: readonl
     const aliasIndex = a.indexOf(q);
     if (aliasIndex >= 0) return 78 - Math.min(aliasIndex, 20);
   }
-  try {
-    const full = normalized(pinyin(label, { toneType: "none", type: "string" }));
-    const initials = normalized(pinyin(label, { pattern: "first", toneType: "none", type: "string" }));
-    if (full === q) return 76;
-    if (full.startsWith(q)) return 72;
-    if (initials === q) return 70;
-    if (initials.startsWith(q)) return 68;
-    const fullIndex = full.indexOf(q);
+  const fullRaw = toPinyinSync(label, "full");
+  const initialsRaw = toPinyinSync(label, "first");
+  if (fullRaw || initialsRaw) {
+    const full = normalized(fullRaw ?? "");
+    const initials = normalized(initialsRaw ?? "");
+    if (full && full === q) return 76;
+    if (full && full.startsWith(q)) return 72;
+    if (initials && initials === q) return 70;
+    if (initials && initials.startsWith(q)) return 68;
+    const fullIndex = full ? full.indexOf(q) : -1;
     if (fullIndex >= 0) return 60 - Math.min(fullIndex, 12);
-    const initIndex = initials.indexOf(q);
+    const initIndex = initials ? initials.indexOf(q) : -1;
     if (initIndex >= 0) return 52 - Math.min(initIndex, 12);
-  } catch {
-    // 非 CJK 或 pinyin-pro 异常时忽略拼音匹配
   }
   return 0;
 }

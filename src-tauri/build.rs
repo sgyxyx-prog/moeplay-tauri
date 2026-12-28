@@ -30,6 +30,7 @@ const COMMANDS: &[&str] = &[
     "windows_activate_game",
     "windows_gamepad_state",
     "windows_gamepad_set_options",
+    "windows_gamepad_rumble",
     "add_game_alias",
     "add_game_backup",
     "add_game_by_dialog",

@@ -24,6 +24,7 @@ use std::sync::{Arc, Mutex};
 use tauri::State;
 
 pub const WINDOWS_GAMEPAD_STATE_EVENT: &str = "windows-gamepad-state";
+pub const WINDOWS_GAMEPAD_GUIDE_EVENT: &str = "windows-gamepad-guide";
 /// Offset native slot indices away from Web Gamepad API slots (0..3)
 /// so axis hysteresis and trigger baselines never collide across backends.
 pub const NATIVE_XINPUT_INDEX_BASE: usize = 100;
@@ -78,8 +79,17 @@ pub struct NativeGamepadSnapshot {
     pub vendor_id: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub product_id: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub battery_level: Option<&'static str>,
     pub buttons: Vec<NativeGamepadButton>,
     pub axes: [f32; 4],
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowsGamepadGuideEvent {
+    pub brought_to_front: bool,
+    pub pad_id: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -98,10 +108,15 @@ pub struct WindowsGamepadOptions {
     pub allow_background_input: bool,
 }
 
+#[cfg(windows)]
+type RumbleSender = Arc<Mutex<Option<std::sync::mpsc::Sender<(f32, u32)>>>>;
+
 #[derive(Clone, Default)]
 pub struct WindowsGamepadState {
     latest: Arc<Mutex<WindowsGamepadFrame>>,
     allow_background_input: Arc<AtomicBool>,
+    #[cfg(windows)]
+    rumble_tx: RumbleSender,
 }
 
 impl WindowsGamepadState {
@@ -128,11 +143,65 @@ impl WindowsGamepadState {
     }
 
     #[cfg(windows)]
+    fn set_rumble_sender(&self, tx: std::sync::mpsc::Sender<(f32, u32)>) {
+        if let Ok(mut guard) = self.rumble_tx.lock() {
+            *guard = Some(tx);
+        }
+    }
+
+    #[cfg(windows)]
+    fn trigger_rumble(&self, strength: f32, duration_ms: u32) -> bool {
+        let (clamped_strength, clamped_ms) = clamp_rumble_params(strength, duration_ms);
+        if clamped_strength <= 0.0 || clamped_ms == 0 {
+            return false;
+        }
+        if let Ok(guard) = self.rumble_tx.lock() {
+            if let Some(tx) = guard.as_ref() {
+                return tx.send((clamped_strength, clamped_ms)).is_ok();
+            }
+        }
+        false
+    }
+
+    #[cfg(windows)]
     fn update(&self, frame: WindowsGamepadFrame) {
         if let Ok(mut guard) = self.latest.lock() {
             *guard = frame;
         }
     }
+}
+
+/// Clamp UI tactile rumble requests to safe strength and pulse duration bounds.
+pub(crate) fn clamp_rumble_params(strength: f32, duration_ms: u32) -> (f32, u32) {
+    if !strength.is_finite() || strength <= 0.0 || duration_ms == 0 {
+        return (0.0, 0);
+    }
+    (strength.clamp(0.05, 1.0), duration_ms.clamp(12, 500))
+}
+
+/// Map Win32 `XINPUT_BATTERY_INFORMATION` (type, level) into a display label.
+/// Type: 0=disconnected, 1=wired, 2=alkaline, 3=nimh, 0xFF=unknown.
+/// Level: 0=empty, 1=low, 2=medium, 3=full.
+pub(crate) fn map_xinput_battery(battery_type: u8, battery_level: u8) -> Option<&'static str> {
+    match battery_type {
+        1 => Some("wired"),
+        2 | 3 => match battery_level {
+            0 => Some("empty"),
+            1 => Some("low"),
+            2 => Some("medium"),
+            3 => Some("full"),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+#[cfg(windows)]
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+struct XInputBatteryInformation {
+    battery_type: u8,
+    battery_level: u8,
 }
 
 #[repr(C)]
@@ -408,6 +477,7 @@ pub(crate) fn xinput_to_snapshot_with_ids(
         backend: "xinput",
         vendor_id,
         product_id,
+        battery_level: None,
         buttons: vec![
             digital_button(b, XINPUT_GAMEPAD_A),              // 0: A
             digital_button(b, XINPUT_GAMEPAD_B),              // 1: B
@@ -464,6 +534,7 @@ pub(crate) fn wgi_gamepad_to_snapshot(
             backend: "wgi-gamepad",
             vendor_id,
             product_id,
+            battery_level: None,
             buttons: neutral_buttons(),
             axes: [0.0, 0.0, 0.0, 0.0],
         };
@@ -482,6 +553,7 @@ pub(crate) fn wgi_gamepad_to_snapshot(
         backend: "wgi-gamepad",
         vendor_id,
         product_id,
+        battery_level: None,
         buttons: vec![
             btn(has(4)),                 // 0: A
             btn(has(8)),                 // 1: B
@@ -538,6 +610,7 @@ pub(crate) fn raw_hid_to_snapshot(
             backend,
             vendor_id,
             product_id,
+            battery_level: None,
             buttons: neutral_buttons(),
             axes: [0.0, 0.0, 0.0, 0.0],
         };
@@ -684,6 +757,7 @@ pub(crate) fn raw_hid_to_snapshot(
         backend,
         vendor_id,
         product_id,
+        battery_level: None,
         buttons: vec![
             south,
             east,
@@ -747,6 +821,23 @@ pub fn windows_gamepad_set_options(
     state.snapshot()
 }
 
+#[tauri::command]
+pub fn windows_gamepad_rumble(
+    state: State<'_, WindowsGamepadState>,
+    strength: f32,
+    duration_ms: u32,
+) -> bool {
+    #[cfg(windows)]
+    {
+        state.trigger_rumble(strength, duration_ms)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (state, strength, duration_ms);
+        false
+    }
+}
+
 /// Restoring or launching a fullscreen Win32/Tauri window does not always give
 /// keyboard/gamepad focus to its hosted WebView2 page (borrowed from PS5-GameLauncher).
 #[cfg(windows)]
@@ -794,6 +885,9 @@ pub fn start_gamepad_poller(app: tauri::AppHandle) {
     type XInputGetStateFn = unsafe extern "system" fn(u32, *mut XInputState) -> u32;
     type XInputGetCapabilitiesExFn =
         unsafe extern "system" fn(u32, u32, u32, *mut XInputCapabilitiesEx) -> u32;
+    type XInputSetStateFn = unsafe extern "system" fn(u32, *const XInputVibration) -> u32;
+    type XInputGetBatteryInformationFn =
+        unsafe extern "system" fn(u32, u8, *mut XInputBatteryInformation) -> u32;
 
     #[link(name = "kernel32")]
     extern "system" {
@@ -804,6 +898,8 @@ pub fn start_gamepad_poller(app: tauri::AppHandle) {
     struct XInputDriver {
         get_state: XInputGetStateFn,
         get_caps_ex: Option<XInputGetCapabilitiesExFn>,
+        set_state: Option<XInputSetStateFn>,
+        get_battery: Option<XInputGetBatteryInformationFn>,
         has_guide: bool,
         dll: &'static str,
     }
@@ -836,10 +932,29 @@ pub fn start_gamepad_poller(app: tauri::AppHandle) {
             } else {
                 None
             };
+            let set_proc =
+                unsafe { GetProcAddress(module, c"XInputSetState".as_ptr().cast::<u8>()) };
+            let set_state = if !set_proc.is_null() {
+                Some(unsafe { std::mem::transmute::<*const c_void, XInputSetStateFn>(set_proc) })
+            } else {
+                None
+            };
+            let bat_proc = unsafe {
+                GetProcAddress(module, c"XInputGetBatteryInformation".as_ptr().cast::<u8>())
+            };
+            let get_battery = if !bat_proc.is_null() {
+                Some(unsafe {
+                    std::mem::transmute::<*const c_void, XInputGetBatteryInformationFn>(bat_proc)
+                })
+            } else {
+                None
+            };
             let get_state: XInputGetStateFn = unsafe { std::mem::transmute(proc) };
             return Some(XInputDriver {
                 get_state,
                 get_caps_ex,
+                set_state,
+                get_battery,
                 has_guide,
                 dll,
             });
@@ -941,6 +1056,65 @@ pub fn start_gamepad_poller(app: tauri::AppHandle) {
             );
 
             let state = app.state::<WindowsGamepadState>().inner().clone();
+            if let Some(set_state_fn) = xinput.as_ref().and_then(|d| d.set_state) {
+                let (tx, rx) = std::sync::mpsc::channel::<(f32, u32)>();
+                state.set_rumble_sender(tx);
+                let _ = std::thread::Builder::new()
+                    .name("moeplay-gamepad-rumble".to_string())
+                    .spawn(move || {
+                        let mut active_until: Option<std::time::Instant> = None;
+                        loop {
+                            let recv = if let Some(deadline) = active_until {
+                                let remaining =
+                                    deadline.saturating_duration_since(std::time::Instant::now());
+                                if remaining.is_zero() {
+                                    let zero = XInputVibration::default();
+                                    for slot in 0..4u32 {
+                                        unsafe {
+                                            let _ = set_state_fn(slot, &zero);
+                                        }
+                                    }
+                                    active_until = None;
+                                    continue;
+                                }
+                                rx.recv_timeout(remaining)
+                            } else {
+                                rx.recv()
+                                    .map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected)
+                            };
+                            match recv {
+                                Ok((strength, ms)) => {
+                                    let strong = (strength * 0.42 * 65535.0) as u16;
+                                    let weak = (strength * 65535.0) as u16;
+                                    let vib = XInputVibration {
+                                        w_left_motor_speed: strong,
+                                        w_right_motor_speed: weak,
+                                    };
+                                    for slot in 0..4u32 {
+                                        unsafe {
+                                            let _ = set_state_fn(slot, &vib);
+                                        }
+                                    }
+                                    active_until = Some(
+                                        std::time::Instant::now()
+                                            + Duration::from_millis(u64::from(ms)),
+                                    );
+                                }
+                                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                                    let zero = XInputVibration::default();
+                                    for slot in 0..4u32 {
+                                        unsafe {
+                                            let _ = set_state_fn(slot, &zero);
+                                        }
+                                    }
+                                    active_until = None;
+                                }
+                                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                            }
+                        }
+                    });
+            }
+
             let process_monitor = app
                 .state::<crate::process_monitor::ProcessMonitor>()
                 .inner();
@@ -949,6 +1123,10 @@ pub fn start_gamepad_poller(app: tauri::AppHandle) {
             let mut known_pad_ids: HashSet<String> = HashSet::new();
             let mut logged_activity_ids: HashSet<String> = HashSet::new();
             let mut xinput_vid_cache: HashMap<u32, (u16, u16)> = HashMap::new();
+            let mut xinput_battery_cache: HashMap<u32, (std::time::Instant, Option<&'static str>)> =
+                HashMap::new();
+            let mut prev_guide_pressed = false;
+            let mut last_guide_emit: Option<std::time::Instant> = None;
 
             loop {
                 let (is_foreground, visible_not_minimized) = probe_window_state(&app);
@@ -976,6 +1154,7 @@ pub fn start_gamepad_poller(app: tauri::AppHandle) {
                 let mut pads: Vec<NativeGamepadSnapshot> = Vec::new();
                 let mut xinput_vid_pids: HashSet<(u16, u16)> = HashSet::new();
                 let mut xinput_count: usize = 0;
+                let mut guide_trigger_pad: Option<String> = None;
 
                 // 1. Win32 XInput (Xbox 360/One/Series, ViGEmBus, Moonlight, UU远程 XInput)
                 if let Some(ref drv) = xinput {
@@ -1000,14 +1179,44 @@ pub fn start_gamepad_poller(app: tauri::AppHandle) {
                             if let Some(pair) = vid_pid {
                                 xinput_vid_pids.insert(pair);
                             }
-                            pads.push(xinput_to_snapshot_with_ids(
+                            let now = std::time::Instant::now();
+                            let battery_level = match xinput_battery_cache.get(&slot) {
+                                Some((ts, cached)) if now.duration_since(*ts).as_secs() < 10 => {
+                                    *cached
+                                }
+                                _ => {
+                                    let fresh = drv.get_battery.and_then(|bat_fn| {
+                                        let mut info = XInputBatteryInformation::default();
+                                        let rc = unsafe { bat_fn(slot, 0, &mut info) };
+                                        if rc == 0 {
+                                            map_xinput_battery(
+                                                info.battery_type,
+                                                info.battery_level,
+                                            )
+                                        } else {
+                                            None
+                                        }
+                                    });
+                                    xinput_battery_cache.insert(slot, (now, fresh));
+                                    fresh
+                                }
+                            };
+                            let mut snap = xinput_to_snapshot_with_ids(
                                 slot,
                                 &raw.gamepad,
                                 active_input,
                                 vid_pid,
-                            ));
+                            );
+                            snap.battery_level = battery_level;
+                            if (raw.gamepad.w_buttons & XINPUT_GAMEPAD_GUIDE) != 0
+                                && guide_trigger_pad.is_none()
+                            {
+                                guide_trigger_pad = Some(snap.id.clone());
+                            }
+                            pads.push(snap);
                         } else {
                             xinput_vid_cache.remove(&slot);
+                            xinput_battery_cache.remove(&slot);
                         }
                     }
                 }
@@ -1100,7 +1309,7 @@ pub fn start_gamepad_poller(app: tauri::AppHandle) {
                                         .first()
                                         .map(|s| HatDirection::from_wgi_switch(s.0))
                                         .unwrap_or(HatDirection::Center);
-                                    pads.push(raw_hid_to_snapshot(
+                                    let snap = raw_hid_to_snapshot(
                                         idx as usize,
                                         &name,
                                         "wgi-raw",
@@ -1111,7 +1320,14 @@ pub fn start_gamepad_poller(app: tauri::AppHandle) {
                                         hat,
                                         &axes,
                                         active_input,
-                                    ));
+                                    );
+                                    if (vid == VENDOR_SONY || vid == VENDOR_NINTENDO)
+                                        && btns.get(12).copied().unwrap_or(false)
+                                        && guide_trigger_pad.is_none()
+                                    {
+                                        guide_trigger_pad = Some(snap.id.clone());
+                                    }
+                                    pads.push(snap);
                                 }
                             }
                         }
@@ -1225,6 +1441,37 @@ pub fn start_gamepad_poller(app: tauri::AppHandle) {
                         ));
                     }
                 }
+
+                // Global Guide / Home button rising edge (works even while backgrounded/in-game).
+                let guide_now = guide_trigger_pad.is_some();
+                if guide_now && !prev_guide_pressed {
+                    let now = std::time::Instant::now();
+                    let debounced = last_guide_emit
+                        .is_some_and(|last| now.duration_since(last) < Duration::from_millis(450));
+                    if !debounced {
+                        last_guide_emit = Some(now);
+                        let brought_to_front = !is_foreground;
+                        if brought_to_front {
+                            if let Some(win) = app.get_webview_window("main") {
+                                let _ = win.show();
+                                let _ = win.unminimize();
+                                let _ = win.set_focus();
+                                focus_webview_page(&win);
+                            }
+                        }
+                        let payload = WindowsGamepadGuideEvent {
+                            brought_to_front,
+                            pad_id: guide_trigger_pad.unwrap_or_default(),
+                        };
+                        tracing::info!(
+                            brought_to_front,
+                            pad_id = %payload.pad_id,
+                            "Native Guide/Home button pressed"
+                        );
+                        let _ = app.emit(WINDOWS_GAMEPAD_GUIDE_EVENT, &payload);
+                    }
+                }
+                prev_guide_pressed = guide_now;
 
                 // Log controller connect/disconnect and first live input for diagnostics.
                 let current_ids: HashSet<String> = pads.iter().map(|p| p.id.clone()).collect();
@@ -1436,5 +1683,21 @@ mod tests {
         assert!(should_forward_input(false, true, true, 0));
         assert!(!should_forward_input(false, true, false, 0));
         assert!(!should_forward_input(false, true, true, 1));
+    }
+
+    #[test]
+    fn maps_xinput_battery_and_clamps_rumble_params() {
+        assert_eq!(map_xinput_battery(1, 0), Some("wired"));
+        assert_eq!(map_xinput_battery(2, 0), Some("empty"));
+        assert_eq!(map_xinput_battery(2, 1), Some("low"));
+        assert_eq!(map_xinput_battery(3, 2), Some("medium"));
+        assert_eq!(map_xinput_battery(3, 3), Some("full"));
+        assert_eq!(map_xinput_battery(0, 3), None);
+        assert_eq!(map_xinput_battery(0xFF, 2), None);
+
+        assert_eq!(clamp_rumble_params(0.0, 50), (0.0, 0));
+        assert_eq!(clamp_rumble_params(f32::NAN, 50), (0.0, 0));
+        assert_eq!(clamp_rumble_params(2.5, 9999), (1.0, 500));
+        assert_eq!(clamp_rumble_params(0.01, 5), (0.05, 12));
     }
 }

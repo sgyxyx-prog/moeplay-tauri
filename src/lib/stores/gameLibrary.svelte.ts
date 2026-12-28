@@ -1,4 +1,4 @@
-import { pinyin } from "pinyin-pro";
+import { onPinyinReady, toPinyinSync } from "../utils/pinyinLazy";
 import {
   addGameByDialog,
   applyScrapeResult,
@@ -78,18 +78,23 @@ let _sortBy = $state("recent");
 let _availabilityScope = $state<GameAvailabilityScope>(typeof localStorage !== "undefined" && localStorage.getItem(AVAILABILITY_SCOPE_KEY) === "local" ? "local" : "all");
 let _smartCollections = $state<SmartCollection[]>(loadCollections());
 let _activeCollectionId = $state<string | null>(null);
+let _pinyinVersion = $state(0);
+
+onPinyinReady(() => {
+  _pinyinVersion += 1;
+  if (_searchQuery.trim()) applyLocalFilter();
+});
 
 /** Check if any field's pinyin matches the search query */
 export function matchesPinyin(text: string | undefined | null, query: string): boolean {
+  void _pinyinVersion;
   if (!text || !query) return false;
   const lower = text.toLowerCase();
   if (lower.includes(query)) return true;
-  try {
-    const fullPy = pinyin(text, { toneType: "none", type: "string" }).toLowerCase();
-    if (fullPy.includes(query)) return true;
-    const initials = pinyin(text, { pattern: "first", toneType: "none", type: "string" }).toLowerCase();
-    if (initials.includes(query)) return true;
-  } catch { /* pinyin-pro may fail on non-CJK */ }
+  const fullPy = toPinyinSync(text, "full")?.toLowerCase();
+  if (fullPy && fullPy.includes(query)) return true;
+  const initials = toPinyinSync(text, "first")?.toLowerCase();
+  if (initials && initials.includes(query)) return true;
   return false;
 }
 

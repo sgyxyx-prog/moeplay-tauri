@@ -7,7 +7,12 @@
   import { attachGamepad } from "../../components/switch/useGamepad.svelte";
   import { moveGamepadFocus, activateGamepadFocus } from "../../actions/a11y/domGamepadNavigation";
   import { adjustFocusedGamepadControl } from "../../actions/a11y/gamepadSemantics";
-  import { getCombinedGamepads, subscribeNativeGamepads } from "../../actions/a11y/nativeGamepad";
+  import {
+    formatGamepadBattery,
+    getCombinedGamepads,
+    subscribeNativeGamepads,
+    type NativeGamepadSnapshot,
+  } from "../../actions/a11y/nativeGamepad";
   import { gamepadGlyphFor, type GamepadAction } from "../../platform/gamepadRemap";
   import { resolveConnectedPadLayouts, type GamepadLayout } from "../../platform/gamepadLayout";
   import { Drawer } from "../../components/ui-v2";
@@ -53,6 +58,7 @@
   let keyboardMessage = $state("");
   let keyboardState = $state<WindowsKeyboardState | null>(null);
   let layout = $state<GamepadLayout>("xbox");
+  let padBattery = $state("");
   let now = $state(new Date());
   const clockLabel = $derived(now.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false }));
   const totalFavorites = $derived(handheldContentStore.library.filter(item => item.favorite).length);
@@ -139,11 +145,24 @@
     if (result.albumId) openAlbum(result.albumId);
     else if (result.item) { select(result.item); void handheldContentStore.activate(result.item); }
   }
+  function focusPrimaryContent() {
+    if (!root || panel || !browse) return;
+    if (tab === "continue") {
+      const target = root.querySelector<HTMLElement>(".stage-actions .primary:not([disabled]), .recent-card.selected, .recent-card");
+      target?.focus({ preventScroll: true });
+    } else if (tab === "library" && snapshot.libraryView === "all") {
+      if (handheldSession.current.selectedId) {
+        void list?.focusItem(handheldSession.current.selectedId);
+      } else {
+        root.querySelector<HTMLElement>(".content-row")?.focus({ preventScroll: true });
+      }
+    }
+  }
   function switchTab(next: HandheldTab) {
     if (panel) dismissPanel();
     handheldSession.select(next);
     if (!browse) navigateTo("home", { focus: "none" });
-    void tick().then(() => { if (handheldSession.current.selectedId) void list?.focusItem(handheldSession.current.selectedId); });
+    void tick().then(() => focusPrimaryContent());
   }
   function cycleTab(delta: number) { const index = tabs.findIndex(t => t.id === tab); switchTab(tabs[(index + delta + tabs.length) % tabs.length].id); }
   function cycleKind(delta: number) { const index = kinds.findIndex(k => k.id === snapshot.kind); handheldSession.patch({ kind: kinds[(index + delta + kinds.length) % kinds.length].id, scrollOffset: 0 }); }
@@ -239,13 +258,26 @@
     const rememberInput = (event: FocusEvent) => { if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) lastTextInput = event.target; };
     root.addEventListener("focusin", rememberInput);
     const refreshLayout = () => {
-      const pads = getCombinedGamepads().map(pad => ({ id: pad.id ?? "", index: typeof pad.index === "number" ? pad.index : 0, connected: pad.connected !== false }));
+      const combined = getCombinedGamepads();
+      const pads = combined.map(pad => ({ id: pad.id ?? "", index: typeof pad.index === "number" ? pad.index : 0, connected: pad.connected !== false }));
       layout = resolveConnectedPadLayouts(pads)[0]?.layout ?? "xbox";
+      const batteryRaw = (combined[0] as Partial<NativeGamepadSnapshot> | undefined)?.batteryLevel;
+      padBattery = formatGamepadBattery(batteryRaw);
+    };
+    const onGuidePressed = () => {
+      if (panel === "quick") dismissPanel();
+      else showPanel("quick");
     };
     refreshLayout();
     window.addEventListener("gamepadconnected", refreshLayout);
     window.addEventListener("gamepaddisconnected", refreshLayout);
+    window.addEventListener("moeplay:guide-pressed", onGuidePressed);
     const releaseNativePadLayout = subscribeNativeGamepads(refreshLayout);
+    const initialFocusTimer = window.setTimeout(() => {
+      if (!document.activeElement || document.activeElement === document.body) {
+        focusPrimaryContent();
+      }
+    }, 120);
     let disposed = false;
     let releaseKeyboard = () => {};
     void onSystemKeyboardState(value => { keyboardState = value; }).then(async release => { if (disposed) { release(); return; } releaseKeyboard = release; const state = await getSystemKeyboardState(); if (!disposed) keyboardState = state; }).catch(() => {});
@@ -253,9 +285,10 @@
     shellScope = attachGamepad({ ...directions, launch: activate, back, favorite: () => { if (browse && (tab === "continue" || tab === "library") && featured) showPanel("wheel"); }, activate: () => showPanel("search"), pageLeft: () => cycleTab(-1), pageRight: () => cycleTab(1), categoryLeft: () => cycleKind(-1), categoryRight: () => cycleKind(1), start: () => showPanel("quick") }, { id: "windows-handheld-shell", priority: 40, enabled: true });
     panelScope = attachGamepad({ ...directions, launch: activate, back, start: back }, { id: "windows-handheld-panel", priority: 200, overlay: true, enabled: false });
     return () => {
-      disposed = true; window.clearInterval(clockTimer); releaseLayout(); releaseSession(); releaseContent(); releaseKeyboard(); shellScope?.(); panelScope?.();
+      disposed = true; window.clearInterval(clockTimer); window.clearTimeout(initialFocusTimer); releaseLayout(); releaseSession(); releaseContent(); releaseKeyboard(); shellScope?.(); panelScope?.();
       root.removeEventListener("focusin", rememberInput);
       window.removeEventListener("gamepadconnected", refreshLayout); window.removeEventListener("gamepaddisconnected", refreshLayout);
+      window.removeEventListener("moeplay:guide-pressed", onGuidePressed);
       releaseNativePadLayout();
       if (panel) closeOverlay(panelId(panel));
     };
@@ -270,6 +303,7 @@
       {#each tabs as item}<button class:active={tab === item.id && browse} aria-current={tab === item.id && browse ? "page" : undefined} onclick={() => switchTab(item.id)}>{item.label}</button>{/each}
       <kbd class="nav-shoulder" aria-hidden="true">{glyph("pageRight")}</kbd>
     </nav>
+    {#if padBattery}<span class="header-battery" title={`手柄电量：${padBattery}`} aria-label={`手柄电量：${padBattery}`}><Icon name="gamepad" size={14} />{padBattery}</span>{/if}
     <span class="header-clock" aria-hidden="true">{clockLabel}</span>
     <button class="icon-button" aria-label="搜索内容" onclick={() => showPanel("search")}><Icon name="search" size={19} /></button>
     <button class="icon-button" aria-label="快捷面板" onclick={() => showPanel("quick")}><Icon name="settings" size={19} /></button>
@@ -530,6 +564,20 @@
     font-variant-numeric: tabular-nums;
     color: rgba(245, 245, 247, 0.6);
     padding-inline: 8px;
+    white-space: nowrap;
+  }
+  .header-battery {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 9px;
+    border: 1px solid rgba(121, 230, 167, 0.28);
+    border-radius: 999px;
+    background: rgba(121, 230, 167, 0.12);
+    color: #9ff0bf;
+    font-family: var(--font-mono, monospace);
+    font-size: 11px;
+    font-weight: 600;
     white-space: nowrap;
   }
   .handheld-shell .icon-button {

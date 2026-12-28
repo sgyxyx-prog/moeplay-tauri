@@ -815,6 +815,96 @@ export const animeStore = {
     return summarizeSourceHealth(ruleName);
   },
 
+  /** 按健康度对番剧源排序：最近成功优先、连续失败/异常源自动沉底 */
+  get sortedRules(): AnimeRule[] {
+    const rankOf = (name: string): number => {
+      const summary = summarizeSourceHealth(name);
+      if (summary.consecutiveFailures >= 3) return 2;
+      if (summary.lastSuccessAt > 0 && summary.lastSuccessAt >= summary.lastFailureAt) return 0;
+      return 1;
+    };
+    return [..._rules].sort((a, b) => {
+      const diff = rankOf(a.name) - rankOf(b.name);
+      if (diff !== 0) return diff;
+      const ha = summarizeSourceHealth(a.name);
+      const hb = summarizeSourceHealth(b.name);
+      if (ha.consecutiveFailures !== hb.consecutiveFailures) {
+        return ha.consecutiveFailures - hb.consecutiveFailures;
+      }
+      // 保持原有规则配置顺序（稳定排序），不破坏默认主源优先级
+      return 0;
+    });
+  },
+
+  /**
+   * 播放页内一键切换到指定目标源并保留当前进度（FR-02）。
+   * 返回 `true` 表示已在目标源找到匹配剧集并启动续播；否则返回 `false` 供调用方回退到手动选源面板。
+   */
+  async switchToSource(targetRuleName: string, episodeName: string, seekMs: number): Promise<boolean> {
+    const title = _detailName.trim();
+    const target = targetRuleName.trim();
+    const safeSeekMs = Number.isFinite(seekMs) && seekMs > 0 ? Math.floor(seekMs) : 0;
+    _pendingSeekMs = Math.max(_pendingSeekMs, safeSeekMs);
+    if (!title || !target) return false;
+
+    try {
+      const items = await invokeCmd<SearchItem[]>("anime_search", {
+        ruleName: target,
+        keyword: title,
+      });
+      if (!Array.isArray(items) || items.length === 0) return false;
+      const lowerTitle = title.toLowerCase();
+      const matched =
+        items.find((item) => item.name.trim().toLowerCase() === lowerTitle)
+        ?? items.find((item) => item.name.toLowerCase().includes(lowerTitle) || lowerTitle.includes(item.name.toLowerCase()))
+        ?? items[0];
+      if (!matched?.url) return false;
+
+      const roads = await invokeCmd<Road[]>("anime_fetch_roads", {
+        ruleName: target,
+        pageUrl: matched.url,
+      });
+      if (!Array.isArray(roads) || roads.length === 0) return false;
+
+      const epNumberMatch = episodeName.match(/\d+/);
+      const targetNum = epNumberMatch ? Number(epNumberMatch[0]) : null;
+      let pickedRoadIdx = 0;
+      let pickedEpIdx = Math.min(_playerEpisodeIdx, Math.max(0, (roads[0]?.episodes.length ?? 1) - 1));
+      let foundExact = false;
+
+      for (let r = 0; r < roads.length && !foundExact; r += 1) {
+        const eps = roads[r]?.episodes ?? [];
+        for (let e = 0; e < eps.length; e += 1) {
+          const candName = eps[e]?.name ?? "";
+          if (candName === episodeName) {
+            pickedRoadIdx = r;
+            pickedEpIdx = e;
+            foundExact = true;
+            break;
+          }
+          if (targetNum !== null) {
+            const m = candName.match(/\d+/);
+            if (m && Number(m[0]) === targetNum) {
+              pickedRoadIdx = r;
+              pickedEpIdx = e;
+              foundExact = true;
+              break;
+            }
+          }
+        }
+      }
+
+      _roads = roads;
+      _detailRuleName = target;
+      _detailUrl = matched.url;
+      await this.playEpisode(pickedRoadIdx, pickedEpIdx, safeSeekMs);
+      return true;
+    } catch (error) {
+      debugLog("[换源] switchToSource 失败", { target, error: String(error) });
+      return false;
+    }
+  },
+
   // 我的
   get mySubTab() { return _mySubTab; },
   set mySubTab(v: "collection" | "history" | "stats") { _mySubTab = v; },

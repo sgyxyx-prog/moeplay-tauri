@@ -365,6 +365,7 @@ pub fn run() {
             windows_handheld::windows_activate_game,
             windows_gamepad::windows_gamepad_state,
             windows_gamepad::windows_gamepad_set_options,
+            windows_gamepad::windows_gamepad_rumble,
             handheld_catalog::handheld_catalog_get,
             handheld_catalog::handheld_catalog_save,
             handheld_catalog::handheld_bangumi_relations,

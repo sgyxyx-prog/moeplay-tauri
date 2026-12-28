@@ -28,6 +28,7 @@
     "allow-windows-activate-game",
     "allow-windows-gamepad-state",
     "allow-windows-gamepad-set-options",
+    "allow-windows-gamepad-rumble",
     "allow-handheld-catalog-get",
     "allow-handheld-catalog-save",
     "allow-handheld-bangumi-relations",

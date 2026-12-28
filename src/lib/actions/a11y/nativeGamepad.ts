@@ -4,9 +4,12 @@ import { invokeCmd } from "../../api/core";
 import type { GamepadLike } from "./gamepadFocus";
 
 export const WINDOWS_GAMEPAD_STATE_EVENT = "windows-gamepad-state";
+export const WINDOWS_GAMEPAD_GUIDE_EVENT = "windows-gamepad-guide";
 const BACKGROUND_INPUT_STORAGE_KEY = "moeplay-gamepad-bg-input-v1";
+const RUMBLE_STORAGE_KEY = "moeplay-gamepad-rumble-v1";
 
 export type NativeGamepadBackend = "xinput" | "wgi-gamepad" | "wgi-raw" | "winmm" | "web";
+export type NativeBatteryLevel = "wired" | "empty" | "low" | "medium" | "full";
 
 export interface NativeGamepadButton {
   pressed: boolean;
@@ -21,6 +24,7 @@ export interface NativeGamepadSnapshot extends GamepadLike {
   backend?: NativeGamepadBackend;
   vendorId?: number;
   productId?: number;
+  batteryLevel?: NativeBatteryLevel;
   buttons: NativeGamepadButton[];
   axes: number[];
 }
@@ -31,6 +35,11 @@ export interface WindowsGamepadFrame {
   allowBackgroundInput?: boolean;
   backends?: string[];
   pads: NativeGamepadSnapshot[];
+}
+
+export interface WindowsGamepadGuideEvent {
+  broughtToFront: boolean;
+  padId: string;
 }
 
 export interface NativeGamepadDiagnostics {
@@ -53,12 +62,25 @@ let nativeBackends: string[] = [];
 let nativePads: NativeGamepadSnapshot[] = [];
 let frameSeq = 0;
 let unlistenHandle: UnlistenFn | null = null;
+let unlistenGuideHandle: UnlistenFn | null = null;
+let lastRumbleAt = 0;
 const listeners = new Set<() => void>();
+const guideListeners = new Set<(event: WindowsGamepadGuideEvent) => void>();
 
 function notifyListeners(): void {
   for (const listener of listeners) {
     try {
       listener();
+    } catch {
+      // Keep other subscribers running.
+    }
+  }
+}
+
+function notifyGuideListeners(payload: WindowsGamepadGuideEvent): void {
+  for (const listener of guideListeners) {
+    try {
+      listener(payload);
     } catch {
       // Keep other subscribers running.
     }
@@ -127,9 +149,65 @@ export async function setNativeGamepadBackgroundMode(enabled: boolean): Promise<
   }
 }
 
+/** Tactile UI rumble toggle (defaults to ON). */
+export function readGamepadRumbleEnabled(): boolean {
+  if (typeof localStorage === "undefined") return true;
+  try {
+    const raw = localStorage.getItem(RUMBLE_STORAGE_KEY);
+    return raw !== "0";
+  } catch {
+    return true;
+  }
+}
+
+export function writeGamepadRumbleEnabled(enabled: boolean): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(RUMBLE_STORAGE_KEY, enabled ? "1" : "0");
+  } catch {
+    // Ignore restricted storage.
+  }
+}
+
 /**
- * Start receiving native Windows multi-backend gamepad frames from Rust once per
- * app session. Safe no-op in browser previews, Vitest, Playwright, and non-Windows hosts.
+ * Trigger a short, rate-limited UI tactile rumble pulse on connected controllers.
+ * Prefers native Win32 `XInputSetState` on Tauri Windows, falling back to Web
+ * Gamepad `vibrationActuator.playEffect`.
+ */
+export function triggerGamepadRumble(strength = 0.22, durationMs = 24): void {
+  if (!readGamepadRumbleEnabled()) return;
+  const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+  if (now - lastRumbleAt < 65) return;
+  lastRumbleAt = now;
+
+  if (canUseTauriBridge() && nativeAvailable) {
+    void invokeCmd<boolean>("windows_gamepad_rumble", { strength, durationMs }).catch(() => {});
+    return;
+  }
+  if (typeof navigator !== "undefined" && typeof navigator.getGamepads === "function") {
+    try {
+      const pads = navigator.getGamepads();
+      for (let i = 0; i < pads.length; i += 1) {
+        const pad = pads[i];
+        const act = pad?.connected ? (pad as Gamepad & { vibrationActuator?: { playEffect?: (type: string, params: Record<string, number>) => Promise<unknown> } }).vibrationActuator : null;
+        if (act && typeof act.playEffect === "function") {
+          void act.playEffect("dual-rumble", {
+            duration: durationMs,
+            strongMagnitude: strength * 0.42,
+            weakMagnitude: strength,
+          }).catch(() => {});
+          break;
+        }
+      }
+    } catch {
+      // Ignore unsupported browser actuator implementations.
+    }
+  }
+}
+
+/**
+ * Start receiving native Windows multi-backend gamepad frames and Guide button
+ * events from Rust once per app session.
  */
 export function startNativeGamepadBridge(): void {
   if (bridgeStarted || !canUseTauriBridge()) return;
@@ -140,6 +218,16 @@ export function startNativeGamepadBridge(): void {
   })
     .then((unlisten) => {
       unlistenHandle = unlisten;
+    })
+    .catch(() => {});
+
+  void listen<WindowsGamepadGuideEvent>(WINDOWS_GAMEPAD_GUIDE_EVENT, (event) => {
+    if (event.payload && typeof event.payload === "object") {
+      notifyGuideListeners(event.payload);
+    }
+  })
+    .then((unlisten) => {
+      unlistenGuideHandle = unlisten;
     })
     .catch(() => {});
 
@@ -161,6 +249,26 @@ export function subscribeNativeGamepads(listener: () => void): () => void {
   return () => {
     listeners.delete(listener);
   };
+}
+
+export function subscribeNativeGuideButton(listener: (event: WindowsGamepadGuideEvent) => void): () => void {
+  startNativeGamepadBridge();
+  guideListeners.add(listener);
+  return () => {
+    guideListeners.delete(listener);
+  };
+}
+
+/** Format native battery level for HUD / header badges. */
+export function formatGamepadBattery(level: NativeBatteryLevel | undefined): string {
+  switch (level) {
+    case "wired": return "有线";
+    case "full": return "满电";
+    case "medium": return "中电";
+    case "low": return "低电";
+    case "empty": return "极低";
+    default: return "";
+  }
 }
 
 /**
@@ -203,12 +311,6 @@ function padVidPidKey(pad: GamepadLike): string | null {
 
 /**
  * Merge native Windows multi-backend snapshots with browser `navigator.getGamepads()`.
- *
- * Key safety rules:
- * 1. Never let a background-silenced native snapshot suppress active WebView2
- *    pads when `document.hasFocus()` is true (prevents "connected icon, zero input").
- * 2. Deduplicate WebView2 XInput entries only when native XInput is active, and
- *    deduplicate WebView2 HID entries matching a native pad's VID:PID.
  */
 export function mergeGamepadLists(
   webPads: ArrayLike<GamepadLike | null> | null | undefined,
@@ -228,9 +330,6 @@ export function mergeGamepadLists(
   const documentFocused = options.documentFocused
     ?? (typeof document !== "undefined" && typeof document.hasFocus === "function" ? document.hasFocus() : false);
 
-  // If native backend silenced inputs (e.g. an overlay temporarily stole Win32
-  // foreground) while WebView2 still reports DOM focus, keep live Web pads ahead
-  // instead of black-holing inputs behind zeroed native snapshots.
   if (!nativeActive && documentFocused && connectedWeb.length > 0) {
     return connectedWeb;
   }
@@ -281,6 +380,8 @@ export function setNativeGamepadFrameForTesting(frame: WindowsGamepadFrame | nul
     bridgeStarted = false;
     unlistenHandle?.();
     unlistenHandle = null;
+    unlistenGuideHandle?.();
+    unlistenGuideHandle = null;
     notifyListeners();
     return;
   }

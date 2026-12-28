@@ -17,6 +17,7 @@ import {
   isNativeAppFocused,
   startNativeGamepadBridge,
   subscribeNativeGamepads,
+  triggerGamepadRumble,
 } from "./nativeGamepad";
 
 export type GamepadDirection = "up" | "down" | "left" | "right";
@@ -492,7 +493,11 @@ export class GamepadFocusRuntime {
     const filteredSample = this.filterSuppressedInputs(sample);
     const directionInput = this.dispatchDirections(scope, filteredSample.directions, now);
     const buttonInput = this.dispatchButtons(scope, filteredSample.buttons);
-    if (directionInput || buttonInput) this.setInputMode("gamepad");
+    if (directionInput || buttonInput) {
+      this.setInputMode("gamepad");
+      if (buttonInput) triggerGamepadRumble(0.28, 32);
+      else triggerGamepadRumble(0.14, 16);
+    }
   }
 
   destroy(): void {

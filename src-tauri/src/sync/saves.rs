@@ -841,7 +841,23 @@ pub async fn sync_snapshots_to_cloud(
                 synced += 1;
             }
         }
-        CloudProvider::AliyunOSS => return Err("阿里云 OSS 尚未实现".to_string()),
+        CloudProvider::AliyunOSS => {
+            let (oss_cfg, access_key_id, secret_access_key) = oss_params(config)?;
+            for snapshot in snapshots {
+                let rel_key = format!("{game_id}/{}", snapshot.file_name);
+                let key = crate::sync::s3_provider::join_object_key(&oss_cfg.prefix, &rel_key)?;
+                let content = fs::read(&snapshot.file_path).map_err(|e| e.to_string())?;
+                crate::sync::s3_provider::put_oss_object(
+                    &oss_cfg,
+                    access_key_id,
+                    secret_access_key,
+                    &key,
+                    content,
+                )
+                .await?;
+                synced += 1;
+            }
+        }
         CloudProvider::None => {}
     }
 
@@ -923,8 +939,21 @@ pub async fn sync_to_cloud(
             .await?;
         }
         CloudProvider::AliyunOSS => {
-            // TODO: 阿里云 OSS 集成
-            return Err("阿里云 OSS 尚未实现".to_string());
+            let (oss_cfg, access_key_id, secret_access_key) = oss_params(config)?;
+            let file_name = local_path
+                .file_name()
+                .ok_or_else(|| "无效的本地存档文件路径".to_string())?
+                .to_string_lossy();
+            let key = crate::sync::s3_provider::join_object_key(&oss_cfg.prefix, &file_name)?;
+            let content = std::fs::read(local_path).map_err(|e| e.to_string())?;
+            crate::sync::s3_provider::put_oss_object(
+                &oss_cfg,
+                access_key_id,
+                secret_access_key,
+                &key,
+                content,
+            )
+            .await?;
         }
         CloudProvider::None => {}
     }
@@ -972,7 +1001,16 @@ pub async fn sync_from_cloud(
             std::fs::write(local_path, &content).map_err(|e| e.to_string())?;
         }
         CloudProvider::AliyunOSS => {
-            return Err("阿里云 OSS 尚未实现".to_string());
+            let (oss_cfg, access_key_id, secret_access_key) = oss_params(config)?;
+            let key = crate::sync::s3_provider::join_object_key(&oss_cfg.prefix, remote_name)?;
+            let content = crate::sync::s3_provider::get_oss_object(
+                &oss_cfg,
+                access_key_id,
+                secret_access_key,
+                &key,
+            )
+            .await?;
+            std::fs::write(local_path, &content).map_err(|e| e.to_string())?;
         }
         CloudProvider::None => {}
     }
@@ -985,21 +1023,24 @@ pub fn apply_s3_secret_from_store(
     config: &CloudSyncConfig,
     store: &crate::secret_store::SecretStore,
 ) -> Result<CloudSyncConfig, String> {
-    if config.provider != CloudProvider::S3Compatible {
+    if !matches!(
+        config.provider,
+        CloudProvider::S3Compatible | CloudProvider::AliyunOSS
+    ) {
         return Ok(config.clone());
     }
     if config.password.as_deref().is_some_and(|s| !s.is_empty()) {
         return Ok(config.clone());
     }
-    let s3_cfg = config
+    let endpoint = config
         .s3
         .as_ref()
-        .ok_or_else(|| "S3 配置缺失（需要 endpoint / bucket / region）".to_string())?;
+        .map(|s| s.endpoint.as_str())
+        .or(config.server_url.as_deref())
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| "S3 / OSS 配置缺失（需要 endpoint / bucket / region）".to_string())?;
     let secret = store
-        .get(
-            crate::secret_store::SecretKind::S3SecretKey,
-            Some(&s3_cfg.endpoint),
-        )
+        .get(crate::secret_store::SecretKind::S3SecretKey, Some(endpoint))
         .map_err(|e| e.to_string())?;
     let mut resolved = config.clone();
     resolved.password = secret;
@@ -1042,6 +1083,58 @@ fn s3_params(
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "S3 凭据缺失（secret_access_key）".to_string())?;
     Ok((s3_cfg, access_key_id, secret_access_key))
+}
+
+fn oss_params(
+    config: &CloudSyncConfig,
+) -> Result<(crate::sync::s3_provider::S3Config, &str, &str), String> {
+    let oss_cfg = if let Some(s3) = config.s3.as_ref() {
+        s3.clone()
+    } else {
+        let endpoint = config
+            .server_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "阿里云 OSS 配置缺失（需要 endpoint / bucket / region）".to_string())?;
+        let bucket = config.sync_directory.trim();
+        if bucket.is_empty() {
+            return Err("阿里云 OSS 缺少 bucket 名称".to_string());
+        }
+        let region =
+            infer_oss_region_from_endpoint(endpoint).unwrap_or_else(|| "cn-hangzhou".to_string());
+        crate::sync::s3_provider::S3Config {
+            endpoint: endpoint.to_string(),
+            bucket: bucket.to_string(),
+            region,
+            prefix: "moeplay-saves".to_string(),
+        }
+    };
+    let access_key_id = config
+        .username
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "阿里云 OSS 凭据缺失（AccessKey ID）".to_string())?;
+    let secret_access_key = config
+        .password
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "阿里云 OSS 凭据缺失（AccessKey Secret）".to_string())?;
+    Ok((oss_cfg, access_key_id, secret_access_key))
+}
+
+fn infer_oss_region_from_endpoint(endpoint: &str) -> Option<String> {
+    let parsed = url::Url::parse(endpoint).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    for seg in host.split('.') {
+        if let Some(region) = seg.strip_prefix("oss-") {
+            if !region.is_empty() {
+                return Some(region.to_string());
+            }
+        }
+    }
+    None
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1636,5 +1729,59 @@ mod tests {
         test_s3_connection(&cfg, "ak", "sk").await.unwrap();
         assert!(test_s3_connection(&cfg, "", "sk").await.is_err());
         assert!(test_s3_connection(&cfg, "ak", "").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn aliyun_oss_sync_to_and_from_cloud_round_trips_and_formats_virtual_host() {
+        let vhost = crate::sync::s3_provider::build_oss_object_url(
+            &S3Config {
+                endpoint: "https://oss-cn-hangzhou.aliyuncs.com".to_string(),
+                bucket: "moeplay-bucket".to_string(),
+                region: "cn-hangzhou".to_string(),
+                prefix: "saves".to_string(),
+            },
+            "saves/game1/snap.zip",
+        )
+        .unwrap();
+        assert_eq!(
+            vhost.as_str(),
+            "https://moeplay-bucket.oss-cn-hangzhou.aliyuncs.com/saves/game1/snap.zip"
+        );
+        assert_eq!(
+            infer_oss_region_from_endpoint("https://oss-cn-shanghai.aliyuncs.com").as_deref(),
+            Some("cn-shanghai")
+        );
+
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .and(path("/oss-bucket/moeplay-saves/save.zip"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/oss-bucket/moeplay-saves/save.zip"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"oss-save-bytes".to_vec()))
+            .mount(&server)
+            .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("save.zip");
+        let dst = dir.path().join("downloaded.zip");
+        fs::write(&src, b"oss-save-bytes").unwrap();
+
+        let cfg = CloudSyncConfig {
+            enabled: true,
+            provider: CloudProvider::AliyunOSS,
+            server_url: Some(server.uri()),
+            username: Some("oss-ak".to_string()),
+            password: Some("oss-sk".to_string()),
+            sync_directory: "oss-bucket".to_string(),
+            auto_sync: true,
+            sync_interval_seconds: 3600,
+            s3: None,
+        };
+        sync_to_cloud(&cfg, &src).await.unwrap();
+        sync_from_cloud(&cfg, "save.zip", &dst).await.unwrap();
+        assert_eq!(fs::read(&dst).unwrap(), b"oss-save-bytes");
     }
 }

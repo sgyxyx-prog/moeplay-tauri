@@ -107,7 +107,12 @@
   import { adaptiveChromaPaletteCache, loadAdaptiveChromaPalette } from "../features/media-workspace/chroma";
   import { attachGamepad, type GamepadAttachment } from "./switch/useGamepad.svelte";
   import { getDefaultGamepadFocusRuntime } from "../actions/a11y/gamepadFocus";
-  import { subscribeNativeGamepads } from "../actions/a11y/nativeGamepad";
+  import {
+    formatGamepadBattery,
+    getCombinedGamepads,
+    subscribeNativeGamepads,
+    type NativeGamepadSnapshot,
+  } from "../actions/a11y/nativeGamepad";
   import { gamepadGlyphFor, type GamepadAction } from "../platform/gamepadRemap";
   import defaultLibraryBackdrop from "../assets/default-library-backdrop.webp";
   import { animeStore } from "../stores/anime.svelte";
@@ -292,7 +297,10 @@
   function refreshPadLayoutTag() {
     const pads = getDefaultGamepadFocusRuntime()?.getConnectedPads() ?? [];
     bpPadLayout = pads[0]?.layout ?? bpPadLayout;
-    padLayoutTag = pads[0] ? (pads[0].layout === "nintendo" ? "任天堂布局" : "Xbox 布局") : "";
+    const rawPad = getCombinedGamepads()[0] as Partial<NativeGamepadSnapshot> | undefined;
+    const bat = formatGamepadBattery(rawPad?.batteryLevel);
+    const baseTag = pads[0] ? (pads[0].layout === "nintendo" ? "任天堂布局" : "Xbox 布局") : "";
+    padLayoutTag = baseTag ? (bat ? `${baseTag} · ${bat}` : baseTag) : "";
   }
   function selectMedia(item: { type: string }) {
     uiStore.setBigPicture(false);
