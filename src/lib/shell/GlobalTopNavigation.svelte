@@ -18,6 +18,7 @@
     onSettings: () => void;
     onToggleFullscreen: () => void;
     onBigPicture: () => void;
+    onHandheld?: () => void;
     windowFullscreen: boolean;
     toolsOpen: boolean;
     taskActiveCount: number;
@@ -41,6 +42,7 @@
     onSettings,
     onToggleFullscreen,
     onBigPicture,
+    onHandheld,
     windowFullscreen,
     toolsOpen,
     taskActiveCount,
@@ -99,11 +101,14 @@
 
   <nav class="content-navigation" aria-label="主要模块">
     <div class="desktop-content-items">
-      {#each contentItems as item (item.id)}
+      {#each contentItems as item, idx (item.id)}
         <button
           type="button"
           class="content-link"
           data-nav-view={item.view}
+          data-gamepad-nav-right={idx === contentItems.length - 1
+            ? (updateAvailableVersion && onOpenUpdate ? '[data-nav-action="update"]' : '[data-nav-action="search"]')
+            : undefined}
           class:active={item.view === currentView}
           aria-label={item.ariaLabel ?? `打开${itemLabel(item)}`}
           aria-current={item.view === currentView ? "page" : undefined}
@@ -156,6 +161,7 @@
         type="button"
         class="utility-button update-pill-button"
         data-nav-action="update"
+        data-gamepad-nav-left=".desktop-content-items .content-link:last-of-type"
         aria-label={`发现新版本 ${updateAvailableVersion}，点击更新`}
         title={`发现新版本 v${updateAvailableVersion}`}
         onclick={onOpenUpdate}
@@ -165,7 +171,15 @@
       </button>
     {/if}
 
-    <button type="button" class="utility-button search-button" data-nav-action="search" aria-label="全局搜索" title="搜索 (/ 或 Ctrl+K)" onclick={onSearch}>
+    <button
+      type="button"
+      class="utility-button search-button"
+      data-nav-action="search"
+      data-gamepad-nav-left={updateAvailableVersion && onOpenUpdate ? '[data-nav-action="update"]' : ".desktop-content-items .content-link:last-of-type"}
+      aria-label="全局搜索"
+      title="搜索 (/ 或 Ctrl+K)"
+      onclick={onSearch}
+    >
       <Icon name="search" size={14} stroke={1.6} />
       <span class="utility-label search-placeholder">搜索</span>
     </button>
@@ -202,6 +216,13 @@
       <Icon name="tv" size={16} stroke={1.7} />
       <span class="utility-label">大屏</span>
     </button>
+
+    {#if onHandheld}
+      <button type="button" class="utility-button mode-button" data-nav-action="handheld" aria-label="进入 Windows 掌机模式" title="掌机模式" onclick={onHandheld}>
+        <Icon name="gamepad" size={16} stroke={1.7} />
+        <span class="utility-label">掌机</span>
+      </button>
+    {/if}
 
     <button type="button" class="utility-button settings-button" data-nav-action="settings" aria-label="打开设置" title={i18n.t("menu.settings")} onclick={onSettings}>
       <Icon name="gear" size={16} stroke={1.7} />

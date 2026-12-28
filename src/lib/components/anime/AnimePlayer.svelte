@@ -1105,17 +1105,28 @@
     return waitForPlayerStatus(() => animeStore.playerExtractStatus === 'found' && !!animeStore.playerVideoSrc);
   }
 
-  /** 源切换适配层处理器：进度保持参数由任务 1 服务消费（当前打开选源面板） */
+  /** 源切换适配层处理器：优先直连目标源并保留当前播放进度，未命中时回退选源面板 */
   async function handleSwitchSourceService(params: SwitchSourceParams) {
-    // TODO(task-1): 任务 1 源切换服务就绪后，把 contentId/chapterId/positionSec 传给真实切换流程。
     invokeCmd('frontend_log', { level: 'info', message: `[播放器] 请求切换源 ${params.targetSourceId || '(打开选源面板)'}` }).catch(() => {});
+    const seekMs = Math.max(0, Math.round((params.positionSec ?? videoEl?.currentTime ?? 0) * 1000));
+    if (params.targetSourceId.trim()) {
+      clearPlayerError();
+      uiStore.toast(`正在切换到「${params.targetSourceId}」并保留进度…`);
+      const switched = await animeStore.switchToSource(
+        params.targetSourceId,
+        params.chapterId || epName,
+        seekMs,
+      );
+      if (switched) return;
+      uiStore.toast(`「${params.targetSourceId}」未匹配到当前剧集，已打开选源面板`, 'error');
+    }
+    animeStore.pendingSeekMs = Math.max(animeStore.pendingSeekMs, seekMs);
     await switchSource();
   }
 
-  /** 按当前源健康度构建 SourceInfo 列表（task-2 健康 store 就绪前用 animeStore 摘要），
-   *  通过适配层 `setSourceProvider` 注入，供 `getSourcesFor`/`sourcesFor` 消费（spec §3.5）。 */
+  /** 按当前源健康度构建并排序 SourceInfo 列表，可用源置顶、异常源沉底 */
   function buildSuggestSources(): SourceInfo[] {
-    return animeStore.rules.map((rule) => {
+    return animeStore.sortedRules.map((rule) => {
       const summary = animeStore.getSourceHealth(rule.name);
       const health: SourceHealth = summary.consecutiveFailures >= 3
         ? 'degraded'

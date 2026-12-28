@@ -323,6 +323,182 @@ pub fn spawn_exit_watcher_with_install_dir(
     .map_err(|error| format!("无法启动游戏进程监控线程: {error}"))
 }
 
+/// Filter out platform launcher/updater/crash-reporter helpers when discovering a
+/// real game process launched indirectly via protocol URI (`wegame://`, `steam://`, etc.).
+pub(crate) fn is_ignored_protocol_helper_exe(exe_name: &str) -> bool {
+    let lower = exe_name.to_ascii_lowercase();
+    const IGNORED: &[&str] = &[
+        "wegame.exe",
+        "tgp_daemon.exe",
+        "rail.exe",
+        "steam.exe",
+        "steamwebhelper.exe",
+        "epicgameslauncher.exe",
+        "galaxyclient.exe",
+        "upc.exe",
+        "ubisoftconnect.exe",
+        "eadesktop.exe",
+        "eabackgroundservice.exe",
+        "battle.net.exe",
+        "riotclientservices.exe",
+        "riotclientux.exe",
+        "hyp.exe",
+        "launcher.exe",
+        "crashhandler",
+        "crashpad",
+        "unins",
+        "vc_redist",
+        "dxsetup",
+        "ueprereqsetup",
+    ];
+    IGNORED.iter().any(|needle| lower.contains(needle))
+}
+
+/// Match a running process executable path against a game's install directory.
+pub(crate) fn exe_matches_install_dir(
+    process_exe: &std::path::Path,
+    install_dir: &std::path::Path,
+) -> bool {
+    let Some(file_name) = process_exe.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    if is_ignored_protocol_helper_exe(file_name) {
+        return false;
+    }
+    let norm_proc = process_exe
+        .to_string_lossy()
+        .replace('/', "\\")
+        .to_ascii_lowercase();
+    let norm_dir = install_dir
+        .to_string_lossy()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase();
+    if norm_dir.is_empty() {
+        return false;
+    }
+    norm_proc.starts_with(&format!("{norm_dir}\\"))
+}
+
+/// Scan running OS processes for a game executable inside `install_dir`.
+fn find_running_pid_in_install_dir(
+    sys: &mut sysinfo::System,
+    install_dir: &std::path::Path,
+) -> Option<u32> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
+    );
+    for (pid, proc_info) in sys.processes() {
+        if let Some(exe) = proc_info.exe() {
+            if exe_matches_install_dir(exe, install_dir) {
+                return Some(pid.as_u32());
+            }
+        }
+    }
+    None
+}
+
+/// Track playtime and running state for games launched via platform protocol URI
+/// (`wegame://`, `steam://`, `uplay://`, `origin2://`, `xbox-app://`, `battlenet://`,
+/// `riotclient://`) by discovering and monitoring the real game executable inside
+/// its `install_dir`.
+pub fn spawn_protocol_directory_watcher(
+    game_id: String,
+    session_id: String,
+    install_dir: PathBuf,
+    app_handle: tauri::AppHandle,
+) -> Result<(), String> {
+    spawn_wait_thread(format!("moeplay-proto-watch-{game_id}"), move || {
+        let mut sys = sysinfo::System::new();
+        let discover_deadline = Instant::now() + Duration::from_secs(120);
+        let mut tracked_pid: Option<u32> = None;
+
+        while Instant::now() < discover_deadline {
+            if let Some(pid) = find_running_pid_in_install_dir(&mut sys, &install_dir) {
+                tracked_pid = Some(pid);
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+
+        let Some(mut pid) = tracked_pid else {
+            // Launcher was cancelled or game ran outside install_dir; close empty session.
+            let db = app_handle.state::<crate::db::Database>();
+            let _ = db.end_play_session(&game_id, &session_id, 0);
+            tracing::info!(
+                game_id = %game_id,
+                session_id = %session_id,
+                install_dir = %install_dir.display(),
+                "Protocol launch did not spawn a detectable process within 120s"
+            );
+            return;
+        };
+
+        tracing::info!(
+            game_id = %game_id,
+            session_id = %session_id,
+            pid,
+            install_dir = %install_dir.display(),
+            "Discovered real game process for protocol launch"
+        );
+
+        let monitor = app_handle.state::<ProcessMonitor>();
+        monitor.register_with_install_dir(pid, &session_id, &game_id, Some(install_dir.clone()));
+
+        let mut tracker = FocusSessionTracker::new(pid, Some(install_dir.clone()));
+        let probe = SystemWindowFocusProbe::new();
+        let sample_interval = Duration::from_secs(DEFAULT_FOCUS_SAMPLE_INTERVAL_SECS);
+        let mut last_sample_at = Instant::now();
+        let mut missing_ticks: u8 = 0;
+
+        tracker.sample_tick(&probe, 0);
+
+        loop {
+            std::thread::sleep(sample_interval);
+            let elapsed = last_sample_at.elapsed().as_secs();
+            if elapsed > 0 {
+                tracker.sample_tick(&probe, elapsed);
+                last_sample_at += Duration::from_secs(elapsed);
+            }
+            if !app_handle.state::<ProcessMonitor>().is_running(pid) {
+                return;
+            }
+
+            if let Some(live_pid) = find_running_pid_in_install_dir(&mut sys, &install_dir) {
+                missing_ticks = 0;
+                if live_pid != pid {
+                    // Sub-process handoff inside the same game directory (e.g. anti-cheat / splash -> game).
+                    let old_pid = pid;
+                    pid = live_pid;
+                    let monitor_state = app_handle.state::<ProcessMonitor>();
+                    let mut running = monitor_state.running.lock().unwrap();
+                    if let Some(entry) = running.remove(&old_pid) {
+                        running.insert(pid, entry);
+                    }
+                }
+            } else {
+                missing_ticks += 1;
+                // Require 2 consecutive misses (~10s) to survive launcher-to-game handoffs.
+                if missing_ticks >= 2 {
+                    break;
+                }
+            }
+        }
+
+        let remaining = last_sample_at.elapsed().as_secs();
+        if remaining > 0 {
+            tracker.sample_tick(&probe, remaining);
+        }
+
+        let monitor = app_handle.state::<ProcessMonitor>();
+        monitor.on_exit_with_metrics(pid, &app_handle, Some(tracker.metrics()));
+    })
+    .map_err(|error| format!("无法启动平台协议进程监控线程: {error}"))
+}
+
 fn spawn_wait_thread(name: String, waiter: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name(name)
@@ -399,6 +575,32 @@ mod tests {
         assert_eq!(legacy.duration_seconds, 123);
         assert_eq!(legacy.active_focus_seconds, None);
         assert_eq!(legacy.idle_paused_seconds, None);
+    }
+
+    #[test]
+    fn protocol_exe_matcher_filters_helpers_and_matches_install_dir() {
+        use super::{exe_matches_install_dir, is_ignored_protocol_helper_exe};
+        use std::path::Path;
+
+        assert!(is_ignored_protocol_helper_exe("WeGame.exe"));
+        assert!(is_ignored_protocol_helper_exe("CrashHandler64.exe"));
+        assert!(!is_ignored_protocol_helper_exe(
+            "BlackMythWukong-Win64-Shipping.exe"
+        ));
+
+        let dir = Path::new(r"D:\WeGameApps\rail_apps\BlackMyth");
+        assert!(exe_matches_install_dir(
+            Path::new(r"D:\WeGameApps\rail_apps\BlackMyth\b1\Binaries\Win64\b1-Win64-Shipping.exe"),
+            dir
+        ));
+        assert!(!exe_matches_install_dir(
+            Path::new(r"D:\WeGameApps\rail_apps\BlackMyth\WeGame.exe"),
+            dir
+        ));
+        assert!(!exe_matches_install_dir(
+            Path::new(r"D:\WeGameApps\rail_apps\BlackMyth2\game.exe"),
+            dir
+        ));
     }
 
     #[test]

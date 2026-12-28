@@ -361,7 +361,31 @@ pub fn launch_game(
             let _ = db.end_play_session(&id, &session_id, 0);
             return Err(format!("平台启动失败: {}", e));
         }
-        let _ = db.end_play_session(&id, &session_id, 0);
+
+        // 若游戏记录了有效安装目录，启动后台目录进程发现与计时追踪（适配 WeGame / Steam /
+        // Xbox / HoYoPlay / Ubisoft / EA / Battle.net / Riot 协议启动），避免时长恒为 0。
+        let tracked_install_dir = game
+            .install_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .filter(|p| p.is_dir());
+
+        if let Some(install_dir) = tracked_install_dir {
+            if let Err(err) = process_monitor::spawn_protocol_directory_watcher(
+                id.clone(),
+                session_id.clone(),
+                install_dir,
+                app_handle.clone(),
+            ) {
+                tracing::warn!(game_id = %id, error = %err, "Failed to start protocol playtime watcher");
+                let _ = db.end_play_session(&id, &session_id, 0);
+            }
+        } else {
+            let _ = db.end_play_session(&id, &session_id, 0);
+        }
+
         tracing::info!(
             game_id = %id,
             uri = %uri,

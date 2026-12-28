@@ -168,7 +168,7 @@ test.describe("Big Picture gamepad zone navigation", () => {
 
     await pressGamepad(gamepad, page, "dpadRight");
     await pressGamepad(gamepad, page, "dpadRight");
-    const heroDetail = hero.getByRole("button", { name: "详情" });
+    const heroDetail = hero.getByRole("button", { name: "档案" });
     await expect(heroDetail).toBeFocused();
     await expect(heroDetail).toHaveClass(/zone-focus/);
 

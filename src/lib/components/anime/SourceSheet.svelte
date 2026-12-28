@@ -10,7 +10,7 @@
   import { rankSearchItems } from '../../utils/animeSource';
   import { platformStore } from '../../platform/runtime.svelte';
 
-  const rules = $derived(animeStore.rules);
+  const rules = $derived(animeStore.sortedRules);
   const detailName = $derived(animeStore.detailName);
   // nonce 门控：readyNonce 追上当前 nonce 才渲染，防止闪现上一部番的旧分集
   let readyNonce = $state(-1);

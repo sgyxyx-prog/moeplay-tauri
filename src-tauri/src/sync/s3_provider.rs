@@ -117,6 +117,206 @@ pub fn sign_s3_request(
     })
 }
 
+/// Sign an Aliyun OSS request using official OSS4-HMAC-SHA256 (`aliyun_v4_request`).
+/// Reference: Aliyun OSS Signature V4 specification.
+pub fn sign_oss_v4_request(
+    method: &str,
+    url: &Url,
+    bucket: &str,
+    region: &str,
+    access_key_id: &str,
+    secret_access_key: &str,
+    payload: &[u8],
+    timestamp: DateTime<Utc>,
+) -> Result<SignedS3Headers, String> {
+    let method = method.trim().to_ascii_uppercase();
+    let bucket = bucket.trim();
+    let region = region.trim().trim_start_matches("oss-");
+    let access_key_id = access_key_id.trim();
+    if method.is_empty() || bucket.is_empty() || region.is_empty() {
+        return Err("OSS signing failed: missing method, bucket, or region".to_string());
+    }
+    if access_key_id.is_empty() || secret_access_key.is_empty() {
+        return Err("OSS signing failed: missing credentials".to_string());
+    }
+
+    let host = url
+        .host_str()
+        .ok_or_else(|| "OSS signing failed: URL missing host".to_string())?;
+    let host_header = match url.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_string(),
+    };
+
+    let oss_date = timestamp.format("%Y%m%dT%H%M%SZ").to_string();
+    let date_stamp = timestamp.format("%Y%m%d").to_string();
+    let payload_hash = hex::encode(Sha256::digest(payload));
+
+    // OSS V4 canonical URI always begins with `/<bucket>/...` even on virtual-hosted endpoints.
+    let raw_path = canonicalize_uri(url.path());
+    let bucket_prefix = format!("/{bucket}/");
+    let canonical_uri = if raw_path == format!("/{bucket}") || raw_path.starts_with(&bucket_prefix)
+    {
+        raw_path
+    } else if raw_path == "/" {
+        format!("/{bucket}/")
+    } else {
+        format!("/{bucket}{raw_path}")
+    };
+    let canonical_querystring = canonicalize_query(url);
+    let canonical_headers =
+        format!("host:{host_header}\nx-oss-content-sha256:{payload_hash}\nx-oss-date:{oss_date}\n");
+    let signed_headers = "host;x-oss-content-sha256;x-oss-date";
+
+    let canonical_request = format!(
+        "{method}\n{canonical_uri}\n{canonical_querystring}\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
+    );
+    let credential_scope = format!("{date_stamp}/{region}/oss/aliyun_v4_request");
+    let canonical_request_hash = hex::encode(Sha256::digest(canonical_request.as_bytes()));
+    let string_to_sign =
+        format!("OSS4-HMAC-SHA256\n{oss_date}\n{credential_scope}\n{canonical_request_hash}");
+
+    let k_date = hmac_sha256(
+        format!("aliyun_v4{secret_access_key}").as_bytes(),
+        date_stamp.as_bytes(),
+    )?;
+    let k_region = hmac_sha256(&k_date, region.as_bytes())?;
+    let k_service = hmac_sha256(&k_region, b"oss")?;
+    let k_signing = hmac_sha256(&k_service, b"aliyun_v4_request")?;
+    let signature = hex::encode(hmac_sha256(&k_signing, string_to_sign.as_bytes())?);
+
+    let authorization = format!(
+        "OSS4-HMAC-SHA256 Credential={access_key_id}/{credential_scope},AdditionalHeaders=host,Signature={signature}"
+    );
+
+    Ok(SignedS3Headers {
+        authorization,
+        amz_date: oss_date,
+        payload_hash,
+        host: host_header,
+        canonical_request,
+        string_to_sign,
+        signature,
+    })
+}
+
+/// Build an Aliyun OSS object URL: uses virtual-hosted style (`https://<bucket>.<endpoint>/<key>`)
+/// for `*.aliyuncs.com` endpoints (required by Aliyun OSS), while allowing path-style URLs for
+/// localhost/IP test mocks.
+pub fn build_oss_object_url(config: &S3Config, key: &str) -> Result<Url, String> {
+    let clean_key = normalize_key_segment_path(key)?;
+    if clean_key.is_empty() {
+        return Err("OSS object key must not be empty".to_string());
+    }
+    let endpoint = config.endpoint.trim();
+    let bucket = config.bucket.trim();
+    if bucket.is_empty() || bucket.contains('/') || bucket.contains('\\') || bucket == ".." {
+        return Err("OSS bucket name is invalid".to_string());
+    }
+    let mut url = Url::parse(endpoint).map_err(|_| "OSS endpoint URL is invalid".to_string())?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return Err("OSS endpoint must use http or https".to_string());
+    }
+    let encoded_key = clean_key
+        .split('/')
+        .map(aws_uri_encode)
+        .collect::<Vec<_>>()
+        .join("/");
+    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+    if host.ends_with(".aliyuncs.com") {
+        let virtual_host = if host.starts_with(&format!("{}.", bucket.to_ascii_lowercase())) {
+            host
+        } else {
+            format!("{bucket}.{host}")
+        };
+        url.set_host(Some(&virtual_host))
+            .map_err(|_| "OSS virtual host is invalid".to_string())?;
+        url.set_path(&format!("/{encoded_key}"));
+    } else {
+        let base_path = url.path().trim_end_matches('/');
+        url.set_path(&format!("{base_path}/{bucket}/{encoded_key}"));
+    }
+    url.set_query(None);
+    url.set_fragment(None);
+    Ok(url)
+}
+
+/// Upload an object to Aliyun OSS via `PUT` signed with `OSS4-HMAC-SHA256`.
+pub async fn put_oss_object(
+    config: &S3Config,
+    access_key_id: &str,
+    secret_access_key: &str,
+    key: &str,
+    body: Vec<u8>,
+) -> Result<(), String> {
+    let url = build_oss_object_url(config, key)?;
+    let signed = sign_oss_v4_request(
+        "PUT",
+        &url,
+        &config.bucket,
+        &config.region,
+        access_key_id,
+        secret_access_key,
+        &body,
+        Utc::now(),
+    )?;
+    let client = build_client()?;
+    let response = client
+        .put(url)
+        .header(HOST, &signed.host)
+        .header("x-oss-date", &signed.amz_date)
+        .header("x-oss-content-sha256", &signed.payload_hash)
+        .header(AUTHORIZATION, &signed.authorization)
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| format!("OSS PUT request failed: {e}"))?;
+
+    if !response.status().is_success() {
+        return Err(format!("OSS PUT failed with HTTP {}", response.status()));
+    }
+    Ok(())
+}
+
+/// Download an object from Aliyun OSS via `GET` signed with `OSS4-HMAC-SHA256`.
+pub async fn get_oss_object(
+    config: &S3Config,
+    access_key_id: &str,
+    secret_access_key: &str,
+    key: &str,
+) -> Result<Vec<u8>, String> {
+    let url = build_oss_object_url(config, key)?;
+    let signed = sign_oss_v4_request(
+        "GET",
+        &url,
+        &config.bucket,
+        &config.region,
+        access_key_id,
+        secret_access_key,
+        &[],
+        Utc::now(),
+    )?;
+    let client = build_client()?;
+    let response = client
+        .get(url)
+        .header(HOST, &signed.host)
+        .header("x-oss-date", &signed.amz_date)
+        .header("x-oss-content-sha256", &signed.payload_hash)
+        .header(AUTHORIZATION, &signed.authorization)
+        .send()
+        .await
+        .map_err(|e| format!("OSS GET request failed: {e}"))?;
+
+    if !response.status().is_success() {
+        return Err(format!("OSS GET failed with HTTP {}", response.status()));
+    }
+    response
+        .bytes()
+        .await
+        .map(|b| b.to_vec())
+        .map_err(|e| format!("OSS GET body read failed: {e}"))
+}
+
 /// Join a bucket prefix and object name safely, rejecting `..` path traversal.
 pub fn join_object_key(prefix: &str, name: &str) -> Result<String, String> {
     let clean_prefix = normalize_key_segment_path(prefix)?;

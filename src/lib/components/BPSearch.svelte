@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { gameStore, matchesPinyin } from "../stores/games.svelte";
+  import { preloadPinyin } from "../utils/pinyinLazy";
   import type { Game } from "../stores/games.svelte";
   import { coverOf } from "../utils/game";
   import VirtualKeyboard from "./VirtualKeyboard.svelte";
@@ -112,6 +113,7 @@
     if (open && !wasOpen) {
       wasOpen = true;
       searchActive = true;
+      void preloadPinyin();
       onzonechange?.("search");
       queueMicrotask(() => inputEl?.focus({ preventScroll: true }));
     } else if (!open && wasOpen) {

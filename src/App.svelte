@@ -597,6 +597,8 @@
     window.addEventListener("moeplay:open-update-dialog", onOpenUpdateEvent);
     let releaseGamepadMode = () => {};
     let releaseNativeGamepad = () => {};
+    let releaseGuideButton = () => {};
+    let unlistenPlayEnded: (() => void) | null = null;
     let disposedGamepadMount = false;
     const onGamepadVisibilityRefresh = () => {
       if (!document.hidden) refreshGamepadConnection();
@@ -626,6 +628,22 @@
         window.addEventListener("focus", refreshGamepadConnection);
         document.addEventListener("visibilitychange", onGamepadVisibilityRefresh);
         releaseNativeGamepad = m.subscribeNativeGamepads(refreshGamepadConnection);
+        releaseGuideButton = m.subscribeNativeGuideButton((ev) => {
+          if (ev.broughtToFront) {
+            uiStore.notify("已通过手柄 Guide 键切回萌游", "info");
+            return;
+          }
+          if (isWindowsHandheld) {
+            window.dispatchEvent(new CustomEvent("moeplay:guide-pressed"));
+          } else if (isBigPicture) {
+            uiStore.setBigPicture(false);
+          } else if (!isAndroid) {
+            closeToolsDrawer();
+            uiStore.setBigPicture(false);
+            displayProfile.update({ mode: "handheld" });
+            navigateTo("home", { focus: "none" });
+          }
+        });
         releaseGamepadMode = m.getDefaultGamepadFocusRuntime()?.subscribeInputMode((mode) => {
           gamepadInputMode = mode;
           document.documentElement.dataset.inputMode = mode;
@@ -660,6 +678,25 @@
     let unlistenImportEvent: (() => void) | null = null;
     let importRefreshTimer: ReturnType<typeof setTimeout> | null = null;
     if (!isMiniWindow && platformStore.capabilities.localGameScan && !(window as any).__MOEPLAY_TEST__) {
+      void tauriListen<{ game_id?: string; duration_seconds?: number }>("play-session-ended", (event) => {
+        void gameStore.load();
+        const gameId = event.payload?.game_id;
+        if (!gameId) return;
+        try {
+          const raw = localStorage.getItem("moeplay-cloud-save-config-v1");
+          if (!raw) return;
+          const cfg = JSON.parse(raw) as { enabled?: boolean; auto_sync?: boolean };
+          if (!cfg?.enabled || !cfg?.auto_sync) return;
+          void invokeCmd("create_save_snapshot", { gameId, saveDir: null, note: "退出游戏自动备份" })
+            .then(() => invokeCmd("sync_save_snapshots_to_cloud", { gameId, config: cfg }))
+            .then(() => uiStore.notify("游戏退出，已自动备份并同步存档", "success"))
+            .catch(() => {});
+        } catch {
+          // Ignore invalid stored cloud sync config.
+        }
+      }).then((fn) => {
+        unlistenPlayEnded = fn;
+      }).catch(() => {});
       void tauriListen<{ type?: string; imported?: number }>("import-event", (event) => {
         const kind = event.payload?.type;
         if (kind === "game_imported" || (kind === "scan_finished" && (event.payload?.imported ?? 0) > 0)) {
@@ -678,6 +715,7 @@
       releaseRouter();
       void androidBackListener?.unregister();
       unlistenImportEvent?.();
+      unlistenPlayEnded?.();
       if (importRefreshTimer) clearTimeout(importRefreshTimer);
       clearTimeout(updateTimer);
       clearInterval(updateInterval);
@@ -693,6 +731,7 @@
       combinedGamepadsReader = null;
       _detachGamepad();
       releaseNativeGamepad();
+      releaseGuideButton();
       releaseGamepadMode();
       releaseHandheldWatcher();
       offHandheldPrefs();
@@ -907,6 +946,12 @@
           onSettings={() => navigateTo("settings")}
           onToggleFullscreen={toggleWindowFullscreen}
           onBigPicture={() => pickDock("__bigpicture")}
+          onHandheld={() => {
+            closeToolsDrawer();
+            uiStore.setBigPicture(false);
+            displayProfile.update({ mode: "handheld" });
+            navigateTo("home", { focus: "none" });
+          }}
           windowFullscreen={isWindowFullscreen}
           toolsOpen={toolsDrawerOpen}
           {taskActiveCount}

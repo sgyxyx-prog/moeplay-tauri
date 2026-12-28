@@ -1905,9 +1905,10 @@ pub fn parse_gaming_root_bytes(bytes: &[u8]) -> Option<String> {
         return None;
     }
     let utf16_bytes = &bytes[8..];
-    let mut units = Vec::with_capacity(utf16_bytes.len() / 2);
-    for chunk in utf16_bytes.chunks_exact(2) {
-        let u = u16::from_le_bytes([chunk[0], chunk[1]]);
+    let (chunks, _) = utf16_bytes.as_chunks::<2>();
+    let mut units = Vec::with_capacity(chunks.len());
+    for &chunk in chunks {
+        let u = u16::from_le_bytes(chunk);
         if u == 0 {
             break;
         }
