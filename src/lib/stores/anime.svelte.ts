@@ -831,7 +831,8 @@ export const animeStore = {
       if (ha.consecutiveFailures !== hb.consecutiveFailures) {
         return ha.consecutiveFailures - hb.consecutiveFailures;
       }
-      return a.name.localeCompare(b.name, "zh-CN");
+      // 保持原有规则配置顺序（稳定排序），不破坏默认主源优先级
+      return 0;
     });
   },
 
